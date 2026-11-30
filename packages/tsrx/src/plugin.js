@@ -2513,6 +2513,21 @@ export function TSRXPlugin(config) {
 			// `#parseModifiedExport` to read the declaration after it with.
 			/** @type {{ read: DeclarationModifiers, context: ModifierContext } | null} */
 			#pendingModifiers = null;
+			// The modifiers (and `export`s) from which `#declarationAfterModifier`,
+			// `#readDeclarationModifiers` or `#startsDeclaration` read no declaration,
+			// by where they start: a read that comes to one reads the same tokens
+			// from it to the same end, and reads none again. A statement starts at
+			// each word of a run of modifiers before no declaration
+			// (`{ declare declare … x; }`), and these reads from each word read the
+			// rest of the run only once, where they took time quadratic in its length.
+			#noDeclarationFrom = {
+				/** @type {Set<number>} */
+				after_modifier: new Set(),
+				/** @type {Set<number>} */
+				modifiers: new Set(),
+				/** @type {Set<number>} */
+				starts: new Set(),
+			};
 			// Where the declaration after an `abstract` that `tsParseDeclaration`
 			// reports starts, which keeps acorn-typescript's reading of modifiers.
 			#declarationAfterAbstractStart = -1;
@@ -9767,6 +9782,41 @@ export function TSRXPlugin(config) {
 				token = ahead === 0 ? this.getCurLookaheadState() : this.lookahead(ahead),
 			) {
 				const is_identifier = Parser.acornTypeScript.tokenIsIdentifier;
+				const none = this.#noDeclarationFrom.after_modifier;
+				// The `abstract`s and `declare`s before it, read in a loop, where a call
+				// for each overflowed the stack for thousands (see `#noDeclarationFrom`).
+				/** @type {string[]} */
+				const words = [];
+				/** @type {number[]} */
+				const starts = [];
+				for (;;) {
+					if (none.has(token.start)) break;
+					const word = is_identifier(token.type) ? /** @type {string} */ (token.value) : '';
+					if (word !== 'abstract' && word !== 'declare') {
+						const declaration = this.#declarationAt(token);
+						if (declaration) return [...words, ...declaration];
+						break;
+					}
+					starts.push(token.start);
+					const next = this.#tokenAfter(token);
+					if (regex_line_break.test(this.input.slice(token.end, next.start))) break;
+					words.push(word);
+					token = next;
+				}
+				for (const start of starts) none.add(start);
+				return null;
+			}
+
+			/**
+			 * The word that starts the declaration TypeScript's parser reads from
+			 * `token` (see `#declarationAfterModifier`), after any `async` before
+			 * `function`, or `null`. Not `abstract` or `declare`, which are read
+			 * before.
+			 * @param {Parse.LookaheadState} token
+			 * @returns {string[] | null}
+			 */
+			#declarationAt(token) {
+				const is_identifier = Parser.acornTypeScript.tokenIsIdentifier;
 				switch (token.type) {
 					case tt._class:
 					case tt._function:
@@ -9820,12 +9870,6 @@ export function TSRXPlugin(config) {
 					}
 					case 'async':
 						return same_line && next.type === tt._function ? [word, 'function'] : null;
-					case 'abstract':
-					case 'declare': {
-						if (!same_line) return null;
-						const declaration = this.#declarationAfterModifier(ahead + 1, next);
-						return declaration && [word, ...declaration];
-					}
 				}
 				return null;
 			}
@@ -9931,18 +9975,24 @@ export function TSRXPlugin(config) {
 				/** @type {Parse.LookaheadState[]} */
 				const modifiers = [];
 				let declaration_expected = -1;
-				// Each token read once (see `#tokenAfter`).
+				// Each token read once (see `#tokenAfter`), and the words from which a
+				// read found no declaration not again (see `#noDeclarationFrom`).
+				const none = this.#noDeclarationFrom.modifiers;
+				/** @type {number[]} */
+				const starts = [];
 				let token = ahead === 0 ? this.getCurLookaheadState() : this.lookahead(ahead);
 				for (;;) {
+					if (none.has(token.start)) break;
 					const word = is_identifier(token.type) ? /** @type {string} */ (token.value) : '';
 					if (DECLARATION_MODIFIERS.has(word)) {
+						starts.push(token.start);
 						if (word === 'static') {
 							// TypeScript reports it where the modifiers before it end.
 							if (declaration_expected === -1 && modifiers.some((m) => m.value === 'static')) {
 								declaration_expected = /** @type {Parse.LookaheadState} */ (modifiers.at(-1)).end;
 							}
 						} else if (this.#lineBreakAfter(token.end)) {
-							return null;
+							break;
 						}
 						if (declaration_expected === -1) modifiers.push(token);
 						ahead++;
@@ -9950,10 +10000,11 @@ export function TSRXPlugin(config) {
 						continue;
 					}
 					if (token.type === tt._export) {
+						starts.push(token.start);
 						const next = this.#tokenAfter(token);
 						if (next.type === tt._default) {
 							const exported = this.#defaultExportedDeclaration(ahead + 2);
-							if (exported === null) return null;
+							if (exported === null) break;
 							modifiers.push(token, next, ...exported.modifiers);
 							return { modifiers, declaration: exported.declaration, declaration_expected };
 						}
@@ -9965,7 +10016,7 @@ export function TSRXPlugin(config) {
 							after.type === tstt.at ||
 							(after.type === tt.name && after.value === 'as')
 						) {
-							return null;
+							break;
 						}
 						if (declaration_expected === -1) modifiers.push(token);
 						ahead++;
@@ -9974,10 +10025,13 @@ export function TSRXPlugin(config) {
 					}
 					if (modifiers.length === 0) return null;
 					const declaration = this.#declarationAfterModifier(ahead, token);
-					return declaration?.length === 1
-						? { modifiers, declaration: declaration[0], declaration_expected }
-						: null;
+					if (declaration?.length === 1) {
+						return { modifiers, declaration: declaration[0], declaration_expected };
+					}
+					break;
 				}
+				for (const start of starts) none.add(start);
+				return null;
 			}
 
 			/**
@@ -10640,10 +10694,25 @@ export function TSRXPlugin(config) {
 			 * line (`static` on any line), and then one of these.
 			 */
 			#startsDeclaration() {
+				/** @type {number[]} */
+				const starts = [];
+				if (this.#readsDeclaration(starts)) return true;
+				for (const start of starts) this.#noDeclarationFrom.starts.add(start);
+				return false;
+			}
+
+			/**
+			 * `#startsDeclaration`, which adds where the modifiers and `export`s it
+			 * comes to start to `starts`.
+			 * @param {number[]} starts
+			 */
+			#readsDeclaration(starts) {
 				const is_identifier = Parser.acornTypeScript.tokenIsIdentifier;
-				// Each token read once (see `#tokenAfter`).
+				// Each token read once (see `#tokenAfter`), and the words from which a
+				// read found no declaration not again (see `#noDeclarationFrom`).
 				let token = this.getCurLookaheadState();
 				for (;;) {
+					if (this.#noDeclarationFrom.starts.has(token.start)) return false;
 					if (!is_identifier(token.type)) {
 						if (token.type === tt._import) {
 							// An import declaration, not `import(…)` or `import.meta`.
@@ -10657,6 +10726,7 @@ export function TSRXPlugin(config) {
 							);
 						}
 						if (token.type === tt._export) {
+							starts.push(token.start);
 							const next = this.#tokenAfter(token);
 							const after = next.type === tstt.type ? this.#tokenAfter(next) : next;
 							if (
@@ -10714,6 +10784,7 @@ export function TSRXPlugin(config) {
 									!TYPESCRIPT_KEYWORD_NAMES.has(/** @type {string} */ (next.value)))
 							);
 						case 'static':
+							starts.push(token.start);
 							token = next;
 							continue;
 						case 'abstract':
@@ -10724,6 +10795,7 @@ export function TSRXPlugin(config) {
 						case 'protected':
 						case 'public':
 						case 'readonly':
+							starts.push(token.start);
 							if (!same_line) return false;
 							// `declare type` starts a type alias.
 							if (word === 'declare' && next.type === tstt.type) return true;

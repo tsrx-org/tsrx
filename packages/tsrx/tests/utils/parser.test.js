@@ -19080,6 +19080,46 @@ describe("TypeScript's syntax error where acorn reports another", () => {
 		expect(errors.map((error) => [error.code, error.pos])).toEqual([['TS1184', 2]]);
 	});
 
+	it('reads a long run of `declare` before no declaration in linear time', () => {
+		// Each `declare` is a statement there, the name `declare`, and the reads
+		// of the modifiers from each read the rest of the run again: 1,500 took
+		// seconds.
+		const words = 'declare '.repeat(3000);
+		for (const source of [`{ ${words}x; }`, `${words}x;`, `declare namespace N { ${words}x; }`]) {
+			for (const options of [
+				undefined,
+				{ collect: true, errors: [] },
+				{ loose: true, errors: [] },
+			]) {
+				const start = performance.now();
+				const program = parseModule(source, 'App.tsrx', options);
+				expect(performance.now() - start, source.slice(0, 24)).toBeLessThan(1000);
+				expect(options?.errors ?? [], source.slice(0, 24)).toEqual([]);
+				/** @type {any} */
+				const first = program.body[0];
+				const statements = source.startsWith('{')
+					? first.body
+					: source.startsWith('declare namespace')
+						? first.body.body
+						: program.body;
+				expect(statements.length, source.slice(0, 24)).toBe(3001);
+			}
+		}
+	});
+
+	it('reads thousands of `declare` and `abstract` without overflowing the stack', () => {
+		// Before a declaration or a name, where a call for each word read the
+		// rest of the run: `Not enough stack space to parse input`.
+		for (const [source, code] of [
+			[`{ ${'declare '.repeat(20000)}let x; }`, 'TS1184'],
+			[`{ ${'declare abstract '.repeat(10000)}x; }`, 'TS1434'],
+		]) {
+			expect(() => parseModule(source, 'App.tsrx'), source.slice(0, 24)).toThrow(
+				expect.objectContaining({ code }),
+			);
+		}
+	});
+
 	it('reports `import` after `new` as a missing expression', async () => {
 		await expect_thrown([
 			['new import.foo();', TS_ERRORS.EXPRESSION_EXPECTED, 'import'],
