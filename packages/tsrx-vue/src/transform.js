@@ -2592,10 +2592,7 @@ function is_typeof_name(node) {
 function holds_owner(identifier) {
 	const binding = resolve_reference(identifier);
 	if (binding === null) return is_owner_name(identifier.name);
-	// Declaring a binding reads nothing; what it's given is read where it's
-	// written.
-	if (!binding || reference_key(binding.node) === reference_key(identifier)) return false;
-	return find_tainted().tainted.has(binding);
+	return !!binding && find_tainted().tainted.has(binding);
 }
 
 /**

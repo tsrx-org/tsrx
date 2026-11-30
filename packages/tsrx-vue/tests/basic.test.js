@@ -4944,6 +4944,10 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		function readGlobal() { return GlobalVue.useAttrs(); }
 		let reassignedVue: any = Vue;
 		reassignedVue = { read: Vue.useAttrs };
+		const pushedFns: any[] = [];
+		pushedFns.push(attrs);
+		const { read: defaultRead = attrs } = (globalThis as any).options ?? {};
+		const VueAlias = Vue;
 		const firstOf: any[] = [{}];
 		firstOf.at(0).read = attrs;
 		let LaterContext: any;
@@ -5095,10 +5099,15 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		// What holds owner code counts wherever it's read, even only as a value.
 		['a function that calls one, read as a value', 'useField'],
 		['currentInstance read by a computed key', "(namespaceBox.Vue as any)['currentInstance']"],
-		["Vue's namespace in an object", '(namespaceBox.Vue as any).useAttrs()'],
-		["Vue's namespace assigned to a binding", '(assignedVue.useAttrs as any)()'],
-		["Vue's namespace spread into an object", '(spreadVue.useAttrs as any)()'],
-		["what a function that returns Vue's namespace returned", '(getVue() as any).useAttrs()'],
+		["Vue's namespace in an object", '(namespaceBox.Vue as any)[(props as any).key]()'],
+		["Vue's namespace assigned to a binding", '(assignedVue as any)[(props as any).key]()'],
+		["Vue's namespace spread into an object", '(spreadVue as any)[(props as any).key]()'],
+		[
+			"what a function that returns Vue's namespace returned",
+			'(getVue() as any)[(props as any).key]()',
+		],
+		['an owner function pushed by a method', 'pushedFns[0]()'],
+		["a pattern's default", 'defaultRead()'],
 		['an owner function written through a destructured part', 'innerHolder.inner.read()'],
 		['a function calling an owner member of a global namespace', 'readGlobal()'],
 		["a let given Vue's namespace, then an object holding one", 'reassignedVue.read()'],
@@ -5160,6 +5169,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		["a plain member of Vue's namespace", 'Vue.ref(0)', ''],
 		["a plain function destructured from Vue's namespace", 'plainRef(0)', ''],
 		["a plain function destructured from Vue's namespace beside the rest", 'refBesideRest(0)', ''],
+		["a plain member of a constant given Vue's namespace", 'VueAlias.ref(0)', ''],
 		['a recursive function', 'walk(2)', ''],
 		['typeof an owner function', 'typeof useAttrs', ''],
 		['a function whose parameter is named h', 'doubleHeight(2)', ''],
@@ -5541,6 +5551,74 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(code).not.toContain('<__TsrxScope ');
 		expect(code).not.toContain('_$_case');
 		expect(code).toMatch(/\{item\.value\.on\s*\? \(\(\) => \{/);
+	});
+
+	it.each([
+		["hands Vue's namespace to a call", '(globalThis as any).use(Vue);'],
+		[
+			"hands an owner member of Vue's namespace to a call",
+			'(globalThis as any).use(Vue.useAttrs);',
+		],
+	])('keeps the shared lowering for a branch statement that %s', (_name, statement) => {
+		const { code } = compile(
+			`import * as Vue from 'vue';
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						${statement}
+						const value = 1;
+						<b>{value}</b>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('<__TsrxScope ');
+	});
+
+	it('keeps the shared lowering for a global named like an owner function, read or stored', () => {
+		// An auto-import fills the global in.
+		const { code } = compile(
+			`const read = useSlots;
+			export function Stored(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const own = read();
+						<b>{String(own)}</b>
+					}
+				</div>
+			}
+			export function Read(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						(globalThis as any).use(useSlots);
+						const value = 1;
+						<b>{value}</b>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('<__TsrxScope ');
+	});
+
+	it("keeps the shared lowering for a branch that calls a component's parameter defaulting to one", () => {
+		const { code } = compile(
+			`import { useAttrs } from 'vue';
+			export function App({ on, read = useAttrs }: { on: boolean; read?: () => any }) @{
+				<div>
+					@if (on) {
+						const own = read();
+						<b>{String(own.title)}</b>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('<__TsrxScope ');
 	});
 
 	it("keeps the shared lowering for a branch that calls one imported from a file of Vue's package", () => {
