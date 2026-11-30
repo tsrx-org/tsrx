@@ -4957,6 +4957,9 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		nonNullAssigned! = attrs;
 		let readLater: any = () => null;
 		readLater! = attrs;
+		const passThrough = (fn: any) => fn;
+		function passBlock(fn: any) { if (fn) { return fn; } return 0; }
+		const unaryModel = { get title() { return 'ready'; }, set title(value: unknown) { attrs(); } };
 		const labels = { get title() { return attrs().title; } };
 		const currentInstanceFn = (n: number) => n;
 		Object.defineProperty(currentInstanceFn, 'title', { get: () => attrs().title });
@@ -5080,6 +5083,18 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'(() => { const h = nonNullAssigned!; return h(); })()',
 		],
 		['a binding of another name assigned through a non-null assertion', 'readLater()'],
+		[
+			'a local h that returns its argument',
+			'(() => { const h = passThrough; return h((props as any).read)(); })()',
+		],
+		[
+			'a local h whose body returns its argument',
+			'(() => { const h = passBlock; return h((props as any).read)(); })()',
+		],
+		[
+			'the props bound to a name currentInstance',
+			'(() => { const currentInstance = props as any; return currentInstance.read(); })()',
+		],
 		['a getter read by a computed key', '(labels as any)[(props as any).field]'],
 		[
 			'a getter added to a function named currentInstance',
@@ -5164,6 +5179,8 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['a plain field of an instance whose method calls one', 'reader.label', ''],
 		['a function whose parameter is named h', 'doubleHeight(2)', ''],
 		['a getter whose setter calls one, read', 'field.title', ''],
+		['a getter whose setter calls one, read under !', '!unaryModel.title', ''],
+		["typeof a member of Vue's namespace", 'typeof Vue.useHost', ''],
 		[
 			'a parameter named currentInstance that is never read',
 			'[1].map((currentInstance: number) => 1)',
@@ -5354,6 +5371,23 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		);
 
 		expect(code).not.toContain('<__TsrxScope ');
+	});
+
+	it("renders a branch that reads a plain member of Vue's namespace imported as h through TsrxScope", () => {
+		const { code } = compile(
+			`import * as h from 'vue';
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const value = h.ref(0);
+						<b>{value.value}</b>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<__TsrxScope v-if={props.on} ');
 	});
 
 	it('renders a branch that calls a method of what a function of the module returned through TsrxScope', () => {

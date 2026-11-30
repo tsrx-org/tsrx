@@ -2614,7 +2614,9 @@ function reads_owner(node, parent) {
 	if (
 		value.type === 'UnaryExpression' &&
 		value.operator === 'typeof' &&
-		value.argument.type === 'Identifier'
+		(value.argument.type === 'Identifier' ||
+			(value.argument.type === 'MemberExpression' &&
+				value_kind(/** @type {AST.Expression} */ (value.argument.object)) === 'namespace'))
 	) {
 		return false;
 	}
@@ -2766,9 +2768,7 @@ function reference_reads_owner(identifier) {
 	if (kind === 'owner') return true;
 	if (binding && reference_key(binding.node) === reference_key(identifier)) return false;
 	return (
-		identifier.name === 'currentInstance' &&
-		kind !== 'props' &&
-		!(kind === null && binding && visibly_plain(binding))
+		identifier.name === 'currentInstance' && !(kind === null && binding && visibly_plain(binding))
 	);
 }
 
@@ -2876,8 +2876,8 @@ function used_whole(reference) {
 /**
  * Whether the function `fn` runs no code but its own: its parameters are
  * plain names, and its body only declares and assigns names of its own,
- * returns, branches, and computes with operators on its own names and
- * literals. It calls nothing, reads no member (a getter, a computed's
+ * branches, computes with operators on its own names and literals, and
+ * returns only what an operator makes (`primitive`), never an argument. It calls nothing, reads no member (a getter, a computed's
  * `value`), takes nothing apart or spreads or iterates it (a getter, an
  * iterator), and reads no `this`, `super` or name it doesn't declare. An
  * argument still converts to a primitive where an operator needs one, which
@@ -2922,10 +2922,58 @@ function runs_only_itself(fn) {
 			([key, child]) => NOT_OWNER_KEYS.has(key) || own(child, value),
 		);
 	};
+	const body = /** @type {{ body: AST.Node }} */ (fn).body;
 	return (
 		own(/** @type {{ params: unknown }} */ (fn).params, fn) &&
-		own(/** @type {{ body: unknown }} */ (fn).body, fn)
+		own(body, fn) &&
+		(body.type === 'BlockStatement' ? returns_primitives(body) : primitive(body))
 	);
+}
+
+/**
+ * Whether every `return` in `node` (not in a function inside it) returns
+ * what `primitive` takes, or nothing.
+ *
+ * @param {unknown} node
+ * @returns {boolean}
+ */
+function returns_primitives(node) {
+	if (Array.isArray(node)) return node.every(returns_primitives);
+	if (!node || typeof node !== 'object') return true;
+	const value = /** @type {AST.Node} */ (node);
+	if (value.type === 'ReturnStatement') return !value.argument || primitive(value.argument);
+	return Object.entries(value).every(
+		([key, child]) => NOT_OWNER_KEYS.has(key) || returns_primitives(child),
+	);
+}
+
+/**
+ * Whether `node` always makes a primitive, never hands back a value it was
+ * given (an argument could be Vue's `useAttrs`): a literal, a template, an
+ * arithmetic, comparison or unary operator, or a choice or a sequence of
+ * these.
+ *
+ * @param {AST.Node} node
+ * @returns {boolean}
+ */
+function primitive(node) {
+	const value = unwrap_expression(node);
+	switch (value.type) {
+		case 'Literal':
+			return !('regex' in value);
+		case 'TemplateLiteral':
+		case 'BinaryExpression':
+		case 'UpdateExpression':
+			return true;
+		case 'UnaryExpression':
+			return value.operator !== 'delete';
+		case 'ConditionalExpression':
+			return primitive(value.consequent) && primitive(value.alternate);
+		case 'LogicalExpression':
+			return primitive(value.left) && primitive(value.right);
+		default:
+			return false;
+	}
 }
 
 /** Nodes `runs_only_itself` allows as they are; their children are checked. */
@@ -3400,9 +3448,7 @@ function value_kind(expression) {
 			// A name spelled like an owner function may be one, unless the
 			// module visibly made it plain (a local `h`).
 			return OWNER_CALLS.has(node.name) &&
-				kind !== 'owner' &&
-				kind !== 'wrapper' &&
-				!(kind === null && binding && visibly_plain(binding))
+				(kind === 'unknown' || (kind === null && !(binding && visibly_plain(binding))))
 				? 'wrapper'
 				: kind;
 		}
@@ -3591,7 +3637,7 @@ function accessor_use(member, parent) {
 	if (
 		!user ||
 		user.type === 'UpdateExpression' ||
-		user.type === 'UnaryExpression' ||
+		(user.type === 'UnaryExpression' && user.operator === 'delete') ||
 		user.type === 'Property' ||
 		user.type === 'ArrayPattern' ||
 		user.type === 'RestElement' ||
