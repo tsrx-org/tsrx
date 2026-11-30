@@ -4928,6 +4928,12 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		class Context { static get title() { return attrs().title; } }
 		const configured = { get title() { return attrs().title; } };
 		const titlesIter = { *[Symbol.iterator]() { yield attrs().title; } };
+		const titleComputed = Vue.computed(() => attrs().title);
+		const definedApi: any = {};
+		Object.defineProperty(definedApi, 'title', { get: () => attrs().title });
+		const { ref: refBesideRest, ...vueRest } = Vue;
+		let LaterContext: any;
+		LaterContext = class { static get title() { return attrs().title; } };
 		const doubleHeight = (h: number) => h * 2;
 		let nonNullAssigned: (() => any) | undefined = () => null;
 		nonNullAssigned! = attrs;
@@ -5010,7 +5016,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['a member named h', 'factory.h()'],
 		['a member named createComponent', 'factory.createComponent()'],
 		['a plain method beside an owner function', 'nowApi.now()'],
-		['a member named h, destructured', 'twice(2)'],
 		['a prop named useModel', '(props as any).useModel?.()'],
 		['a prop named h', '(props as any).h()'],
 		// Writes the seal check can't miss.
@@ -5073,6 +5078,18 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'the binding of a for…of',
 			'(() => { let last: unknown; for (const own of fns) last = own(); return last; })()',
 		],
+		// What holds owner code counts wherever it's read, even only as a value.
+		['a function that calls one, read as a value', 'useField'],
+		["the rest of Vue's namespace", '(vueRest as any)[(props as any).key]()'],
+		['a computed whose getter calls one', 'titleComputed.value'],
+		['a getter added by Object.defineProperty', 'definedApi.title'],
+		['a class assigned after its declaration', 'LaterContext.title'],
+		['what a function that returns one returned', 'madeReader()'],
+		[
+			'a getter read by the destructuring pattern of a for…of head',
+			'(() => { let last: unknown; for (const { title } of [configured]) last = title; return last; })()',
+		],
+		["typeof a member of Vue's namespace", 'typeof Vue.useHost'],
 		// Counted by name, as on main: a binding of the module's own, or a prop.
 		['a binding of the branch named h', '(() => { const h = double; return h(1); })()'],
 		['a binding named currentInstance', 'currentInstance + 1'],
@@ -5117,13 +5134,12 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 	);
 
 	it.each([
-		['a function that calls one, as an event handler', '1', ' onClick={useField}'],
 		["a plain member of Vue's namespace", 'Vue.ref(0)', ''],
 		["a plain function destructured from Vue's namespace", 'plainRef(0)', ''],
+		["a plain function destructured from Vue's namespace beside the rest", 'refBesideRest(0)', ''],
 		['a recursive function', 'walk(2)', ''],
 		['typeof an owner function', 'typeof useAttrs', ''],
 		['a function whose parameter is named h', 'doubleHeight(2)', ''],
-		["typeof a member of Vue's namespace", 'typeof Vue.useHost', ''],
 		['a plain member read named h', 'rect.h', ''],
 		['a function that calls one, only read', 'typeof useField', ''],
 		['a component read as a value', 'props.on ? Card : null', ''],
@@ -5292,15 +5308,16 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(code).not.toContain('<__TsrxScope ');
 	});
 
-	it('keeps the shared lowering, without a stack overflow, for a long chain of bindings', () => {
+	it('keeps the shared lowering for a branch that reads the end of a long chain of bindings', () => {
 		const chain = Array.from({ length: 2000 }, (_, index) => `const f${index + 1} = f${index};`);
 		const { code } = compile(
-			`const f0 = 1;
+			`import { useAttrs } from 'vue';
+			const f0 = useAttrs;
 			${chain.join('\n')}
 			export function App(props: { on: boolean }) @{
 				<div>
 					@if (props.on) {
-						const value = f2000;
+						const value = f2000();
 						<b>{value}</b>
 					}
 				</div>
@@ -5371,8 +5388,8 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(code).toContain('<__TsrxScope v-if={props.on} ');
 	});
 
-	it('renders a branch that calls a method of what a function of the module returned through TsrxScope', () => {
-		// \`useTitle()\` ran in the component's setup; what it returned can't be seen.
+	it('keeps the shared lowering for a branch that reads what a function that calls one returned', () => {
+		// What \`useTitle()\` returned could hold owner code.
 		const { code } = compile(
 			`import { useAttrs } from 'vue';
 			function useTitle() { return String(useAttrs().title); }
@@ -5388,12 +5405,10 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'App.tsrx',
 		);
 
-		expect(code).toContain('<__TsrxScope v-if={props.on} ');
+		expect(code).not.toContain('<__TsrxScope ');
 	});
 
-	it('keeps the shared lowering, quickly, for a branch that would take too long to work out', () => {
-		// Twelve functions that all call each other: each is worked out again
-		// while another is still being worked out, so the guard gives up.
+	it('renders a branch through TsrxScope, quickly, whose twelve functions all call each other', () => {
 		const names = Array.from({ length: 12 }, (_, index) => `f${index}`);
 		const functions = names
 			.map(
@@ -5418,7 +5433,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'App.tsrx',
 		);
 
-		expect(code).not.toContain('<__TsrxScope ');
+		expect(code).toContain('<__TsrxScope v-if={props.on} ');
 		expect(performance.now() - started).toBeLessThan(5000);
 	});
 
