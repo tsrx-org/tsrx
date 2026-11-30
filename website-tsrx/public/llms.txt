@@ -1712,14 +1712,15 @@ helpers that resolve a name or a slot, register a template ref or set a scope id
 and the like), `setCurrentInstance`, or vue-jsx-vapor's `h`, `useProps`,
 `useFullProps` or `defineExpose`, reads `currentInstance`, renders a `<slot>`,
 or has a string literal `ref` keeps rendering as before, in its component. The
-compiler follows names through the module's imports and bindings: an import from
-Vue under another name, a destructure of Vue's namespace, a stored or bound
-function, an object or array that holds one, and a function or class of the
-module's own that calls one of these all count, and so does using a member of
-such a value, since a getter, a setter or an iterator of it can run. Anything
-named like one of these still counts by name, even a binding of your own
-(`const h = (n) => n * 2`), a prop (`props.useModel()`, `props.currentInstance`)
-or a member (`factory.h()`), and so does a call in an event handler. A
+compiler also follows the module's imports and bindings: a branch that reads an
+owner function imported from Vue under another name or taken out of Vue's
+namespace, anything given one or something that mentions one (a stored function,
+an object, a `computed`, what a function that calls one returned), or a function
+or class of the module's own that calls one keeps rendering in its component,
+even where it only reads the value (a handler, `attrs.title` after
+`const attrs = useAttrs()` in setup). Anything named like one of these still
+counts by name, even a binding of your own (`const h = (n) => n * 2`), a prop
+(`props.useModel()`, `props.currentInstance`) or a member (`factory.h()`). A
 composable of another module that calls one of these gets the scope, since the
 compiler can't see into it, so call it in the component's own setup. A string
 `ref` passed through a binding or a spread in a scope registers with the scope.
