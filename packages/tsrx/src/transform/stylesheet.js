@@ -771,37 +771,63 @@ function is_type_after_global(relative_selector, index) {
 }
 
 /**
- * Where the selector before the bare `:global` at `index` of
- * `relative_selector`, and any bare `:global`s right before it, ends, if it
- * meets the whitespace after the `:global` in the output once they are
- * dropped, or -1. The hash of a compound that takes one (`hashed`) goes after
- * its last selector but pseudo-classes and pseudo-elements, and so between
- * them, and so does the `)` of the `:is()` a type selector after a
- * `:global(...)` goes in. Only the last of a run of bare `:global`s has
- * whitespace after it, so a run is read once.
+ * Where the selector before the bare `:global` at `index` of the compound at
+ * `compound` of `selector` ends, if it meets the whitespace after the
+ * `:global` in the output once the text between them is dropped, or -1. That
+ * text is the bare `:global`s right before it, and a descendant combinator
+ * dropped with the first `:global` of a compound (see `drops_combinator`),
+ * with the bare `:global`s that end the compound before it: a comment and a
+ * space between `.a.\62` and `:global .b`.
  *
- * @param {AST.CSS.RelativeSelector} relative_selector
+ * The hash of a compound that takes one (`takes_hash`) goes after its last
+ * selector but pseudo-classes and pseudo-elements, and so between them, and
+ * so does the `)` of the `:is()` a type selector after a `:global(...)` goes
+ * in. Only the last of the `:global`s that text holds has whitespace after it
+ * that the output keeps, so the text is read once.
+ *
+ * @param {AST.CSS.ComplexSelector} selector
+ * @param {number} compound
  * @param {number} index
- * @param {boolean} hashed
+ * @param {(relative_selector: AST.CSS.RelativeSelector) => boolean} takes_hash
+ * @param {(relative_selector: AST.CSS.RelativeSelector) => boolean} drops_combinator
  * @param {string} source
  */
-function exposed_end(relative_selector, index, hashed, source) {
-	const selectors = relative_selector.selectors;
-	if (!regex_css_whitespace.test(source[selectors[index].end] ?? '')) return -1;
-	let i = index - 1;
-	while (i >= 0 && is_bare_global(selectors[i])) i--;
-	const previous = selectors[i];
+function exposed_end(selector, compound, index, takes_hash, drops_combinator, source) {
+	let relative_selector = selector.children[compound];
+	let selectors = relative_selector.selectors;
+	const next = selector.children[compound + 1];
 	if (
-		previous === undefined ||
-		is_type_after_global(relative_selector, i) ||
-		(hashed &&
-			previous.type !== 'PseudoClassSelector' &&
-			previous.type !== 'PseudoElementSelector') ||
-		source.slice(previous.end, selectors[index].start) !== ':global'.repeat(index - 1 - i)
+		!regex_css_whitespace.test(source[selectors[index].end] ?? '') ||
+		(index === selectors.length - 1 && next !== undefined && drops_combinator(next))
 	) {
 		return -1;
 	}
-	return previous.end;
+	// Where the dropped text starts, and the selector before it.
+	let at = selectors[index].start;
+	let i = index;
+	for (;;) {
+		if (i === 0) {
+			if (compound === 0 || !drops_combinator(relative_selector)) return -1;
+			at = /** @type {AST.CSS.Combinator} */ (relative_selector.combinator).start;
+			relative_selector = selector.children[--compound];
+			selectors = relative_selector.selectors;
+			i = selectors.length;
+		}
+		const previous = selectors[i - 1];
+		if (previous.end !== at) return -1;
+		if (!is_bare_global(previous)) break;
+		at = previous.start;
+		i--;
+	}
+	if (
+		is_type_after_global(relative_selector, i - 1) ||
+		(takes_hash(relative_selector) &&
+			selectors[i - 1].type !== 'PseudoClassSelector' &&
+			selectors[i - 1].type !== 'PseudoElementSelector')
+	) {
+		return -1;
+	}
+	return at;
 }
 
 /**
@@ -1245,31 +1271,72 @@ const visitors = {
 		// which removes it before this runs.
 		const kept = !is_pruned(node, context.path);
 
-		for (const relative_selector of node.children) {
-			// Skip scoping if we're inside a global block, or a pruned selector,
-			// whose hash a minified output would keep on its own
-			// (`.missing:is(.icon), .wrap` gave `.<hash> .wrap.<hash>`). A compound
-			// with :root or :host never takes the hash, nor the specificity bump,
-			// which goes to the next compound as it does after :root alone.
-			const scoped =
-				kept &&
-				relative_selector.metadata.scoped &&
-				!relative_selector.metadata.is_global_like &&
-				!is_in_global_block(context.path);
-			// An `&` stands for the rule around it, which has the hash already,
-			// except directly in a `@scope`, where it is the scope's root.
-			const nested =
-				relative_selector.selectors.some((s) => s.type === 'NestingSelector') &&
-				!is_scope_root_ampersand(node.metadata.rule);
-			const source = context.state.code.original;
-			if (relative_selector.metadata.is_global && !insideScopingPseudo) {
+		/**
+		 * Whether the compound is a global one, whose first selector is a
+		 * `:global`, read as such here.
+		 * @param {AST.CSS.RelativeSelector} relative_selector
+		 */
+		const global_compound = (relative_selector) =>
+			relative_selector.metadata.is_global && !insideScopingPseudo;
+		/**
+		 * Skip scoping if we're inside a global block, or a pruned selector,
+		 * whose hash a minified output would keep on its own
+		 * (`.missing:is(.icon), .wrap` gave `.<hash> .wrap.<hash>`). A compound
+		 * with :root or :host never takes the hash, nor the specificity bump,
+		 * which goes to the next compound as it does after :root alone.
+		 * @param {AST.CSS.RelativeSelector} relative_selector
+		 */
+		const is_scoped = (relative_selector) =>
+			kept &&
+			relative_selector.metadata.scoped &&
+			!relative_selector.metadata.is_global_like &&
+			!is_in_global_block(context.path);
+		/**
+		 * An `&` stands for the rule around it, which has the hash already,
+		 * except directly in a `@scope`, where it is the scope's root.
+		 * @param {AST.CSS.RelativeSelector} relative_selector
+		 */
+		const is_nested = (relative_selector) =>
+			relative_selector.selectors.some((s) => s.type === 'NestingSelector') &&
+			!is_scope_root_ampersand(node.metadata.rule);
+		/**
+		 * Whether the compound takes the hash (see below).
+		 * @param {AST.CSS.RelativeSelector} relative_selector
+		 */
+		const takes_hash = (relative_selector) =>
+			!global_compound(relative_selector) &&
+			is_scoped(relative_selector) &&
+			!is_nested(relative_selector);
+		/**
+		 * Whether the descendant combinator before the compound is dropped with
+		 * its first selector, a bare `:global` (see `remove_global_pseudo_class`).
+		 * @param {AST.CSS.RelativeSelector} relative_selector
+		 */
+		const drops_combinator = (relative_selector) =>
+			global_compound(relative_selector) &&
+			relative_selector.combinator?.name === ' ' &&
+			is_bare_global(relative_selector.selectors[0]);
+
+		for (const [compound, relative_selector] of node.children.entries()) {
+			const scoped = is_scoped(relative_selector);
+			const nested = is_nested(relative_selector);
+			/** @param {number} i */
+			const exposed = (i) =>
+				exposed_end(node, compound, i, takes_hash, drops_combinator, context.state.code.original);
+			if (global_compound(relative_selector)) {
 				const global = /** @type {AST.CSS.PseudoClassSelector} */ (relative_selector.selectors[0]);
-				remove_global_pseudo_class(global, relative_selector.combinator, context.state, kept);
+				remove_global_pseudo_class(
+					global,
+					relative_selector.combinator,
+					context.state,
+					kept,
+					false,
+					exposed(0),
+				);
 				// So is any other :global(...) of the compound (`:global(div):global(.x)`).
 				for (const [i, selector] of relative_selector.selectors.entries()) {
 					if (i > 0 && selector.type === 'PseudoClassSelector' && selector.name === 'global') {
-						const exposed = exposed_end(relative_selector, i, false, source);
-						remove_global_pseudo_class(selector, null, context.state, kept, kept, exposed);
+						remove_global_pseudo_class(selector, null, context.state, kept, kept, exposed(i));
 					}
 				}
 				if (kept) wrap_type_after_global(relative_selector, context.state);
@@ -1292,8 +1359,14 @@ const visitors = {
 				// for any :global() or :global at the middle of compound selector
 				for (const [i, selector] of relative_selector.selectors.entries()) {
 					if (selector.type === 'PseudoClassSelector' && selector.name === 'global') {
-						const exposed = exposed_end(relative_selector, i, scoped && !nested, source);
-						remove_global_pseudo_class(selector, null, context.state, kept, kept && i > 0, exposed);
+						remove_global_pseudo_class(
+							selector,
+							null,
+							context.state,
+							kept,
+							kept && i > 0,
+							exposed(i),
+						);
 					}
 				}
 				if (kept) wrap_type_after_global(relative_selector, context.state);

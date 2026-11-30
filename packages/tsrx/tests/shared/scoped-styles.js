@@ -2098,6 +2098,16 @@ export function runSharedScopedStyleTests({
 					(hash) => `.wrap.${hash}:hove\\72  .icon:where(.${hash}) {`,
 				],
 				[':global:global(.wrap)di\\76:global :global.icon', () => '.wrap:is(di\\76).icon {'],
+				// And where the descendant combinator before a bare :global is dropped
+				// with it, comments and all: the escape meets the whitespace after it
+				// (`.wrap.\62<comment> :global .icon` gave `.wrap.\62 .icon`). A scoped
+				// compound's hash ends the escape there too.
+				[':global.wrap.\\62/**/ :global .icon', () => '.wrap.\\62  .icon {'],
+				[':global.wrap.\\62:global/**/ :global .icon', () => '.wrap.\\62  .icon {'],
+				[':global.wrap.\\62/**/\n:global:global .icon', () => '.wrap.\\62  .icon {'],
+				[':global.wrap.\\62/**/ :global :global .icon', () => '.wrap.\\62  .icon {'],
+				['.wra\\70/**/ :global .icon', (hash) => `.wra\\70.${hash} .icon {`],
+				['.wra\\70:hove\\72/**/ :global .icon', (hash) => `.wra\\70.${hash}:hove\\72  .icon {`],
 				// Whitespace that CSS reads as part of a name, which the parser skips,
 				// stays as written, with what is around it.
 				[`.wrap:global( ${NBSP}.x)`, (hash) => `.wrap.${hash} ${NBSP}.x {`],
@@ -2147,12 +2157,22 @@ export function runSharedScopedStyleTests({
 				'App.tsrx',
 			);
 			expect(css).toContain(`.wrap.\\31.${hashes_of(cssHash)[0]}.icon {`);
-			// A run of bare :globals is read back once, from its last.
-			const run = `:global.wrap${':global'.repeat(40_000)} .icon { color: red; }`;
-			const start = performance.now();
-			const theme = compile(`export const theme = <style>${run}</style>;`, 'App.tsrx');
-			expect(performance.now() - start).toBeLessThan(2000);
-			expect(theme.css).toContain('.wrap .icon {');
+			// A run of bare :globals is read back once, from its last: four times
+			// the run takes about four times as long, where reading it back from
+			// each took sixteen (10.8 s for 40,000). The bound holds under load.
+			/** @param {number} n */
+			const time = (n) => {
+				const run = `:global.wrap${':global'.repeat(n)} .icon { color: red; }`;
+				const start = performance.now();
+				const theme = compile(`export const theme = <style>${run}</style>;`, 'App.tsrx');
+				expect(theme.css).toContain('.wrap .icon {');
+				return performance.now() - start;
+			};
+			const short = time(10_000);
+			const long = time(40_000);
+			expect(long, `10,000: ${short} ms; 40,000: ${long} ms`).toBeLessThan(
+				Math.max(6000, 8 * short),
+			);
 		});
 
 		it('reads a custom property whose value holds {} blocks', () => {
