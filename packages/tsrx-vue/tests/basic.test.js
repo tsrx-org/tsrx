@@ -4946,6 +4946,12 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		declare const useHost2: () => any;
 		class Context { static get title() { return attrs().title; } }
 		const doubleH = (n: number) => String(n);
+		const computedTitle = Vue.computed(() => attrs().title);
+		const readsComputed = () => computedTitle.value;
+		const k = 3;
+		const timesK = (n: number) => n * k;
+		var redeclaredGetter: any;
+		var redeclaredGetter = { get title() { return attrs().title; } };
 		const instanceBox: any = {};
 		Object.defineProperty(instanceBox, 'currentInstance', { get: () => (Vue as any).currentInstance });
 		function getReader() { return Vue.useAttrs; }
@@ -5042,6 +5048,13 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'(() => { const h = useSlots2; return h(); })()',
 		],
 		['a local h that calls a global', '(() => { const h = doubleH; return h(1); })()'],
+		['a local h that reads a computed', '(() => { const h = readsComputed; return h(); })()'],
+		['a local h that reads a name it closes over', '(() => { const h = timesK; return h(1); })()'],
+		['a getter of an object a var is declared again with', 'redeclaredGetter.title'],
+		[
+			'currentInstance of an object that holds the props',
+			'(() => { const box: any = { props }; return box.currentInstance; })()',
+		],
 		[
 			'a local currentInstance holding a getter',
 			'(() => { const currentInstance = instanceHolder; return currentInstance.title; })()',

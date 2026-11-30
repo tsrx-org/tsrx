@@ -2762,10 +2762,11 @@ function reference_reads_owner(identifier) {
 
 /**
  * Whether the module's own `binding` visibly holds nothing an owner call could
- * hide in: a literal, or a function or class that calls nothing (`const h =
- * (n) => n * 2`), or another such binding, and nothing else is assigned to it.
- * A binding named like an owner function counts by name otherwise, as before:
- * a function of the module's own can call one the compiler can't see.
+ * hide in: a literal, a function that runs no code but its own
+ * (`runs_only_itself`: `const h = (n) => n * 2`), or another such binding,
+ * and nothing else is assigned to it. A binding named like an owner function
+ * counts by name otherwise, as before: a function of the module's own can
+ * call one the compiler can't see, or run a getter that does.
  *
  * @param {Binding} binding
  * @returns {boolean}
@@ -2784,7 +2785,7 @@ function visibly_plain(binding) {
 		}
 		const initial = binding.initial;
 		if (initial?.type === 'FunctionDeclaration' || initial?.type === 'ClassDeclaration') {
-			return !makes_calls(initial);
+			return initial.type === 'FunctionDeclaration' && runs_only_itself(initial);
 		}
 		if (binding.declaration_kind !== 'const' && binding.declaration_kind !== 'let') return false;
 		const declarations = find_declarators(binding);
@@ -2800,8 +2801,7 @@ function visibly_plain(binding) {
 						return init.expressions.length === 0;
 					case 'ArrowFunctionExpression':
 					case 'FunctionExpression':
-					case 'ClassExpression':
-						return !makes_calls(init);
+						return runs_only_itself(init);
 					case 'Identifier': {
 						const other = resolve_reference(init);
 						return !!other && binding_kind(other) === null && visibly_plain(other);
@@ -2817,25 +2817,54 @@ function visibly_plain(binding) {
 }
 
 /**
- * Whether `node` calls anything: a call, `new` or tagged template anywhere in
- * it.
+ * Whether the function or class `fn` can run no code but its own: it calls
+ * nothing, reads no member (a getter, a computed's `value`), reads no
+ * `this` or `super`, and reads no name it doesn't declare itself, so
+ * what it works on comes from its arguments, which the branch hands it
+ * (`calls_owner`).
  *
- * @param {unknown} node
+ * @param {AST.Node} fn
  * @returns {boolean}
  */
-function makes_calls(node) {
-	if (Array.isArray(node)) return node.some(makes_calls);
-	if (!node || typeof node !== 'object') return false;
-	const type = /** @type {AST.Node} */ (node).type;
-	if (
-		type === 'CallExpression' ||
-		type === 'NewExpression' ||
-		type === 'TaggedTemplateExpression'
-	) {
-		return true;
-	}
-	return Object.entries(node).some(
-		([key, child]) => !NOT_OWNER_KEYS.has(key) && makes_calls(child),
+function runs_only_itself(fn) {
+	const resolver = owner_resolver;
+	const scope = resolver?.analysis.scopes.get(fn);
+	if (!scope) return false;
+	/**
+	 * @param {unknown} node
+	 * @param {AST.Node | null} parent
+	 * @returns {boolean}
+	 */
+	const own = (node, parent) => {
+		if (Array.isArray(node)) return node.every((child) => own(child, parent));
+		if (!node || typeof node !== 'object') return true;
+		const value = /** @type {AST.Node} */ (node);
+		switch (value.type) {
+			case 'CallExpression':
+			case 'NewExpression':
+			case 'TaggedTemplateExpression':
+			case 'MemberExpression':
+			case 'ThisExpression':
+			case 'Super':
+			case 'ImportExpression':
+			case 'ClassBody':
+				return false;
+			case 'Identifier': {
+				if (!parent || !reads_value(value, parent)) return true;
+				const binding = resolve_reference(value);
+				/** @type {ScopeInterface | null | undefined} */
+				let at = binding?.scope;
+				for (; at; at = at.parent) if (at === scope) return true;
+				return false;
+			}
+		}
+		return Object.entries(value).every(
+			([key, child]) => NOT_OWNER_KEYS.has(key) || own(child, value),
+		);
+	};
+	return (
+		own(/** @type {{ params: unknown }} */ (fn).params, fn) &&
+		own(/** @type {{ body: unknown }} */ (fn).body, fn)
 	);
 }
 
@@ -3245,7 +3274,7 @@ function member_kind(kind, name) {
  * @returns {OwnerKind}
  */
 function contents_kind(kind) {
-	return kind === null || kind === 'unknown' || kind === 'props' ? kind : 'wrapper';
+	return kind === 'props' ? 'unknown' : kind === null || kind === 'unknown' ? kind : 'wrapper';
 }
 
 /**
@@ -3405,15 +3434,18 @@ function literal_accessor(object, name) {
 				: [],
 		);
 	}
-	const [entry] = find_declarators(binding);
-	const init = entry?.declarator.id === binding.node && entry?.declarator.init;
-	const literal = init ? unwrap_expression(init) : null;
-	if (literal?.type !== 'ObjectExpression') return [];
-	return literal.properties.flatMap((property) =>
-		property.type === 'Property' && property.kind !== 'init' && property_key(property) === name
-			? [property.value]
-			: [],
-	);
+	return find_declarators(binding).flatMap(({ declarator, declared }) => {
+		const literal =
+			declarator.id === declared.node && declarator.init
+				? unwrap_expression(declarator.init)
+				: null;
+		if (literal?.type !== 'ObjectExpression') return [];
+		return literal.properties.flatMap((property) =>
+			property.type === 'Property' && property.kind !== 'init' && property_key(property) === name
+				? [property.value]
+				: [],
+		);
+	});
 }
 
 /**
