@@ -2460,6 +2460,50 @@ abc
 				]);
 			}
 		});
+
+		it('collects a clause of no directive after the elements, in every position', () => {
+			// The `@` of the stray clause, read as code after the `@for` block,
+			// pushed a statement context that its text kept, and the element
+			// in the clause's `{ }` then popped the element's children context
+			// with it.
+			const element = nest(2, '@for (const x of xs; key x) {<i />}@else {<u />}');
+			for (const mode of /** @type {const} */ (['collect', 'loose'])) {
+				for (const source of [
+					`function App() @{\n  <Foo p={c ? ${element} : null} q={1} />\n}`,
+					`function App() @{\n  <Foo p={c ? null : ${element}} q={1}>x</Foo>\n}`,
+					`function App() @{\n  <Foo p={${element}} q={1} />\n}`,
+					`function App() @{\n  <Foo p=${element} q={1} />\n}`,
+					`function App() @{\n  <div>{(${element}, 1) / 2} tail</div>\n}`,
+					`function f() {\n  const v = (${element}, 1) / 2;\n}`,
+					`function f() {\n  const w = \`\${${element}} / \${1 / 2}\`;\n}`,
+				]) {
+					/** @type {ParseOptions} */
+					const options = { [mode]: true, errors: [], comments: [] };
+					parseModule(source, 'App.tsrx', options);
+					expect(
+						options.errors?.map((error) => error.code),
+						`${mode}: ${source}`,
+					).toEqual(['TSRX1012']);
+				}
+			}
+		});
+
+		it('reads an element in the header of a directive in the first element of a container', () => {
+			for (const source of [
+				`function App() @{\n  <Foo p={<a><a>@if (<b />) {<i />}</a></a>} q={1} />\n}`,
+				`function App() @{\n  <Foo p={<a>@if (<b />) {<i />}</a> satisfies X} q={1} />\n}`,
+				`function App() @{\n  <Foo p=<a>@if (<b />) {<i />}</a> q={1} />\n}`,
+			]) {
+				const directive = findNode(source, 'JSXIfExpression');
+				expect(directive.test.type, source).toBe('JSXElement');
+				expect(
+					findElement(source, 'Foo').openingElement.attributes.map((attribute) =>
+						attribute.type === 'JSXAttribute' ? attribute.name.name : attribute.type,
+					),
+					source,
+				).toEqual(['p', 'q']);
+			}
+		});
 	});
 
 	it('parses a directive attribute value on an element with children', () => {

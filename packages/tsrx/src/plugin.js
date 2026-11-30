@@ -5849,8 +5849,13 @@ export function TSRXPlugin(config) {
 				}
 
 				// Inside a native template JSX expression container — strip
-				// both the leaked `b_stat` and the container's `tc_expr`.
-				if (top === b_stat && second === tstc.tc_expr) {
+				// both the leaked `b_stat` and the container's `tc_expr`. Not once
+				// the stack is below the enclosing expression's depth: there they
+				// belong to what is around this element, a statement context over
+				// the children context of an element that holds it (this one is in
+				// a directive's header, or in the `{ }` of a clause that belongs to
+				// no directive), and stay (#1548).
+				if (top === b_stat && second === tstc.tc_expr && ctx.length >= enclosing_context_depth) {
 					ctx.length = ci - 1;
 					return;
 				}
