@@ -1715,14 +1715,15 @@ or has a string literal `ref` keeps rendering as before, in its component. The
 compiler follows names through the module's imports and bindings: an import from
 Vue under another name, a destructure of Vue's namespace, a stored or bound
 function and a function, getter or class of the module's own that calls one of
-these all count. A binding of your own that only shares one of these names (a
-local `h`), `props.currentInstance` and a call in a function given to a host
-element's event handler don't. A global, a parameter, an import from another
-module or any other Vue function, what a function returns and any member named
-like one of these (`factory.h()`, `props.useModel()`) count by name, since the
-compiler can't see what they hold: a composable of another module that calls one
-of these gets the scope, so call it in the component's own setup. A string `ref`
-passed through a binding or a spread in a scope registers with the scope.
+these all count. A binding of your own that only shares one of these names and
+whose value calls nothing (`const h = (n) => n * 2`), `props.currentInstance`
+and a call in a function given to a host element's event handler don't. A
+global, a parameter, an import from another module or any other Vue function,
+what a function returns and any member named like one of these (`factory.h()`,
+`props.useModel()`) count by name, since the compiler can't see what they hold:
+a composable of another module that calls one of these gets the scope, so call
+it in the component's own setup. A string `ref` passed through a binding or a
+spread in a scope registers with the scope.
 
 ### Octane
 

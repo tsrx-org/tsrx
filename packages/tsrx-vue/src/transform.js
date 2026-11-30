@@ -2495,6 +2495,7 @@ const OWNER_SOURCES = new Set([
  *   references: Map<string, Binding | null> | null,
  *   kinds: Map<object, OwnerKind>,
  *   steps: number,
+ *   plain?: Map<Binding, boolean>,
  *   active: object[],
  *   cycle: number,
  *   scope_nodes?: Map<ScopeInterface, AST.Node>,
@@ -2517,10 +2518,13 @@ let owner_resolver = null;
  * one of these from Vue under any name, a destructure of Vue's namespace, a
  * stored or bound one, and a function, getter or class of the module's own
  * whose code reads one (followed through the functions it calls) all count. A
- * binding of the module's own that only shares one of these names (a local
- * `h`) and `props.currentInstance` don't. What can't be seen counts by name,
- * as before: a global, which an auto-import fills in, a parameter, an import
- * from another module, what a function returns, and any member named like one
+ * binding of the module's own that only shares one of these names and whose
+ * value visibly can't hide one (`visibly_plain`: `const h = (n) => n * 2`) and
+ * `props.currentInstance` don't. What can't be seen counts by name, as
+ * before: a global, which an auto-import fills in, a parameter, an import
+ * from another module or any other Vue function, what a function returns,
+ * a binding of the module's own whose value could hide one, and any member
+ * named like one
  * (`factory.h()`, `api.useAttrs()`, `props.useModel()`): proving an object's
  * member isn't Vue's isn't sound in JavaScript. A function literal given to a
  * host element's `on…` attribute runs on a DOM event, after the branch has
@@ -2749,8 +2753,90 @@ function reference_reads_owner(identifier) {
 	const binding = resolve_reference(identifier);
 	const kind = binding ? binding_kind(binding) : 'unknown';
 	if (kind === 'owner') return true;
-	const declares = binding && reference_key(binding.node) === reference_key(identifier);
-	return kind === 'unknown' && !declares && is_owner_name(identifier.name);
+	if (binding && reference_key(binding.node) === reference_key(identifier)) return false;
+	if (identifier.name === 'currentInstance') {
+		return kind !== 'props' && !(kind === null && binding && visibly_plain(binding));
+	}
+	return kind === 'unknown' && OWNER_CALLS.has(identifier.name);
+}
+
+/**
+ * Whether the module's own `binding` visibly holds nothing an owner call could
+ * hide in: a literal, or a function or class that calls nothing (`const h =
+ * (n) => n * 2`), or another such binding, and nothing else is assigned to it.
+ * A binding named like an owner function counts by name otherwise, as before:
+ * a function of the module's own can call one the compiler can't see.
+ *
+ * @param {Binding} binding
+ * @returns {boolean}
+ */
+function visibly_plain(binding) {
+	const resolver = owner_resolver;
+	if (!resolver) return false;
+	resolver.plain ??= new Map();
+	const known = resolver.plain.get(binding);
+	if (known !== undefined) return known;
+	// One that reaches itself again isn't plain.
+	resolver.plain.set(binding, false);
+	const plain = (() => {
+		if (binding.references.some((reference) => assigned_kind(reference) !== undefined)) {
+			return false;
+		}
+		const initial = binding.initial;
+		if (initial?.type === 'FunctionDeclaration' || initial?.type === 'ClassDeclaration') {
+			return !makes_calls(initial);
+		}
+		if (binding.declaration_kind !== 'const' && binding.declaration_kind !== 'let') return false;
+		const declarations = find_declarators(binding);
+		return (
+			declarations.length > 0 &&
+			declarations.every(({ declarator, declared }) => {
+				if (declarator.id !== declared.node || !declarator.init) return false;
+				const init = unwrap_expression(declarator.init);
+				switch (init.type) {
+					case 'Literal':
+						return true;
+					case 'TemplateLiteral':
+						return init.expressions.length === 0;
+					case 'ArrowFunctionExpression':
+					case 'FunctionExpression':
+					case 'ClassExpression':
+						return !makes_calls(init);
+					case 'Identifier': {
+						const other = resolve_reference(init);
+						return !!other && binding_kind(other) === null && visibly_plain(other);
+					}
+					default:
+						return false;
+				}
+			})
+		);
+	})();
+	resolver.plain.set(binding, plain);
+	return plain;
+}
+
+/**
+ * Whether `node` calls anything: a call, `new` or tagged template anywhere in
+ * it.
+ *
+ * @param {unknown} node
+ * @returns {boolean}
+ */
+function makes_calls(node) {
+	if (Array.isArray(node)) return node.some(makes_calls);
+	if (!node || typeof node !== 'object') return false;
+	const type = /** @type {AST.Node} */ (node).type;
+	if (
+		type === 'CallExpression' ||
+		type === 'NewExpression' ||
+		type === 'TaggedTemplateExpression'
+	) {
+		return true;
+	}
+	return Object.entries(node).some(
+		([key, child]) => !NOT_OWNER_KEYS.has(key) && makes_calls(child),
+	);
 }
 
 /**
@@ -2969,7 +3055,9 @@ function assignment_of(target, path, index) {
 
 /**
  * What the declarator of a `for…of` or `@for` head that `scope` belongs to
- * takes from the items; `null` for any other declarator without a value.
+ * takes from the items. Any other declarator without a value (`let value;`,
+ * `declare const useAttrs: …`) holds what can't be seen until something is
+ * assigned to it.
  *
  * @param {ScopeInterface} scope
  * @param {AST.VariableDeclarator} declarator
@@ -2986,7 +3074,7 @@ function loop_item_kind(scope, declarator) {
 		loop.left?.type === 'VariableDeclaration' &&
 		loop.left.declarations.includes(declarator)
 		? member_kind(value_kind(loop.right ?? null), null)
-		: null;
+		: 'unknown';
 }
 
 /**
@@ -3188,8 +3276,14 @@ function value_kind(expression) {
 		case 'Identifier': {
 			const binding = resolve_reference(node);
 			const kind = binding ? binding_kind(binding) : 'unknown';
-			// A name that can't be seen, spelled like an owner function, may be one.
-			return kind === 'unknown' && OWNER_CALLS.has(node.name) ? 'wrapper' : kind;
+			// A name spelled like an owner function may be one, unless the
+			// module visibly made it plain (a local `h`).
+			return OWNER_CALLS.has(node.name) &&
+				kind !== 'owner' &&
+				kind !== 'wrapper' &&
+				!(kind === null && binding && visibly_plain(binding))
+				? 'wrapper'
+				: kind;
 		}
 		case 'MemberExpression':
 			return member_kind(
@@ -3287,8 +3381,8 @@ function call_kind(node) {
 }
 
 /**
- * The getters and setters for `name` of the `const` object literal that
- * `object` reads.
+ * The getters and setters for `name` of the object literal a binding was
+ * declared with, or the static ones of the class, that `object` reads.
  *
  * @param {AST.Node} object
  * @param {string} name
@@ -3297,8 +3391,22 @@ function call_kind(node) {
 function literal_accessor(object, name) {
 	const node = unwrap_expression(object);
 	const binding = node.type === 'Identifier' ? resolve_reference(node) : undefined;
-	const [entry] = binding?.declaration_kind === 'const' ? find_declarators(binding) : [];
-	const init = entry?.declarator.id === binding?.node && entry?.declarator.init;
+	if (!binding) return [];
+	// A class's own static getters and setters.
+	const initial = binding.initial ? unwrap_expression(binding.initial) : null;
+	if (initial?.type === 'ClassDeclaration' || initial?.type === 'ClassExpression') {
+		return initial.body.body.flatMap((member) =>
+			member.type === 'MethodDefinition' &&
+			member.static &&
+			member.kind !== 'method' &&
+			member.kind !== 'constructor' &&
+			property_key(/** @type {AST.Property} */ (/** @type {unknown} */ (member))) === name
+				? [member.value]
+				: [],
+		);
+	}
+	const [entry] = find_declarators(binding);
+	const init = entry?.declarator.id === binding.node && entry?.declarator.init;
 	const literal = init ? unwrap_expression(init) : null;
 	if (literal?.type !== 'ObjectExpression') return [];
 	return literal.properties.flatMap((property) =>

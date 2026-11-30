@@ -4939,6 +4939,13 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		({ fn: assignedRead.read } = { fn: attrs });
 		class Reader { label = 'ok'; read() { return attrs(); } }
 		const reader = new Reader();
+		function makeReader() { return attrs; }
+		const madeReader = makeReader();
+		const useSlots2 = () => madeReader();
+		let instanceHolder = { get title() { return attrs().title; } };
+		declare const useHost2: () => any;
+		class Context { static get title() { return attrs().title; } }
+		const doubleH = (n: number) => String(n);
 		const instanceBox: any = {};
 		Object.defineProperty(instanceBox, 'currentInstance', { get: () => (Vue as any).currentInstance });
 		function getReader() { return Vue.useAttrs; }
@@ -5017,10 +5024,25 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		],
 		['a function literal held by a shallowRef', 'heldArrow.value()'],
 		["a plain object's currentInstance", 'instanceBox.currentInstance'],
+		['a static getter of a class', 'Context.title'],
+		['a getter of a let object', 'instanceHolder.title'],
 		[
 			'a getter named currentInstance, destructured',
 			'(() => { const { currentInstance: own } = instanceGetter; return own; })()',
 		],
+		// A binding of the module named like one counts by name, as before,
+		// unless its value visibly can't hide one: a function that calls
+		// something the compiler can't see might.
+		[
+			'a local h that calls what a function returned',
+			'(() => { const h = useSlots2; return h(); })()',
+		],
+		['a local h that calls a global', '(() => { const h = doubleH; return h(1); })()'],
+		[
+			'a local currentInstance holding a getter',
+			'(() => { const currentInstance = instanceHolder; return currentInstance.title; })()',
+		],
+		['an ambient declaration named like one', '(() => { const h = useHost2; return h(); })()'],
 		// A Vue function other than these, under one of their names, as before.
 		["a function of Vue's imported under an owner function's name", "useHost('theme')"],
 		[
