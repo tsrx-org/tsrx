@@ -4931,6 +4931,14 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		const heldArrow = Vue.shallowRef(() => useAttrs());
 		const rect = Vue.reactive({ h: 12 });
 		const tools = { h: (n: number) => n * 2 };
+		const instanceGetter = { get currentInstance() { return attrs().title; } };
+		const useCssModule = Vue.inject;
+		const nestedRead: any = { nested: {} };
+		nestedRead.nested.read = attrs;
+		const assignedRead: any = {};
+		({ fn: assignedRead.read } = { fn: attrs });
+		class Reader { label = 'ok'; read() { return attrs(); } }
+		const reader = new Reader();
 		const instanceBox: any = {};
 		Object.defineProperty(instanceBox, 'currentInstance', { get: () => (Vue as any).currentInstance });
 		function getReader() { return Vue.useAttrs; }
@@ -5009,6 +5017,18 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		],
 		['a function literal held by a shallowRef', 'heldArrow.value()'],
 		["a plain object's currentInstance", 'instanceBox.currentInstance'],
+		[
+			'a getter named currentInstance, destructured',
+			'(() => { const { currentInstance: own } = instanceGetter; return own; })()',
+		],
+		// A Vue function other than these, under one of their names, as before.
+		["a function of Vue's imported under an owner function's name", "useHost('theme')"],
+		[
+			"a function of Vue's namespace stored under an owner function's name",
+			"useCssModule('theme')",
+		],
+		['a nested member assigned an owner function', 'nestedRead.nested.read()'],
+		['a member assigned by destructuring', 'assignedRead.read()'],
 		["a function that returns Vue's useAttrs", '(getReader() as any)()'],
 		// A function handed to a call may be called there.
 		['a component made by defineVaporComponent, handed to a call', 'String(Model)'],
@@ -5044,7 +5064,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 
 	it.each([
 		['a binding of the branch named h', '(() => { const h = double; return h(1); })()', ''],
-		["a function of Vue's imported under an owner function's name", "useHost('theme')", ''],
 		['a binding named currentInstance', 'currentInstance + 1', ''],
 		['a prop named currentInstance', '(props as any).currentInstance', ''],
 		['h only in an event handler', '1', " onClick={() => h('i')}"],
@@ -5053,6 +5072,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		["a plain function destructured from Vue's namespace", 'plainRef(0)', ''],
 		['a recursive function', 'walk(2)', ''],
 		['typeof an owner function', 'typeof useAttrs', ''],
+		['a plain field of an instance whose method calls one', 'reader.label', ''],
 		['a plain member read named h', 'rect.h', ''],
 		['a function that calls one, only read', 'typeof useField', ''],
 		['a component read as a value', 'props.on ? Card : null', ''],
@@ -5167,6 +5187,44 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 					@if (props.on) {
 						const value = 1;
 						<button onClick={handlers.click}>{value}</button>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('<__TsrxScope ');
+	});
+
+	it("keeps the shared lowering for a branch that calls a function taken from an owner call's result", () => {
+		// The attributes are the parent's: one of them can be Vue's \`useAttrs\`.
+		const { code } = compile(
+			`import { useAttrs } from 'vue';
+			export function App(props: { on: boolean }) @{
+				const h = useAttrs().reader as () => { title?: string };
+				<div>
+					@if (props.on) {
+						const value = h().title;
+						<b>{value}</b>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('<__TsrxScope ');
+	});
+
+	it('keeps the shared lowering, without a stack overflow, for a long chain of bindings', () => {
+		const chain = Array.from({ length: 2000 }, (_, index) => `const f${index + 1} = f${index};`);
+		const { code } = compile(
+			`const f0 = 1;
+			${chain.join('\n')}
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const value = f2000;
+						<b>{value}</b>
 					}
 				</div>
 			}`,

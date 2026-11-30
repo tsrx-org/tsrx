@@ -2443,9 +2443,10 @@ const OWNER_CALLS = new Set([
 
 /**
  * Modules that export what `OWNER_CALLS` names. A name on the list imported
- * from one of them is an owner function under any local name, any other
- * name is a plain value, and a namespace or default import of one is Vue's
- * namespace (`import * as Vue from 'vue'`).
+ * from one of them is an owner function under any local name, and a
+ * namespace or default import of one is Vue's namespace (`import * as Vue
+ * from 'vue'`). Another name imported from one of them, like an import from
+ * any other module, counts by its local name.
  */
 const OWNER_SOURCES = new Set([
 	'vue',
@@ -2461,8 +2462,7 @@ const OWNER_SOURCES = new Set([
  * - `'owner'`: a function from `OWNER_CALLS` that the module imports from Vue
  *   (under any name) or takes from Vue's namespace, stored, bound or
  *   destructured, or Vue's `currentInstance`. Any read of it counts
- *   (`attrs()`, `useAttrs.call(null)`, `[useAttrs][0]()`); a call of it
- *   returns a plain value.
+ *   (`attrs()`, `useAttrs.call(null)`, `[useAttrs][0]()`).
  * - `'wrapper'`: what may run code that reads the owner when it's called: a
  *   function or class of the module's own whose code does, an object, array
  *   or call result that may hold one of these or an owner function, and a
@@ -2472,14 +2472,15 @@ const OWNER_SOURCES = new Set([
  *   `api.attrs()`, `items.map(renderRow)`), not where it's only read
  *   (`is={Card}`, `rect.h`).
  * - `'namespace'`: Vue's namespace. Its `OWNER_CALLS` members and its
- *   `currentInstance` are owner functions, the rest plain values.
- * - `'unknown'`: what the compiler can't see: a global, an import from another
- *   module, a parameter, what a function returns.
+ *   `currentInstance` are owner functions; any other member can't be seen.
+ * - `'unknown'`: what the compiler can't see: a global, a parameter, an
+ *   import (from another module, or a Vue function not on the list), what a
+ *   call returns. The name decides, as before.
  * - `'props'`: a template function's first parameter, the parent's values:
  *   `props.currentInstance` is plain, while a member named like an owner
  *   function may be one the parent passed.
- * - `null`: a plain value, such as a function of the module's own that reads
- *   nothing of the owner (a local `h`).
+ * - `null`: a plain value the module makes, such as a function of its own
+ *   that reads nothing of the owner (a local `h`).
  *
  * @typedef {'owner' | 'wrapper' | 'namespace' | 'unknown' | 'props' | null} OwnerKind
  */
@@ -2574,6 +2575,24 @@ function reads_owner(node, parent) {
 			(name !== null && accessor_reads_owner(value.object, name))
 		) {
 			return true;
+		}
+	}
+	// Taking apart an object reads the members it names, as `object.name`
+	// does: a getter runs, and Vue's `currentInstance` is read.
+	if (
+		(value.type === 'VariableDeclarator' && value.id.type === 'ObjectPattern' && value.init) ||
+		(value.type === 'AssignmentExpression' && value.left.type === 'ObjectPattern')
+	) {
+		const pattern = /** @type {AST.ObjectPattern} */ (
+			value.type === 'VariableDeclarator' ? value.id : value.left
+		);
+		const object = /** @type {AST.Expression} */ (
+			value.type === 'VariableDeclarator' ? value.init : value.right
+		);
+		for (const property of pattern.properties) {
+			const name = property.type === 'Property' ? property_key(property) : null;
+			if (name === 'currentInstance' && value_kind(object) !== 'props') return true;
+			if (name !== null && accessor_reads_owner(object, name)) return true;
 		}
 	}
 	// `typeof useAttrs` reads no more than the function.
@@ -2876,10 +2895,13 @@ function assigned_kind(reference) {
 	const { path } = reference;
 	let { user, child, index } = user_of(reference.node, path, path.length - 1);
 	if (user?.type === 'MemberExpression' && user.object === child) {
-		const member = user_of(user, path, index - 1);
-		return member.user?.type === 'AssignmentExpression' && member.user.left === member.child
-			? contents_kind(value_kind(member.user.right))
-			: undefined;
+		// The outermost member of `api.nested.read`, then whatever assigns it.
+		let member = user_of(user, path, index - 1);
+		while (member.user?.type === 'MemberExpression' && member.user.object === member.child) {
+			member = user_of(member.user, path, member.index - 1);
+		}
+		const assigned = assignment_of(member.child, path, member.index);
+		return assigned ? contents_kind(value_kind(assigned)) : undefined;
 	}
 	while (user) {
 		if (user.type === 'AssignmentExpression') {
@@ -2911,6 +2933,38 @@ function assigned_kind(reference) {
 		({ user, child, index } = user_of(user, path, index - 1));
 	}
 	return undefined;
+}
+
+/**
+ * The value an assignment gives `target`, whose ancestors are `path` up to
+ * `index`, when `target` is what's assigned: the right side of `=` or of a
+ * logical assignment, or the whole value a destructuring assignment or a
+ * `for…of` head takes apart; `null` when nothing assigns it there.
+ *
+ * @param {AST.Node} target
+ * @param {AST.Node[]} path
+ * @param {number} index
+ * @returns {AST.Expression | null}
+ */
+function assignment_of(target, path, index) {
+	let { user, child, index: at } = user_of(target, path, index);
+	while (user) {
+		if (user.type === 'AssignmentExpression') {
+			return user.left === child && ['=', '||=', '&&=', '??='].includes(user.operator)
+				? user.right
+				: null;
+		}
+		if (user.type === 'ForOfStatement') return user.left === child ? user.right : null;
+		const in_pattern =
+			user.type === 'ObjectPattern' ||
+			user.type === 'ArrayPattern' ||
+			user.type === 'RestElement' ||
+			(user.type === 'AssignmentPattern' && user.left === child) ||
+			(user.type === 'Property' && user.value === child);
+		if (!in_pattern) return null;
+		({ user, child, index: at } = user_of(user, path, at - 1));
+	}
+	return null;
 }
 
 /**
@@ -3010,8 +3064,7 @@ function import_kind(declaration, local) {
 	if (specifier.type === 'ImportSpecifier') {
 		if (specifier.importKind === 'type') return null;
 		const imported = imported_name(specifier);
-		if (!from_vue) return 'unknown';
-		return imported !== undefined && is_owner_name(imported) ? 'owner' : null;
+		return from_vue && imported !== undefined && is_owner_name(imported) ? 'owner' : 'unknown';
 	}
 	return from_vue ? 'namespace' : 'unknown';
 }
@@ -3089,7 +3142,7 @@ function property_key(property) {
  */
 function member_kind(kind, name) {
 	if (kind === 'owner' || kind === 'wrapper') return kind;
-	if (kind === 'namespace') return name === null || is_owner_name(name) ? 'owner' : null;
+	if (kind === 'namespace') return name === null || is_owner_name(name) ? 'owner' : 'unknown';
 	// A member named like an owner function may be one: calling it counts.
 	if (name !== null && OWNER_CALLS.has(name)) return 'wrapper';
 	if (name === 'currentInstance') return kind === 'unknown' ? 'unknown' : null;
@@ -3122,10 +3175,8 @@ function union_kind(a, b) {
 }
 
 /**
- * What the value of `expression` holds once it's evaluated (`OwnerKind`). A
- * call of an owner function returns a plain value (`useAttrs()` is the
- * attributes, read where the call ran); a call of anything else returns what
- * can't be seen, or a wrapper when the callee or an argument is one.
+ * What the value of `expression` holds once it's evaluated (`OwnerKind`). What
+ * a call returns can't be seen (`call_kind`).
  *
  * @param {AST.Node | null} expression
  * @returns {OwnerKind}
@@ -3150,9 +3201,13 @@ function value_kind(expression) {
 		case 'ClassExpression':
 			return runs_owner(node) ? 'wrapper' : null;
 		case 'NewExpression':
-			// An instance of a class whose code reads the owner: its methods
-			// and getters may, so reading the instance counts.
-			return calls_value(node.callee) ? 'owner' : call_kind(node);
+			// An instance of a class whose code reads the owner: a getter of it
+			// runs on a read, so reading it counts; a method only when called.
+			return calls_value(node.callee)
+				? instance_reads_owner(node.callee)
+					? 'owner'
+					: 'wrapper'
+				: call_kind(node);
 		case 'CallExpression':
 		case 'TaggedTemplateExpression':
 			return call_kind(node);
@@ -3204,9 +3259,10 @@ function value_kind(expression) {
 
 /**
  * What a call, `new` or tagged template returns: a function an owner function
- * or a wrapper is bound to (`.bind`), a plain value from an owner function,
- * possibly a wrapper from anything an owner function, a wrapper or Vue's
- * namespace is handed to, and otherwise what can't be seen.
+ * or a wrapper is bound to (`.bind`), possibly a wrapper from anything an
+ * owner function, a wrapper or Vue's namespace is handed to, and otherwise
+ * what can't be seen, even from an owner function (the attributes `useAttrs()`
+ * returns are the parent's, and one can be Vue's `useAttrs`).
  *
  * @param {AST.CallExpression | AST.NewExpression | AST.TaggedTemplateExpression} node
  * @returns {OwnerKind}
@@ -3221,7 +3277,7 @@ function call_kind(node) {
 	}
 	const called = value_kind(callee);
 	/** @type {OwnerKind} */
-	let kind = called === 'owner' ? null : 'unknown';
+	let kind = 'unknown';
 	const args = node.type === 'TaggedTemplateExpression' ? node.quasi.expressions : node.arguments;
 	for (const arg of args) {
 		const held = value_kind(arg.type === 'SpreadElement' ? arg.argument : arg);
@@ -3265,6 +3321,30 @@ function accessor_reads_owner(object, name) {
 }
 
 /**
+ * Whether reading an instance of the class `callee` names may run code that
+ * reads the owner: a getter or a setter of it does, or the class extends one
+ * the compiler can't rule out.
+ *
+ * @param {AST.Node} callee
+ * @returns {boolean}
+ */
+function instance_reads_owner(callee) {
+	const node = unwrap_expression(callee);
+	const binding = node.type === 'Identifier' ? resolve_reference(node) : undefined;
+	const initial = node.type === 'Identifier' ? binding?.initial : node;
+	const fn = initial ? unwrap_expression(initial) : null;
+	if (fn?.type !== 'ClassDeclaration' && fn?.type !== 'ClassExpression') return true;
+	if (fn.superClass && value_kind(fn.superClass) !== null) return true;
+	return fn.body.body.some(
+		(member) =>
+			member.type === 'MethodDefinition' &&
+			!member.static &&
+			(member.kind === 'get' || member.kind === 'set') &&
+			runs_owner(member.value),
+	);
+}
+
+/**
  * Whether `fn` is a component Vue renders with an instance of its own: a
  * function named with a capital whose body is a template (`function Card()
  * @{ … }`), which the transform wraps in `defineVaporComponent`. Reading it
@@ -3301,8 +3381,8 @@ function runs_owner(fn) {
  * reaches itself again (a recursive function, two that call each other), the
  * inner reach counts as plain, and a result that relied on an outer one still
  * being worked out isn't kept: it's worked out again when it's asked for.
- * Past `MAX_OWNER_STEPS` in one branch, the branch counts as reading the
- * owner (`branch_reads_owner`).
+ * Past `MAX_OWNER_STEPS` in one branch, or `MAX_OWNER_DEPTH` at once, the
+ * branch counts as reading the owner (`branch_reads_owner`).
  *
  * @param {object} key
  * @param {() => OwnerKind} compute
@@ -3317,7 +3397,9 @@ function remember(key, compute) {
 		resolver.cycle = Math.min(resolver.cycle, at);
 		return null;
 	}
-	if (++resolver.steps > MAX_OWNER_STEPS) throw TOO_MANY_STEPS;
+	if (++resolver.steps > MAX_OWNER_STEPS || resolver.active.length > MAX_OWNER_DEPTH) {
+		throw TOO_MANY_STEPS;
+	}
 	const outer_cycle = resolver.cycle;
 	resolver.cycle = Infinity;
 	const depth = resolver.active.push(key) - 1;
@@ -3335,6 +3417,8 @@ function remember(key, compute) {
 
 /** How many bindings and functions one branch may work out (`remember`). */
 const MAX_OWNER_STEPS = 10000;
+/** How many it may work out at once, one inside another. */
+const MAX_OWNER_DEPTH = 200;
 const TOO_MANY_STEPS = Symbol('too many steps');
 
 /**
