@@ -2787,7 +2787,6 @@ function reference_reads_owner(identifier) {
 	const binding = resolve_reference(identifier);
 	const kind = binding ? binding_kind(binding) : 'unknown';
 	if (kind === 'owner') return true;
-	if (binding && reference_key(binding.node) === reference_key(identifier)) return false;
 	return (
 		identifier.name === 'currentInstance' && !(kind === null && binding && visibly_plain(binding))
 	);
@@ -2925,9 +2924,21 @@ function used_whole(reference, seen = new Set()) {
 	const { user, child, index } = user_of(reference.node, reference.path, reference.path.length - 1);
 	switch (user?.type) {
 		case 'CallExpression':
-		case 'NewExpression':
-			return user.callee === child;
+		case 'NewExpression': {
+			if (user.callee !== child) return false;
+			// What it returns is a primitive, but a member of a primitive reads
+			// its prototype, where a getter can be defined.
+			const outer = user_of(user, reference.path, index - 1);
+			return !(
+				(outer.user?.type === 'MemberExpression' && outer.user.object === outer.child) ||
+				(outer.user?.type === 'VariableDeclarator' &&
+					outer.user.init === outer.child &&
+					outer.user.id.type !== 'Identifier')
+			);
+		}
+		// `in` and `instanceof` ask the other operand, which can be a proxy.
 		case 'BinaryExpression':
+			return user.operator !== 'in' && user.operator !== 'instanceof';
 		case 'ExpressionStatement':
 			return true;
 		// A tagged template hands its values to the tag.
@@ -3751,7 +3762,14 @@ function copy_reads_owner(object) {
 	const initial = binding?.initial ? unwrap_expression(binding.initial) : null;
 	if (
 		(initial?.type === 'ClassDeclaration' || initial?.type === 'ClassExpression') &&
-		binding?.references.every((reference) => assigned_kind(reference) === undefined)
+		binding?.references.every((reference) => {
+			// A member written to it adds an enumerable field, not a getter.
+			const { user, child } = user_of(reference.node, reference.path, reference.path.length - 1);
+			return (
+				(user?.type === 'MemberExpression' && user.object === child) ||
+				assigned_kind(reference) === undefined
+			);
+		})
 	) {
 		return false;
 	}
@@ -3928,7 +3946,7 @@ const TOO_MANY_STEPS = Symbol('too many steps');
 
 /**
  * `reads_owner` for a branch or case, which counts as reading the owner when
- * working it out would take too long.
+ * working it out would take too long or nest too deep.
  *
  * @param {unknown} node
  * @returns {boolean}
@@ -3943,7 +3961,8 @@ function branch_reads_owner(node) {
 	try {
 		return reads_owner(node);
 	} catch (error) {
-		if (error === TOO_MANY_STEPS) return true;
+		// Too many steps, or nesting too deep for the stack.
+		if (error === TOO_MANY_STEPS || error instanceof RangeError) return true;
 		throw error;
 	}
 }

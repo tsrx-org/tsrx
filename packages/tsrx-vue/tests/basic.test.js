@@ -4971,6 +4971,10 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		class ShadowBase { static get title() { return attrs().title; } }
 		const instanceTagged: any = () => 0;
 		class ClassDefaults { static theme = 'light'; static get title() { return attrs().title; } }
+		class FieldWritten { static get title() { return attrs().title; } }
+		(FieldWritten as any).theme = 'light';
+		const hasRegistry = new Proxy({}, { has() { return attrs().title === 'hello'; } });
+		const plainOne = () => 1;
 		class Shadowing extends ShadowBase { static get title() { return 'local'; } }
 		function passBlock(fn: any) { if (fn) { return fn; } return 0; }
 		const unaryModel = { get title() { return 'ready'; }, set title(value: unknown) { attrs(); } };
@@ -5123,6 +5127,19 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'(globalThis as any).tag`${(props as any).currentInstance}`',
 		],
 		['a prop named currentInstance, called', '(props as any).currentInstance()'],
+		['a parameter named currentInstance', '[1].map((currentInstance: number) => 1)'],
+		[
+			'a binding named currentInstance holding what a call returns',
+			'(() => { const currentInstance = (globalThis as any).read(); return 1; })()',
+		],
+		[
+			'a literal named currentInstance asked of a proxy by in',
+			'(() => { const currentInstance = 1; return currentInstance in hasRegistry; })()',
+		],
+		[
+			"a member of what a local h returns (a primitive's prototype can have a getter)",
+			'(() => { const h = plainOne; return (h() as any).title; })()',
+		],
 		[
 			'a member of a literal named currentInstance (its prototype can have a getter)',
 			'(() => { const currentInstance = 1; return (currentInstance as any).title; })()',
@@ -5246,6 +5263,11 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		["a static getter hiding its base class's", 'Shadowing.title', ''],
 		['a class with a static getter, spread', '({ ...ClassDefaults } as any).theme', ''],
 		[
+			'a class with a static getter and a field written to it, spread',
+			'({ ...FieldWritten } as any).theme',
+			'',
+		],
+		[
 			'a class with a static getter, copied by a rest element',
 			'(() => { const { ...rest } = ClassDefaults as any; return rest.theme; })()',
 			'',
@@ -5261,11 +5283,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['a getter whose setter calls one, read under !', '!unaryModel.title', ''],
 		['a getter whose setter calls one, read under as', 'unaryModel.title as string', ''],
 		["typeof a member of Vue's namespace", 'typeof Vue.useHost', ''],
-		[
-			'a parameter named currentInstance that is never read',
-			'[1].map((currentInstance: number) => 1)',
-			'',
-		],
 		['a plain member read named h', 'rect.h', ''],
 		['a function that calls one, only read', 'typeof useField', ''],
 		['a component read as a value', 'props.on ? Card : null', ''],
@@ -5451,6 +5468,27 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		);
 
 		expect(code).not.toContain('<__TsrxScope ');
+	});
+
+	it('compiles a branch whose functions nest too deep for the stack', () => {
+		// A hundred functions, each returning the next one's result plus three
+		// hundred ones: the guard gives up and keeps the old lowering.
+		const functions = Array.from(
+			{ length: 100 },
+			(_, index) =>
+				`function f${index}() { return ${index === 99 ? '0' : `f${index + 1}()`}${'+1'.repeat(300)}; }`,
+		).join('\n');
+		const source = `${functions}
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const value = f0();
+						<b>{value}</b>
+					}
+				</div>
+			}`;
+
+		expect(() => compile(source, 'App.tsrx')).not.toThrow();
 	});
 
 	it('keeps the shared lowering for a local h behind a 2,000-alias chain', () => {
