@@ -4908,26 +4908,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		class BaseController { attrs = useAttrs(); }
 		class ChildController extends BaseController {}
 		const nowApi = { attrs: useAttrs, now: () => 42 };
-		const swapped = { useAttrs: () => ({}) };
-		swapped.useAttrs = useAttrs;
-		const selfSwap = { h: () => ({}), swap() { this.h = useAttrs as any; } };
-		selfSwap.swap();
 		export const exported = { h: () => ({}) };
-		const asserted: any = { h: () => ({}) };
-		(asserted.h as any) = useAttrs;
-		const viaValueOf: any = { h: () => ({}) };
-		const valueOfAlias = viaValueOf.valueOf();
-		valueOfAlias.h = useAttrs;
-		const installer = { get install() { Object.defineProperty(this, 'h', { value: useAttrs }); return 0; } };
-		const withProto: any = { __proto__: installer, h: () => ({}) };
-		withProto.install;
-		const selfDefault: any = { h: () => ({}), self(value: any = this) { return value; } };
-		selfDefault.self().h = useAttrs;
-		const assertedSwap: any = { h: () => ({}), swap: (function (this: any) { this.h = useAttrs; }) as any };
-		assertedSwap.swap();
-		function swapThis(this: any) { this.h = useAttrs; }
-		const shorthandSwap: any = { h: () => ({}), swapThis };
-		shorthandSwap.swapThis();
 		const heldArrow = Vue.shallowRef(() => useAttrs());
 		const rect = Vue.reactive({ h: 12 });
 		const tools = { h: (n: number) => n * 2 };
@@ -4945,42 +4926,16 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		let instanceHolder = { get title() { return attrs().title; } };
 		declare const useHost2: () => any;
 		class Context { static get title() { return attrs().title; } }
-		const doubleH = (n: number) => String(n);
-		const computedTitle = Vue.computed(() => attrs().title);
-		const readsComputed = () => computedTitle.value;
-		const k = 3;
-		const timesK = (n: number) => n * k;
-		const titleOf = ({ title }: any) => title;
 		const configured = { get title() { return attrs().title; } };
+		const titlesIter = { *[Symbol.iterator]() { yield attrs().title; } };
 		const doubleHeight = (h: number) => h * 2;
 		let nonNullAssigned: (() => any) | undefined = () => null;
 		nonNullAssigned! = attrs;
 		let readLater: any = () => null;
 		readLater! = attrs;
-		const passThrough = (fn: any) => fn;
-		const currentInstanceLike = () => 0;
-		const exposedAlias = currentInstanceLike;
-		Object.defineProperty(exposedAlias, 'title', { get() { return attrs().title; } });
-		const wrappedModel = { get title() { return 1; }, set title(value: number) { attrs(); } };
-		const instanceOr: any = () => 0;
-		Object.defineProperty(instanceOr || null, 'title', { get() { return attrs().title; } });
 		let reassignedGetter: any = {};
 		reassignedGetter = { get title() { return attrs().title; } };
-		const deletable: any = { get title() { return attrs().title; } };
-		const writeOnly: any = { get title() { return attrs().title; }, set title(value: unknown) {} };
-		class ShadowBase { static get title() { return attrs().title; } }
-		const instanceTagged: any = () => 0;
-		class ClassDefaults { static theme = 'light'; static get title() { return attrs().title; } }
-		class FieldWritten { static get title() { return attrs().title; } }
-		(FieldWritten as any).theme = 'light';
-		const hasRegistry = new Proxy({}, { has() { return attrs().title === 'hello'; } });
-		const plainOne = () => 1;
-		class Shadowing extends ShadowBase { static get title() { return 'local'; } }
-		function passBlock(fn: any) { if (fn) { return fn; } return 0; }
-		const unaryModel = { get title() { return 'ready'; }, set title(value: unknown) { attrs(); } };
 		const labels = { get title() { return attrs().title; } };
-		const currentInstanceFn = (n: number) => n;
-		Object.defineProperty(currentInstanceFn, 'title', { get: () => attrs().title });
 		const titleKey = 'title';
 		const computedKey = { get [titleKey]() { return attrs().title; } };
 		let setTitle: unknown;
@@ -5059,12 +5014,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['a prop named useModel', '(props as any).useModel?.()'],
 		['a prop named h', '(props as any).h()'],
 		// Writes the seal check can't miss.
-		['a member written through an assertion', 'asserted.h()'],
-		['a member set through an inherited method', 'viaValueOf.h()'],
-		['a member set by a getter on the prototype', 'withProto.h()'],
-		['a member set through a default that reads this', 'selfDefault.h()'],
-		['a member set by an asserted method', 'assertedSwap.h()'],
-		['a member set by a function that reads this', 'shorthandSwap.h()'],
 		[
 			"currentInstance destructured from Vue's namespace",
 			'(() => { const { currentInstance: own } = Vue as any; return own; })()',
@@ -5084,17 +5033,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		// A binding of the module named like one counts by name, as before,
 		// unless its value visibly can't hide one: a function that calls
 		// something the compiler can't see might.
-		[
-			'a local h that calls what a function returned',
-			'(() => { const h = useSlots2; return h(); })()',
-		],
-		['a local h that calls a global', '(() => { const h = doubleH; return h(1); })()'],
-		['a local h that reads a computed', '(() => { const h = readsComputed; return h(); })()'],
-		['a local h that reads a name it closes over', '(() => { const h = timesK; return h(1); })()'],
-		[
-			'a local h that takes its argument apart',
-			'(() => { const h = titleOf; return h((props as any).data); })()',
-		],
 		['a spread of an object with a getter that calls one', '({ ...configured }).title'],
 		[
 			'a binding assigned through a non-null assertion',
@@ -5102,86 +5040,11 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		],
 		['a binding of another name assigned through a non-null assertion', 'readLater()'],
 		[
-			'a local h that returns its argument',
-			'(() => { const h = passThrough; return h((props as any).read)(); })()',
-		],
-		[
 			"typeof a member of Vue's namespace with a computed key that calls one",
 			'typeof (Vue as any)[attrs().title]',
 		],
-		[
-			'a function named currentInstance given a getter through an alias',
-			'(() => { const currentInstance = currentInstanceLike; const copy = currentInstance; return (copy as any).title; })()',
-		],
-		[
-			'a setter written through an assertion',
-			'(() => { (wrappedModel.title as any) = 2; return 1; })()',
-		],
-		[
-			'a setter updated through an assertion',
-			'(() => { (wrappedModel.title as any)++; return 1; })()',
-		],
-		['a prop named currentInstance in a template', '`${(props as any).currentInstance}`'],
-		[
-			'a prop named currentInstance in a tagged template',
-			'(globalThis as any).tag`${(props as any).currentInstance}`',
-		],
-		['a prop named currentInstance, called', '(props as any).currentInstance()'],
-		['a parameter named currentInstance', '[1].map((currentInstance: number) => 1)'],
-		[
-			'a binding named currentInstance holding what a call returns',
-			'(() => { const currentInstance = (globalThis as any).read(); return 1; })()',
-		],
-		[
-			'a literal named currentInstance asked of a proxy by in',
-			'(() => { const currentInstance = 1; return currentInstance in hasRegistry; })()',
-		],
-		[
-			"a member of what a local h returns (a primitive's prototype can have a getter)",
-			'(() => { const h = plainOne; return (h() as any).title; })()',
-		],
-		[
-			'a member of a literal named currentInstance (its prototype can have a getter)',
-			'(() => { const currentInstance = 1; return (currentInstance as any).title; })()',
-		],
-		[
-			'a function named currentInstance handed to a tag',
-			'(() => { const currentInstance = instanceTagged; return ((globalThis as any).pass`${currentInstance}` as any).title; })()',
-		],
-		[
-			'a prop named currentInstance, stored and called',
-			'(() => { const read = (props as any).currentInstance; return read(); })()',
-		],
-		[
-			'a prop named currentInstance, destructured and called',
-			'(() => { const { currentInstance: read } = props as any; return read(); })()',
-		],
-		[
-			'a function named currentInstance handed on by ||',
-			'(() => { const currentInstance = instanceOr; return (currentInstance || null).title; })()',
-		],
 		['a getter of an object literal assigned later', 'reassignedGetter.title'],
-		[
-			'a setter updated through a non-null assertion',
-			'(() => { wrappedModel.title!++; return 1; })()',
-		],
-		[
-			'a local h whose body returns its argument',
-			'(() => { const h = passBlock; return h((props as any).read)(); })()',
-		],
-		[
-			'the props bound to a name currentInstance',
-			'(() => { const currentInstance = props as any; return currentInstance.read(); })()',
-		],
 		['a getter read by a computed key', '(labels as any)[(props as any).field]'],
-		[
-			'a getter added to a function named currentInstance',
-			'(() => { const currentInstance = currentInstanceFn; return (currentInstance as any).title; })()',
-		],
-		[
-			'a regular expression named currentInstance',
-			'(() => { const currentInstance = /a/; return currentInstance.source; })()',
-		],
 		['a getter defined with a computed key', 'computedKey.title'],
 		[
 			'a setter written by a destructuring assignment',
@@ -5194,14 +5057,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'(() => { const { ...copy } = configured; return copy.title; })()',
 		],
 		['a getter of an object a var is declared again with', 'redeclaredGetter.title'],
-		[
-			'currentInstance of an object that holds the props',
-			'(() => { const box: any = { props }; return box.currentInstance; })()',
-		],
-		[
-			'a local currentInstance holding a getter',
-			'(() => { const currentInstance = instanceHolder; return currentInstance.title; })()',
-		],
 		['an ambient declaration named like one', '(() => { const h = useHost2; return h(); })()'],
 		// A Vue function other than these, under one of their names, as before.
 		["a function of Vue's imported under an owner function's name", "useHost('theme')"],
@@ -5214,13 +5069,30 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		["a function that returns Vue's useAttrs", '(getReader() as any)()'],
 		// A function handed to a call may be called there.
 		['a component made by defineVaporComponent, handed to a call', 'String(Model)'],
-		['a member the module assigns', 'swapped.useAttrs()'],
-		['a member of an object whose method sets it', 'selfSwap.h()'],
-		['a member of an exported object', 'exported.h()'],
 		[
 			'the binding of a for…of',
 			'(() => { let last: unknown; for (const own of fns) last = own(); return last; })()',
 		],
+		// Counted by name, as on main: a binding of the module's own, or a prop.
+		['a binding of the branch named h', '(() => { const h = double; return h(1); })()'],
+		['a binding named currentInstance', 'currentInstance + 1'],
+		['a prop named currentInstance', "(props as any).currentInstance + ''"],
+		// A member of what holds owner code may run a getter or a setter of it.
+		['a plain field of an instance whose method calls one', 'reader.label'],
+		['a getter destructured', '(() => { const { title } = configured; return title; })()'],
+		[
+			'a spread of an object with a getter, kept whole',
+			'(() => { const copy = { ...configured }; return 1; })()',
+		],
+		[
+			'an iterator that calls one, run by for…of',
+			'(() => { let last: unknown; for (const item of titlesIter) last = item; return last; })()',
+		],
+		[
+			'an iterator that calls one, run by array destructuring',
+			'(() => { const [first] = titlesIter; return first; })()',
+		],
+		['a getter whose setter calls one, read', 'field.title'],
 	])(
 		'keeps the shared lowering for a branch that reaches an owner call through %s',
 		(_name, call) => {
@@ -5245,43 +5117,12 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 	);
 
 	it.each([
-		['a binding of the branch named h', '(() => { const h = double; return h(1); })()', ''],
-		['a binding named currentInstance', 'currentInstance + 1', ''],
-		['a prop named currentInstance', "(props as any).currentInstance + ''", ''],
-		['a getter deleted', 'delete deletable.title', ''],
-		['a getter deleted through an assertion', 'delete deletable.title!', ''],
-		[
-			'a getter whose setter is written by destructuring',
-			"(() => { ({ title: writeOnly.title } = { title: 'new' }); return 1; })()",
-			'',
-		],
-		[
-			'a getter whose setter is written through an assertion',
-			"(() => { (writeOnly.title as any) = 'new'; return 1; })()",
-			'',
-		],
-		["a static getter hiding its base class's", 'Shadowing.title', ''],
-		['a class with a static getter, spread', '({ ...ClassDefaults } as any).theme', ''],
-		[
-			'a class with a static getter and a field written to it, spread',
-			'({ ...FieldWritten } as any).theme',
-			'',
-		],
-		[
-			'a class with a static getter, copied by a rest element',
-			'(() => { const { ...rest } = ClassDefaults as any; return rest.theme; })()',
-			'',
-		],
 		['a function that calls one, as an event handler', '1', ' onClick={useField}'],
 		["a plain member of Vue's namespace", 'Vue.ref(0)', ''],
 		["a plain function destructured from Vue's namespace", 'plainRef(0)', ''],
 		['a recursive function', 'walk(2)', ''],
 		['typeof an owner function', 'typeof useAttrs', ''],
-		['a plain field of an instance whose method calls one', 'reader.label', ''],
 		['a function whose parameter is named h', 'doubleHeight(2)', ''],
-		['a getter whose setter calls one, read', 'field.title', ''],
-		['a getter whose setter calls one, read under !', '!unaryModel.title', ''],
-		['a getter whose setter calls one, read under as', 'unaryModel.title as string', ''],
 		["typeof a member of Vue's namespace", 'typeof Vue.useHost', ''],
 		['a plain member read named h', 'rect.h', ''],
 		['a function that calls one, only read', 'typeof useField', ''],
@@ -5491,29 +5332,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(() => compile(source, 'App.tsrx')).not.toThrow();
 	});
 
-	it('keeps the shared lowering for a local h behind a 2,000-alias chain', () => {
-		// A chain too long to follow counts by name, without a stack overflow.
-		const aliases = Array.from(
-			{ length: 2000 },
-			(_, index) => `const a${index} = ${index === 0 ? 'h' : `a${index - 1}`};`,
-		).join('\n');
-		const { code } = compile(
-			`const h = (n: number) => n * 2;
-			${aliases}
-			export function App(props: { on: boolean }) @{
-				<div>
-					@if (props.on) {
-						const value = h(2);
-						<b>{value}</b>
-					}
-				</div>
-			}`,
-			'App.tsrx',
-		);
-
-		expect(code).not.toContain('<__TsrxScope ');
-	});
-
 	it("keeps the shared lowering for a template helper's parameter named like an owner function", () => {
 		// Only a component's first parameter is its props: a helper's can be
 		// Vue's useAttrs.
@@ -5534,23 +5352,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		);
 
 		expect(code).not.toContain('<__TsrxScope ');
-	});
-
-	it("renders a branch that reads currentInstance of a component's props through TsrxScope", () => {
-		const { code } = compile(
-			`import { defineVaporComponent } from 'vue-jsx-vapor';
-			export const App = defineVaporComponent((props: any) => @{
-				<div>
-					@if (props.on) {
-						const value = props.currentInstance + '';
-						<b>{value}</b>
-					}
-				</div>
-			});`,
-			'App.tsrx',
-		);
-
-		expect(code).toContain('<__TsrxScope v-if={props.on} ');
 	});
 
 	it("renders a branch that reads a plain member of Vue's namespace imported as h through TsrxScope", () => {
@@ -5702,39 +5503,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(code).not.toContain('<__TsrxScope ');
 		expect(code).not.toContain('_$_case');
 		expect(code).toMatch(/\{item\.value\.on\s*\? \(\(\) => \{/);
-	});
-
-	it('renders a case or a row branch that calls a local h through TsrxScope', () => {
-		const { code } = compile(
-			`const h = (value: string) => value + '!';
-			export function App(props: { items: { id: string; on: boolean }[]; kind: number }) @{
-				<div>
-					<ul>
-						@for (const item of props.items; key item.id) {
-							@if (item.on) {
-								const label = h(item.id);
-								<li>{label}</li>
-							}
-						}
-					</ul>
-					<p>
-						@switch (props.kind) {
-							@case 1: {
-								const label = h('one');
-								<b>{label}</b>
-							}
-							@default: {
-								<i>{'other'}</i>
-							}
-						}
-					</p>
-				</div>
-			}`,
-			'App.tsrx',
-		);
-
-		expect(code.match(/<__TsrxScope /g)).toHaveLength(2);
-		expect(code).toContain('_$_case');
 	});
 
 	it("leaves no trace of a branch's @switch lowering that it drops for a <slot>", () => {

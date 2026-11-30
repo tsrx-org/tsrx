@@ -361,27 +361,6 @@ function AliasedModelHost() @{
 	/>
 }
 
-// A function of the module's own that only shares a name with one doesn't
-// keep the branch out of its scope: its statements run once per mount.
-
-const local_h = { runs: 0 };
-const count = ref(0);
-
-function h_of_own(value: number) {
-	return value * 2;
-}
-
-function LocalH() @{
-	<div class="owner-local-h">
-		@if (on.value) {
-			const h = h_of_own;
-			const doubled = h(count.value);
-			local_h.runs++;
-			<b>{String(doubled)}</b>
-		}
-	</div>
-}
-
 async function mount(component: unknown) {
 	const warnings: string[] = [];
 	const app = createVaporApp(component as Parameters<typeof createVaporApp>[0]);
@@ -559,19 +538,6 @@ describe('tsrx-vue a branch that calls a composable acting on its component', ()
 		await flush();
 		expect(model_value.value).toBe('changed');
 		expect(warnings).toEqual([]);
-		app.unmount();
-	});
-
-	it('runs a branch that calls a local h once per mount', async () => {
-		local_h.runs = 0;
-		count.value = 1;
-		const { app } = await mount(LocalH);
-		expect(container.querySelector('.owner-local-h b')?.textContent).toBe('2');
-		count.value = 2;
-		await flush();
-		// In a scope, a value the statements compute keeps its value at mount.
-		expect(local_h.runs).toBe(1);
-		expect(container.querySelector('.owner-local-h b')?.textContent).toBe('2');
 		app.unmount();
 	});
 
