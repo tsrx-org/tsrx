@@ -2077,6 +2077,37 @@ export function runSharedScopedStyleTests({
 				// Not a CR right after a `\`, which CSS reads as no escape: a space
 				// would make one.
 				[`:global#a\\${CR} :global.x`, () => `#a\\${CR}.x {`],
+				// A bare :global dropped from the end of a compound that takes no hash
+				// left a hex escape before it next to the whitespace after it, which the
+				// escape took as its own, and the combinator with it
+				// (`:global.wrap.\31:global<LF>.icon` gave `.wrap.\31<LF>.icon`, one
+				// compound). A space in its place ends the escape.
+				[`:global.wrap.\\31:global\n.icon`, () => '.wrap.\\31 \n.icon {'],
+				[':global.wrap.\\31:global .icon', () => '.wrap.\\31  .icon {'],
+				[`:global.wrap.\\31:global${CR}\n.icon`, () => `.wrap.\\31 ${CR}\n.icon {`],
+				[':global.wrap.\\000031:global\f.icon', () => '.wrap.\\000031 \f.icon {'],
+				[`:global .wrap.\\31:global\n.icon`, () => ' .wrap.\\31 \n.icon {'],
+				[':global.wrap.\\31:global.icon', () => '.wrap.\\31.icon {'],
+				[':global.wrap.\\31 :global\n.icon', () => '.wrap.\\31 \n.icon {'],
+				// Also after a run of bare :globals, and after a pseudo-class in a scoped
+				// compound, whose hash goes before it; not where the `)` of an `:is()`
+				// around a type selector ends the escape.
+				[':global.wrap.\\31:global:global .icon', () => '.wrap.\\31  .icon {'],
+				[
+					'.wrap:hove\\72:global .icon',
+					(hash) => `.wrap.${hash}:hove\\72  .icon:where(.${hash}) {`,
+				],
+				[':global:global(.wrap)di\\76:global :global.icon', () => '.wrap:is(di\\76).icon {'],
+				// And where the descendant combinator before a bare :global is dropped
+				// with it, comments and all: the escape meets the whitespace after it
+				// (`.wrap.\62<comment> :global .icon` gave `.wrap.\62 .icon`). A scoped
+				// compound's hash ends the escape there too.
+				[':global.wrap.\\62/**/ :global .icon', () => '.wrap.\\62  .icon {'],
+				[':global.wrap.\\62:global/**/ :global .icon', () => '.wrap.\\62  .icon {'],
+				[':global.wrap.\\62/**/\n:global:global .icon', () => '.wrap.\\62  .icon {'],
+				[':global.wrap.\\62/**/ :global :global .icon', () => '.wrap.\\62  .icon {'],
+				['.wra\\70/**/ :global .icon', (hash) => `.wra\\70.${hash} .icon {`],
+				['.wra\\70:hove\\72/**/ :global .icon', (hash) => `.wra\\70.${hash}:hove\\72  .icon {`],
 				// Whitespace that CSS reads as part of a name, which the parser skips,
 				// stays as written, with what is around it.
 				[`.wrap:global( ${NBSP}.x)`, (hash) => `.wrap.${hash} ${NBSP}.x {`],
@@ -2096,6 +2127,36 @@ export function runSharedScopedStyleTests({
 				expect(theme.css, selector).toContain(expected(hashes_of(theme.cssHash)[0]));
 				expect(component.css, selector).toContain(expected(hashes_of(component.cssHash)[0]));
 			}
+		});
+
+		it('keeps the combinator after an escape before a bare :global in a rule with &', () => {
+			// A nested `&` takes no hash, so the space goes in the :global's place;
+			// an `&` for a `@scope`'s root takes one, which ends the escape.
+			/** @type {Array<[string, (hash: string) => string]>} */
+			const cases = [
+				[
+					'.wrap { &.\\31:global .icon { color: red; } }',
+					(/** @type {string} */ hash) => `&.\\31  .icon.${hash} {`,
+				],
+				[
+					'@scope (.wrap) { &.\\31:global .icon { color: red; } }',
+					(/** @type {string} */ hash) => `&.\\31.${hash} .icon:where(.${hash}) {`,
+				],
+			];
+			for (const [rule, expected] of cases) {
+				const { css, cssHash } = compile(
+					`export const theme = <style>${rule}</style>;`,
+					'App.tsrx',
+				);
+				expect(css, rule).toContain(expected(hashes_of(cssHash)[0]));
+			}
+			// A bare :global after the whitespace joins the compounds, and the hash
+			// ends the escape.
+			const { css, cssHash } = compile(
+				`export const theme = <style>.wrap.\\31:global :global.icon { color: red; }</style>;`,
+				'App.tsrx',
+			);
+			expect(css).toContain(`.wrap.\\31.${hashes_of(cssHash)[0]}.icon {`);
 		});
 
 		it('reads a custom property whose value holds {} blocks', () => {
