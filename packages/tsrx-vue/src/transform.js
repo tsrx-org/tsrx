@@ -3249,10 +3249,11 @@ function call_kind(node) {
 
 /**
  * The `const` object literal `binding` holds, when nothing can change its own
- * properties: it isn't exported; its keys are written out, with no spread or
- * `__proto__`; no property is a method or a function that can reach it as
- * `this`; and every reference reads one of its own properties
- * (`factory.h()`), or destructures its own properties, without writing to it.
+ * properties: it isn't exported; its keys are written out, with no spread;
+ * no property is a method or a function that can reach it as `this`; and
+ * every reference reads one of its own properties (`factory.h()`), or
+ * destructures its own properties, without writing to them. A getter or a
+ * setter of its prototype runs only for a name it doesn't have.
  *
  * @param {Binding} binding
  * @returns {AST.ObjectExpression | null}
@@ -3273,7 +3274,7 @@ function sealed_object(binding) {
 		const plain = object.properties.every((property) => {
 			if (property.type !== 'Property') return false;
 			const key = property_key(property);
-			if (key === null || key === '__proto__' || !cannot_reach_this(property.value)) return false;
+			if (key === null || !cannot_reach_this(property.value)) return false;
 			own.add(key);
 			return true;
 		});

@@ -4967,6 +4967,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['a function of the branch that calls one', '(() => attrs())()'],
 		// An argument can't be seen, so a parameter counts by name, as before.
 		['a parameter named h', '((h: (n: number) => number) => h(1))(double)'],
+		['a catch parameter named h', '(() => { try { return 1; } catch (h: any) { return h(); } })()'],
 		['a namespace handed to a parameter', '((ns: typeof Vue) => ns.useAttrs())(Vue)'],
 		[
 			'a namespace caught as an error',
@@ -5049,6 +5050,8 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['a plain function destructured from a sealed object', 'twice(2)', ''],
 		['a function that calls one, only read', 'typeof useField', ''],
 		['a component read as a value', 'props.on ? Card : null', ''],
+		['a component handed to a call', 'String(Card)', ''],
+		['a parameter named h that is never called', '[1].map((h: number) => 1)', ''],
 		['a function that calls inject', 'useTheme()', ''],
 		['an import from another module', 'helper()', ''],
 		['the type of currentInstance', 'null as typeof currentInstance | null', ''],
@@ -5174,7 +5177,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 				const title = api.title;
 				<div>
 					@if (props.on) {
-						const label = title + '!';
+						const label = String(title) + '!';
 						<b>{label}</b>
 					}
 				</div>
