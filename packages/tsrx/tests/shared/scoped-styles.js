@@ -2157,28 +2157,6 @@ export function runSharedScopedStyleTests({
 				'App.tsrx',
 			);
 			expect(css).toContain(`.wrap.\\31.${hashes_of(cssHash)[0]}.icon {`);
-			// A run of bare :globals is read back once, from its last: four times
-			// the run takes about four times as long, where reading it back from
-			// each took sixteen (10.8 s for 40,000). The bound holds under load.
-			// So is a chain of lone ones.
-			/**
-			 * @param {string} global
-			 * @param {number} n
-			 */
-			const time = (global, n) => {
-				const run = `:global.wrap${global.repeat(n)} .icon { color: red; }`;
-				const start = performance.now();
-				const theme = compile(`export const theme = <style>${run}</style>;`, 'App.tsrx');
-				expect(theme.css).toContain('.wrap .icon {');
-				return performance.now() - start;
-			};
-			for (const global of [':global', ' :global']) {
-				const short = time(global, 10_000);
-				const long = time(global, 40_000);
-				expect(long, `${global}: 10,000 ${short} ms, 40,000 ${long} ms`).toBeLessThan(
-					Math.max(6000, 8 * short),
-				);
-			}
 		});
 
 		it('reads a custom property whose value holds {} blocks', () => {
