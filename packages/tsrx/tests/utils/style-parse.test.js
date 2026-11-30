@@ -652,6 +652,21 @@ describe('parseStyle custom properties', function () {
 		expect(function () {
 			parseStyle('.a { --x: {a; }', LOCATION, {});
 		}).toThrow(/Unexpected end of input/);
+		// Also with an escape in the name, which is read as a custom property's.
+		for (const css of ['.a { color: red; \\--x: ({ }', '.a { \\--x: var(--a; color: red }']) {
+			expect(() => parseStyle(css, LOCATION, {}), css).toThrow(/Unexpected end of input/);
+		}
+	});
+
+	it('reads a custom property name before a colon and a block as a declaration', function () {
+		// As CSS reads it, also with an escape in the name or a comment after it:
+		// not a nested rule.
+		for (const name of ['--x', '\\--x', '--x/**/']) {
+			const css = `.wrap { ${name}:hover { color: red } color: blue }`;
+			expect(blocks(css), css).toEqual([
+				[[name.replace('/**/', ''), 'hover { color: red } color: blue']],
+			]);
+		}
 	});
 
 	it.each([
