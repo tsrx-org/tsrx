@@ -4913,6 +4913,25 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		const selfSwap = { h: () => ({}), swap() { this.h = useAttrs as any; } };
 		selfSwap.swap();
 		export const exported = { h: () => ({}) };
+		const asserted: any = { h: () => ({}) };
+		(asserted.h as any) = useAttrs;
+		const viaValueOf: any = { h: () => ({}) };
+		const valueOfAlias = viaValueOf.valueOf();
+		valueOfAlias.h = useAttrs;
+		const installer = { get install() { Object.defineProperty(this, 'h', { value: useAttrs }); return 0; } };
+		const withProto: any = { __proto__: installer, h: () => ({}) };
+		withProto.install;
+		const selfDefault: any = { h: () => ({}), self(value: any = this) { return value; } };
+		selfDefault.self().h = useAttrs;
+		const assertedSwap: any = { h: () => ({}), swap: (function (this: any) { this.h = useAttrs; }) as any };
+		assertedSwap.swap();
+		function swapThis(this: any) { this.h = useAttrs; }
+		const shorthandSwap: any = { h: () => ({}), swapThis };
+		shorthandSwap.swapThis();
+		const heldArrow = Vue.shallowRef(() => useAttrs());
+		const rect = Vue.reactive({ h: 12 });
+		const tools = { h: (n: number) => n * 2 };
+		const { h: twice } = tools;
 		const Model = defineVaporComponent((props: { modelValue?: string }) => @{
 			const model = Vue.useModel(props, 'modelValue');
 			<i>{String(model.value)}</i>
@@ -4965,6 +4984,23 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['a getter that calls one', 'getterApi.attrs'],
 		['a class getter that calls one', 'getterController.attrs'],
 		['a class whose base class calls one', 'new ChildController()'],
+		// A prop is the parent's value, which can be Vue's \`useModel\`.
+		['a prop named useModel', '(props as any).useModel?.()'],
+		['a prop named h', '(props as any).h()'],
+		// Writes the seal check can't miss.
+		['a member written through an assertion', 'asserted.h()'],
+		['a member set through an inherited method', 'viaValueOf.h()'],
+		['a member set by a getter on the prototype', 'withProto.h()'],
+		['a member set through a default that reads this', 'selfDefault.h()'],
+		['a member set by an asserted method', 'assertedSwap.h()'],
+		['a member set by a function that reads this', 'shorthandSwap.h()'],
+		[
+			"currentInstance destructured from Vue's namespace",
+			'(() => { const { currentInstance: own } = Vue as any; return own; })()',
+		],
+		['a function literal held by a shallowRef', 'heldArrow.value()'],
+		// A function handed to a call may be called there.
+		['a component made by defineVaporComponent, handed to a call', 'String(Model)'],
 		['a member the module assigns', 'swapped.useAttrs()'],
 		['a member of an object whose method sets it', 'selfSwap.h()'],
 		['a member of an exported object', 'exported.h()'],
@@ -4998,10 +5034,8 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 	it.each([
 		['a binding of the branch named h', '(() => { const h = double; return h(1); })()', ''],
 		["a function of Vue's imported under an owner function's name", "useHost('theme')", ''],
-		['a component made by defineVaporComponent, handed to a call', 'String(Model)', ''],
 		['a member named h', 'factory.h()', ''],
 		['a member named createComponent', 'factory.createComponent()', ''],
-		['a prop named useModel', '(props as any).useModel?.()', ''],
 		['a binding named currentInstance', 'currentInstance + 1', ''],
 		['a prop named currentInstance', '(props as any).currentInstance', ''],
 		['h only in an event handler', '1', " onClick={() => h('i')}"],
@@ -5011,7 +5045,8 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['a recursive function', 'walk(2)', ''],
 		['a plain method beside an owner function', 'nowApi.now()', ''],
 		['typeof an owner function', 'typeof useAttrs', ''],
-		['a prop named h', '(props as any).h()', ''],
+		['a plain member read named h', 'rect.h', ''],
+		['a plain function destructured from a sealed object', 'twice(2)', ''],
 		['a function that calls one, only read', 'typeof useField', ''],
 		['a component read as a value', 'props.on ? Card : null', ''],
 		['a function that calls inject', 'useTheme()', ''],
@@ -5109,6 +5144,45 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		);
 
 		expect(code).not.toContain('<__TsrxScope ');
+	});
+
+	it("keeps the shared lowering for a host element's handler read from a getter that calls an owner function", () => {
+		// The element reads \`handlers.click\` as it renders.
+		const { code } = compile(
+			`import { useAttrs } from 'vue';
+			export let seen: unknown;
+			const handlers = { get click() { seen = useAttrs().title; return () => {}; } };
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const value = 1;
+						<button onClick={handlers.click}>{value}</button>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('<__TsrxScope ');
+	});
+
+	it('renders a branch that reads what a getter returned in setup through TsrxScope', () => {
+		const { code } = compile(
+			`import { useAttrs } from 'vue';
+			const api = { get title() { return String(useAttrs().title); } };
+			export function App(props: { on: boolean }) @{
+				const title = api.title;
+				<div>
+					@if (props.on) {
+						const label = title + '!';
+						<b>{label}</b>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<__TsrxScope v-if={props.on} ');
 	});
 
 	it("keeps the shared lowering for a component's on… hook that calls an owner function", () => {
