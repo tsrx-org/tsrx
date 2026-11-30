@@ -2876,10 +2876,8 @@ function runs_only_itself(fn) {
 			([key, child]) => NOT_OWNER_KEYS.has(key) || own(child, value),
 		);
 	};
-	const params = /** @type {{ params: AST.Node[] }} */ (fn).params;
 	return (
-		params.every((param) => param.type === 'Identifier' || param.type === 'AssignmentPattern') &&
-		own(params, fn) &&
+		own(/** @type {{ params: unknown }} */ (fn).params, fn) &&
 		own(/** @type {{ body: unknown }} */ (fn).body, fn)
 	);
 }

@@ -5125,6 +5125,11 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['typeof an owner function', 'typeof useAttrs', ''],
 		['a plain field of an instance whose method calls one', 'reader.label', ''],
 		['a function whose parameter is named h', 'doubleHeight(2)', ''],
+		[
+			'a parameter named currentInstance that is never read',
+			'[1].map((currentInstance: number) => 1)',
+			'',
+		],
 		['a plain member read named h', 'rect.h', ''],
 		['a function that calls one, only read', 'typeof useField', ''],
 		['a component read as a value', 'props.on ? Card : null', ''],
