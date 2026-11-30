@@ -214,7 +214,6 @@ describe('parseStyle declaration values', function () {
 		// the colon as its value: CSS reads an empty value, which some
 		// declarations may have that the empty-value check doesn't know.
 		['.a { color /* c */ : ; }', [[['color', '/* c */ :']]]],
-		['.a { \\--x /* c */ : ; }', [[['\\--x', '/* c */ :']]]],
 		[
 			'.a { color: red; foo /* c */ : ; }',
 			[
@@ -224,19 +223,109 @@ describe('parseStyle declaration values', function () {
 				],
 			],
 		],
-		// A custom property's is read without the comment.
+		// A custom property's is read without the comment, also with an escape
+		// in its name.
 		['.a { --x /* c */ : ; }', [[['--x', '']]]],
+		['.a { \\--x /* c */ : ; }', [[['\\--x', '']]]],
 	])('reads an empty value after a comment and a colon in %j', function (css, expected) {
 		expect(blocks(css)).toEqual(expected);
 	});
 
-	it("reads a @function's empty result after a comment as before", function () {
-		const rule = /** @type {any} */ (
-			parseStyle('@function --e() { result /* c */ : ; }', LOCATION, {}).children[0]
-		);
-		expect(
-			rule.block.children.map((/** @type {any} */ child) => [child.property, child.value]),
-		).toEqual([['result', '/* c */ :']]);
+	it("reads a @function's empty result after a comment as empty", function () {
+		for (const [css, property] of [
+			['@function --e() { result /* c */ : ; }', 'result'],
+			['@function --e() { result/**/: ; }', 'result'],
+			['@function --e() { r\\65sult/**/: }', 'r\\65sult'],
+		]) {
+			const rule = /** @type {any} */ (parseStyle(css, LOCATION, {}).children[0]);
+			expect(
+				rule.block.children.map((/** @type {any} */ child) => [child.property, child.value]),
+				css,
+			).toEqual([[property, '']]);
+		}
+	});
+
+	it('reads as before what CSS reads as no custom property or escape', function () {
+		/** @param {string} css */
+		const children = (css) =>
+			/** @type {any} */ (parseStyle(css, LOCATION, {}).children[0]).block.children.map(
+				(/** @type {any} */ child) =>
+					child.type === 'Declaration' ? [child.property, child.value] : child.type,
+			);
+		// After a comment, a U+00A0 is part of a name, not whitespace before a colon.
+		expect(children('.a { --x/**/ \u00a0:hover { color: red } }')).toEqual(['Rule']);
+		expect(children('.a { --x \u00a0/**/:hover { color: red } }')).toEqual(['Rule']);
+		// Nor before a name written with an escape (`\\--x`), which is read as CSS
+		// reads it, or with a hex escape that takes the space after it.
+		for (const name of ['\\--x', '--x\\61 b', '\\2d \\2d x']) {
+			expect(children(`.a { ${name} \u00a0:hover { color: red } }`), name).toEqual(['Rule']);
+		}
+		// A `\\` before a CR or a form feed, which CSS reads as newlines, starts no
+		// escape.
+		for (const newline of ['\r', '\f']) {
+			expect(children(`.a { color: red; a\\${newline}b: ; }`)).toEqual([
+				['color', 'red'],
+				['a\\', 'b:'],
+			]);
+			const sheet = parseStyle(
+				`.a { \\2d \\2d x\\${newline}:hover { color: red } } .b { color: blue }`,
+				LOCATION,
+				{},
+			);
+			expect(sheet.children.map((child) => child.type)).toEqual(['Rule', 'Rule']);
+		}
+	});
+
+	it('reads a custom property name of many escapes', function () {
+		// Read with loops: a pattern with an escape in a repeated group can run out
+		// of stack on so long a name.
+		const css = `.a { --${String.raw`\000061`.repeat(800_000)}: b }`;
+		for (const loose of [false, true]) {
+			expect(parseStyle(css, LOCATION, { loose }).children).toHaveLength(1);
+		}
+	});
+
+	it('reads an empty value where CSS takes one', function () {
+		// A custom property's, also with escapes in its name, and a `@function`'s
+		// `result`, in any case and in a conditional rule in it.
+		/** @param {any} node @returns {any[]} */
+		const declarations = (node) =>
+			node.block.children.flatMap((/** @type {any} */ child) =>
+				child.type === 'Declaration' ? [[child.property, child.value]] : declarations(child),
+			);
+		/** @type {Array<[string, string[][]]>} */
+		const cases = [
+			[
+				'.a { \\--x: ; color: red }',
+				[
+					['\\--x', ''],
+					['color', 'red'],
+				],
+			],
+			['.a { \\2d \\2d x: }', [['\\2d \\2d x', '']]],
+			[
+				'@function --e() { --y: ; result: ; }',
+				[
+					['--y', ''],
+					['result', ''],
+				],
+			],
+			['@function --e() { R\\45SULT: }', [['R\\45SULT', '']]],
+			['@function --e() { @media (width > 0) { result: ; } }', [['result', '']]],
+		];
+		for (const [css, expected] of cases) {
+			expect(declarations(parseStyle(css, LOCATION, {}).children[0]), css).toEqual(expected);
+		}
+		// Not another declaration's, which browsers drop, also written with an
+		// escape, or a `result` outside a `@function`.
+		for (const css of [
+			'.a { color: ; }',
+			'.a { \\63 olor: ; }',
+			'.a { result: ; }',
+			'@media (x) { .a { result: ; } }',
+		]) {
+			expect(() => parseStyle(css, LOCATION, {}), css).toThrow(/CSS Declaration cannot be empty/);
+		}
 	});
 
 	it.each([
@@ -426,6 +515,39 @@ describe('parseStyle custom properties', function () {
 		],
 		['.a { --x: a {b} c; .b { color: blue } }', [[['--x', 'a {b} c'], 'Rule']]],
 		['.a { --x : {a} {b} }', [[['--x', '{a} {b}']]]],
+		// Also with comments before the colon, which CSS reads as nothing there,
+		// and with escapes in the name: a hex escape takes the whitespace after it
+		// (`--x\61 b` is `--xab`), and `\--x` and `\2d \2d x` are `--x`.
+		[
+			'.a { --x/**/: { a; b }; color: red }',
+			[
+				[
+					['--x', '{ a; b }'],
+					['color', 'red'],
+				],
+			],
+		],
+		['.a { --x /* a */ /* b */ : {a} }', [[['--x', '{a}']]]],
+		[
+			'.a { --x\\61 b: { a; b }; color: red }',
+			[
+				[
+					['--x\\61 b', '{ a; b }'],
+					['color', 'red'],
+				],
+			],
+		],
+		[
+			'.a { color: red; \\--x: {a} }',
+			[
+				[
+					['color', 'red'],
+					['\\--x', '{a}'],
+				],
+			],
+		],
+		['.a { \\2d \\2d x: {a} }', [[['\\2d \\2d x', '{a}']]]],
+		['.a { -\\-x/**/: {a} }', [[['-\\-x', '{a}']]]],
 		// A ; or } in a block, a string or a comment doesn't end the value.
 		[
 			'.a { --x: [a; b]; --y: (c; d) }',
@@ -530,6 +652,21 @@ describe('parseStyle custom properties', function () {
 		expect(function () {
 			parseStyle('.a { --x: {a; }', LOCATION, {});
 		}).toThrow(/Unexpected end of input/);
+		// Also with an escape in the name, which is read as a custom property's.
+		for (const css of ['.a { color: red; \\--x: ({ }', '.a { \\--x: var(--a; color: red }']) {
+			expect(() => parseStyle(css, LOCATION, {}), css).toThrow(/Unexpected end of input/);
+		}
+	});
+
+	it('reads a custom property name before a colon and a block as a declaration', function () {
+		// As CSS reads it, also with an escape in the name or a comment after it:
+		// not a nested rule.
+		for (const name of ['--x', '\\--x', '--x/**/']) {
+			const css = `.wrap { ${name}:hover { color: red } color: blue }`;
+			expect(blocks(css), css).toEqual([
+				[[name.replace('/**/', ''), 'hover { color: red } color: blue']],
+			]);
+		}
 	});
 
 	it.each([
@@ -580,8 +717,11 @@ describe('parseStyle custom properties', function () {
 		['@property --x { initial-value/**/: {a} b; }', [['initial-value', '{a} b']]],
 		['@property --x { Initial-Value /* a */ /* b */ :{a}{b} }', [['Initial-Value', '{a}{b}']]],
 		['@property --x { initial-value /* } */ : {a} b }', [['initial-value', '{a} b']]],
-		// An escaped name is read as before.
-		['@property --x { \\69nitial-value /* c */ : ; }', [['\\69nitial-value', '/* c */ :']]],
+		// And written with escapes, which CSS reads as the letters they stand for.
+		['@property --x { \\69nitial-value /* c */ : ; }', [['\\69nitial-value', '']]],
+		['@property --x { initial-v\\61lue: {a} b; }', [['initial-v\\61lue', '{a} b']]],
+		['@property --x { initial-v\\61 lue: {a} b; }', [['initial-v\\61 lue', '{a} b']]],
+		['@property --x { INITIAL-V\\41LUE/**/:{a} }', [['INITIAL-V\\41LUE', '{a}']]],
 	])('reads the initial-value in %j', function (css, declarations) {
 		/** @param {any} node @returns {any} */
 		const property = (node) => (node.type === 'Atrule' ? node : property(node.block.children[0]));
