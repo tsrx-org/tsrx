@@ -2436,6 +2436,11 @@ export function TSRXPlugin(config) {
 			// `false`.
 			/** @type {number | false} */
 			#directiveOuterHeader = false;
+			// While a directive is read, the tokenizer context stack as it was at its
+			// `@`, before the directive dropped the template contexts from it (see
+			// `#resumeTemplateChildren`). `null` otherwise.
+			/** @type {Parse.Parser['context'] | null} */
+			#directiveEnclosingContext = null;
 			// Set while `@for` reads its statement, until `parseForStatement` takes it:
 			// the loop whose head may end with `index` and `key` clauses.
 			#readingForDirective = false;
@@ -2748,7 +2753,7 @@ export function TSRXPlugin(config) {
 				// directive would copy a longer stack (#1194).
 				this.context = enclosing_context;
 				this.#truncateContext(depth_before_brace);
-				this.#resumeContainerTemplateChildren();
+				this.#resumeTemplateChildren();
 				if (this.#readsTemplateTextAfterBlock()) {
 					this.#readEmptyTemplateTextToken();
 				} else {
@@ -2812,17 +2817,24 @@ export function TSRXPlugin(config) {
 			}
 
 			/**
-			 * After a directive's closing `}` in the children of an element in a
-			 * `{ … }` container, the context on top is the statement context that
-			 * reading the directive pushed, not the element's children context, where
-			 * the tokenizer reads the element's text. Outside a container the text is
-			 * read without it; in one the text after a later child (`<b /> 1st`,
+			 * After a directive's closing `}` in an element's children, the stack is
+			 * the one the directive read its blocks with: the statement context that
+			 * reading the directive pushed is on top, and the children contexts of the
+			 * elements around the directive are gone (see
+			 * `#filterTemplateScriptContexts`; in a `{ … }` container, those of the
+			 * elements opened in it). Put the stack back as it was at the directive's
+			 * `@`, without the statement context, as after a child that isn't a
+			 * directive. In a container, the text after a later child (`<b /> 1st`,
 			 * `</b> 1st`, `{x} 1st`) was read as code, which the tokenizer can reject
-			 * (#1323). Put the children context back on top while the children go on,
-			 * as after a child that isn't a directive.
+			 * (#1323). And each closing tag of those elements popped one context more
+			 * than was left for it, so what follows the outermost one was read in the
+			 * wrong mode: in the host's opening tag past an attribute's `{`
+			 * (`p={c ? <a><b>@if (d) {}</b></a> : null}` read `null` as a tag name),
+			 * or as an expression's start past a `(`
+			 * (`(<a><b>@if (d) {}</b></a>, 1) / 2` read `/ 2` as a regular expression)
+			 * (#1548).
 			 */
-			#resumeContainerTemplateChildren() {
-				if (this.#jsxExpressionContainerDepth === 0) return;
+			#resumeTemplateChildren() {
 				const pos = this.pos;
 				const reading_header = this.#readingJSXControlFlowHeader;
 				this.pos = this.end;
@@ -2832,6 +2844,9 @@ export function TSRXPlugin(config) {
 				} finally {
 					this.pos = pos;
 					this.#readingJSXControlFlowHeader = reading_header;
+				}
+				if (this.#directiveEnclosingContext) {
+					this.context = this.#directiveEnclosingContext.slice();
 				}
 				if (this.curContext() === b_stat) this.#popContext();
 				if (this.curContext() !== tstc.tc_expr) this.context.push(tstc.tc_expr);
@@ -3849,10 +3864,13 @@ export function TSRXPlugin(config) {
 			 *   (JS switch label) bails: those describe the surrounding construct, not
 			 *   this position, and significant whitespace between template siblings must
 			 *   not depend on which construct the template sits in.
+			 * @param {boolean} [after_text] The position is in a run of text already
+			 *   read, so a `/>` there is text, not the end of a tag.
 			 */
 			#shouldReadTemplateRawTextToken(
 				allow_inside_expression_container = false,
 				ignore_directive_start = false,
+				after_text = false,
 			) {
 				if (
 					this.#closingNativeTemplateNode ||
@@ -3922,6 +3940,7 @@ export function TSRXPlugin(config) {
 					return false;
 				}
 				if (
+					!after_text &&
 					this.input.charCodeAt(this.pos) === CharCode.slash &&
 					this.input.charCodeAt(this.pos + 1) === CharCode.greaterThan
 				) {
@@ -4696,7 +4715,8 @@ export function TSRXPlugin(config) {
 			 * that holds the `{ … }`, any outer fragment); a plain filter would drop them
 			 * too and underflow the context stack when that markup later closes. Outside
 			 * any expression container the baseline is 0, so this matches the original
-			 * "strip everything" behavior the bare-template path relies on.
+			 * "strip everything" behavior the bare-template path relies on. A directive
+			 * puts back what it dropped after its blocks (see `#resumeTemplateChildren`).
 			 */
 			#filterTemplateScriptContexts() {
 				const baseline = this.#expressionContainerContextBaselines.at(-1) ?? 0;
@@ -4712,11 +4732,14 @@ export function TSRXPlugin(config) {
 				// `#readsTemplateTextAfterBlock`): the directive ends there, so it
 				// is read as the code around the directive is.
 				const outer_header = this.#directiveOuterHeader;
+				const outer_enclosing_context = this.#directiveEnclosingContext;
 				this.#directiveOuterHeader = this.#readingJSXControlFlowHeader;
+				this.#directiveEnclosingContext = this.context.slice();
 				try {
 					return this.#readJSXControlFlowExpression();
 				} finally {
 					this.#directiveOuterHeader = outer_header;
+					this.#directiveEnclosingContext = outer_enclosing_context;
 				}
 			}
 
@@ -5104,7 +5127,7 @@ export function TSRXPlugin(config) {
 				if (this.context.length === this.#bracketedDirectiveDepth) {
 					this.exprAllowed = false;
 				}
-				this.#resumeContainerTemplateChildren();
+				this.#resumeTemplateChildren();
 				if (this.#readsTemplateTextAfterBlock()) {
 					this.#readEmptyTemplateTextToken();
 				} else {
@@ -5826,8 +5849,13 @@ export function TSRXPlugin(config) {
 				}
 
 				// Inside a native template JSX expression container — strip
-				// both the leaked `b_stat` and the container's `tc_expr`.
-				if (top === b_stat && second === tstc.tc_expr) {
+				// both the leaked `b_stat` and the container's `tc_expr`. Not once
+				// the stack is below the enclosing expression's depth: there they
+				// belong to what is around this element, a statement context over
+				// the children context of an element that holds it (this one is in
+				// a directive's header, or in the `{ }` of a clause that belongs to
+				// no directive), and stay (#1548).
+				if (top === b_stat && second === tstc.tc_expr && ctx.length >= enclosing_context_depth) {
 					ctx.length = ci - 1;
 					return;
 				}
@@ -15948,8 +15976,15 @@ export function TSRXPlugin(config) {
 							// when the element is nested inside a `{ … }` expression container
 							// (`{cond && (<a>x/y</a>)}`, `{a}/{b}` between child expressions).
 							// Bailing to JS tokenization here would read the `/` as the start
-							// of a regular expression.
-							if (this.#shouldReadTemplateRawTextToken(true)) {
+							// of a regular expression. So would a `/>` after text in the run
+							// (`x />`, `< b />`, which can't start a tag): only a tag ends
+							// there, and a tag's `/>` isn't read as children text.
+							if (
+								this.#shouldReadTemplateRawTextToken(true) ||
+								(this.input.charCodeAt(this.pos + 1) === CharCode.greaterThan &&
+									(out !== '' || this.pos > chunkStart) &&
+									this.#shouldReadTemplateRawTextToken(true, false, true))
+							) {
 								++this.pos;
 								break;
 							}
@@ -16506,6 +16541,18 @@ export function TSRXPlugin(config) {
 							this.startLoc = at_position;
 							this.curLine = loc.line;
 							this.lineStart = at_index - loc.column;
+						}
+						// After a directive's block the token after it is read as code,
+						// since it may be the directive's clause, and an `@` there pushed
+						// a statement context over the element's children context (see
+						// `jsx_readToken`). A directive the `@` starts drops it after its
+						// blocks (see `#resumeTemplateChildren`). A code block puts back
+						// the stack it starts with, so drop it first: left there, what
+						// follows the block is read as code (a `{ }` child's brace as a
+						// block's), and the element's closing tag pops it in place of the
+						// element's context (#1548).
+						if (this.curContext() === b_stat && this.context.at(-2) === tstc.tc_expr) {
+							this.#popContext();
 						}
 						body.push(this.#parseCodeBlock());
 						continue;

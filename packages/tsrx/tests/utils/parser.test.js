@@ -2269,6 +2269,243 @@ abc
 		expect(directive.handler?.type).toBe('CatchClause');
 	});
 
+	describe('a directive inside elements nested in an expression container (#1548)', () => {
+		// The directive dropped the children contexts of the elements around it
+		// from the tokenizer's stack and put one back (none outside a container),
+		// so past the first element each closing tag popped one context too many:
+		// from the container's `{` down, and the rest of the container read in the
+		// host's opening tag.
+		const directives = [
+			'@for (const x of xs; key x) {<i />}',
+			'@if (k) {<i />} @else {<u />}',
+			'@switch (k) { @case 1: {<i />} @default: {<u />} }',
+			'@try {<i />} @catch (e) {<u />}',
+			'@for (const x of xs) {<i />} @empty {<u />}',
+			'@try {<i />} @pending {<p />} @catch (e) {<u />}',
+			't1 <s />{y}@if (k) {<i />}@for (const x of xs; key x) {<i />} t2 {y}',
+			'@if (k) {<b><b>@for (const x of xs; key x) {<i />}</b></b>}',
+			'@for (const y of [<b><b>@if (j) {<i />}</b></b>]; key y) {<i />}',
+		];
+		/**
+		 * @param {number} depth
+		 * @param {string} directive
+		 */
+		const nest = (depth, directive) => '<a>'.repeat(depth) + directive + '</a>'.repeat(depth);
+		/** @param {unknown} node */
+		const shape = (node) =>
+			JSON.stringify(node, (key, value) =>
+				key === 'start' || key === 'end' || key === 'loc' || key === 'range' ? undefined : value,
+			);
+		/**
+		 * The value of the first attribute of `<Foo>`.
+		 * @param {string} source
+		 * @param {ParseOptions} [options]
+		 */
+		const attributeValue = (source, options) => {
+			const ast = parseModule(source, 'App.tsrx', options);
+			const element = find_first(
+				ast,
+				(node) =>
+					node.type === 'JSXElement' &&
+					/** @type {AST.TSRXJSXElement} */ (node).openingElement.name.type === 'JSXIdentifier' &&
+					/** @type {ESTreeJSX.JSXIdentifier} */ (
+						/** @type {AST.TSRXJSXElement} */ (node).openingElement.name
+					).name === 'Foo',
+			);
+			assert_type(element, 'JSXElement');
+			const [attribute] = element.openingElement.attributes;
+			assert_type(attribute, 'JSXAttribute');
+			assert_type(attribute.value, 'JSXExpressionContainer');
+			return attribute.value.expression;
+		};
+
+		it("reads an element in an attribute conditional's `?` branch as in its `:` branch", () => {
+			/** @type {Array<[string, () => ParseOptions | undefined]>} */
+			const modes = [
+				['strict', () => undefined],
+				['collect', () => ({ collect: true, errors: [], comments: [] })],
+				['loose', () => ({ loose: true, errors: [], comments: [] })],
+			];
+			for (const [mode, make_options] of modes) {
+				for (const directive of directives) {
+					for (const depth of [1, 2, 3, 4, 5]) {
+						const element = nest(depth, directive);
+						const label = `${mode} depth ${depth}: ${directive}`;
+						const options = make_options();
+						const first = attributeValue(
+							`function App() @{\n  <Foo p={c ? ${element} : null} />\n}`,
+							options,
+						);
+						const second = attributeValue(
+							`function App() @{\n  <Foo p={c ? null : ${element}} />\n}`,
+							options,
+						);
+						assert_type(first, 'ConditionalExpression');
+						assert_type(second, 'ConditionalExpression');
+						expect(options?.errors ?? [], label).toEqual([]);
+						expect(first.alternate.type, label).toBe('Literal');
+						expect(shape(first.consequent), label).toBe(shape(second.alternate));
+					}
+				}
+			}
+		});
+
+		it('reads what follows the elements in the container as code', () => {
+			const element = nest(3, '@if (k) {<i />}');
+			const attributes = [
+				`p={c ? ${element} : null}`,
+				`p={c ? (${element}) : null}`,
+				`p={(c ? ${element} : null)}`,
+				`p={(c ? ${element} : null) as any}`,
+				`p={c ? d ? ${element} : null : null}`,
+				`p={() => c ? ${element} : null}`,
+				`p={{ a: c ? ${element} : null, b: 1 / 2 }}`,
+				`p={f(c ? ${element} : null, 1 / 2)}`,
+				`p={\`\${c ? ${element} : null} / \${1 / 2}\`}`,
+				`p={c && ${element}}`,
+				`p={${element}}`,
+				`p={@if (k) {${element}}}`,
+				`p=${element}`,
+			];
+			for (const host of ['Foo', 'div']) {
+				for (const attribute of attributes) {
+					const source = `function App() @{\n  <${host} ${attribute} q={1}>{c ? ${element} : null}</${host}>\n}`;
+					const parsed = findElement(source, host);
+					const names = parsed.openingElement.attributes.map((attribute) =>
+						attribute.type === 'JSXAttribute' ? attribute.name.name : attribute.type,
+					);
+					expect(names, source).toEqual(['p', 'q']);
+					expect(
+						parsed.children.map((child) => child.type),
+						source,
+					).toEqual(['JSXExpressionContainer']);
+				}
+			}
+		});
+
+		it('reads a spread attribute argument after the elements', () => {
+			const element = nest(3, '@for (const x of xs; key x) {<i />}');
+			const parsed = findElement(
+				`function App() @{\n  <Foo {...(c ? { p: ${element} } : {})} q={1} />\n}`,
+				'Foo',
+			);
+			expect(parsed.openingElement.attributes.map((attribute) => attribute.type)).toEqual([
+				'JSXSpreadAttribute',
+				'JSXAttribute',
+			]);
+		});
+
+		it('reads what follows the elements in code outside a container', () => {
+			// No `{ }` container here, so each closing tag after the directive
+			// popped the context of the `(` or `${` around the elements.
+			const element = nest(3, '@for (const x of xs; key x) {<i />}');
+			const [parenthesized, template] = functionBody(
+				parseModule(
+					`function f() {\n  const v = (${element}, 1) / 2;\n  const w = \`\${${element}} / \${1 / 2}\`;\n}`,
+					'App.tsrx',
+				),
+			);
+			assert_type(parenthesized, 'VariableDeclaration');
+			const division = parenthesized.declarations[0].init;
+			assert_type(division, 'BinaryExpression');
+			expect(division.operator).toBe('/');
+			assert_type(division.left, 'SequenceExpression');
+			expect(division.left.expressions.map((expression) => expression.type)).toEqual([
+				'JSXElement',
+				'Literal',
+			]);
+			assert_type(template, 'VariableDeclaration');
+			const literal = template.declarations[0].init;
+			assert_type(literal, 'TemplateLiteral');
+			expect(literal.quasis.map((quasi) => quasi.value.raw)).toEqual(['', ' / ', '']);
+			expect(literal.expressions.map((expression) => expression.type)).toEqual([
+				'JSXElement',
+				'BinaryExpression',
+			]);
+		});
+
+		/** @param {string} source */
+		const children_of_a = (source) =>
+			findElement(source, 'a').children.map((child) =>
+				child.type === 'JSXText' ? JSON.stringify(child.value) : child.type,
+			);
+
+		it('reads a `@{ }` child right after a directive as any other child', () => {
+			// Reading the `@` after the directive's block pushed a statement
+			// context, which the code block kept and put back after its `}`.
+			const element = '<a>@if (k) {}@{ <i /> }{c && <i />}</a>';
+			for (const source of [
+				`function f() {\n  const v = (${element}) / 2;\n}`,
+				`function f() {\n  const w = \`\${${element}} / \${1 / 2}\`;\n}`,
+				`function App() @{\n  @if (f(${element}) / 2) {<i />}\n}`,
+				`function App() @{\n  <Foo p={${element}} q={1} />\n}`,
+				`function App() @{\n  <Foo p={c ? <b>${element}</b> : null} q={1} />\n}`,
+			]) {
+				expect(children_of_a(source), source).toEqual([
+					'JSXIfExpression',
+					'JSXCodeBlock',
+					'JSXExpressionContainer',
+				]);
+			}
+			for (const [text, value] of [
+				[' 1st', ' 1st'],
+				['#1', '#1'],
+				['< b />', '< b />'],
+			]) {
+				const source = `function App() @{\n  <Foo p={<a>@if (k) {}@{}${text}</a>} q={1} />\n}`;
+				expect(children_of_a(source), source).toEqual([
+					'JSXIfExpression',
+					'JSXCodeBlock',
+					JSON.stringify(value),
+				]);
+			}
+		});
+
+		it('collects a clause of no directive after the elements, in every position', () => {
+			// The `@` of the stray clause, read as code after the `@for` block,
+			// pushed a statement context that its text kept, and the element
+			// in the clause's `{ }` then popped the element's children context
+			// with it.
+			const element = nest(2, '@for (const x of xs; key x) {<i />}@else {<u />}');
+			for (const mode of /** @type {const} */ (['collect', 'loose'])) {
+				for (const source of [
+					`function App() @{\n  <Foo p={c ? ${element} : null} q={1} />\n}`,
+					`function App() @{\n  <Foo p={c ? null : ${element}} q={1}>x</Foo>\n}`,
+					`function App() @{\n  <Foo p={${element}} q={1} />\n}`,
+					`function App() @{\n  <Foo p=${element} q={1} />\n}`,
+					`function App() @{\n  <div>{(${element}, 1) / 2} tail</div>\n}`,
+					`function f() {\n  const v = (${element}, 1) / 2;\n}`,
+					`function f() {\n  const w = \`\${${element}} / \${1 / 2}\`;\n}`,
+				]) {
+					/** @type {ParseOptions} */
+					const options = { [mode]: true, errors: [], comments: [] };
+					parseModule(source, 'App.tsrx', options);
+					expect(
+						options.errors?.map((error) => error.code),
+						`${mode}: ${source}`,
+					).toEqual(['TSRX1012']);
+				}
+			}
+		});
+
+		it('reads an element in the header of a directive in the first element of a container', () => {
+			for (const source of [
+				`function App() @{\n  <Foo p={<a><a>@if (<b />) {<i />}</a></a>} q={1} />\n}`,
+				`function App() @{\n  <Foo p={<a>@if (<b />) {<i />}</a> satisfies X} q={1} />\n}`,
+				`function App() @{\n  <Foo p=<a>@if (<b />) {<i />}</a> q={1} />\n}`,
+			]) {
+				const directive = findNode(source, 'JSXIfExpression');
+				expect(directive.test.type, source).toBe('JSXElement');
+				expect(
+					findElement(source, 'Foo').openingElement.attributes.map((attribute) =>
+						attribute.type === 'JSXAttribute' ? attribute.name.name : attribute.type,
+					),
+					source,
+				).toEqual(['p', 'q']);
+			}
+		});
+	});
+
 	it('parses a directive attribute value on an element with children', () => {
 		// The directive's block parse restores a context-stack snapshot taken
 		// inside the attribute's `{ }` container; the stale entries it leaves
@@ -10704,6 +10941,8 @@ describe('literal `<` in markup text', () => {
 			['operator', `function App() @{ <div>{<span><= x</span>}</div> }`, '<= x'],
 			['surrounding spaces', `function App() @{ <div>{<span>a < b</span>}</div> }`, 'a < b'],
 			['JSX return', `function App() { return <div>{<span><3</span>}</div>; }`, '<3'],
+			['before `/>`', `function App() @{ <Foo p={<span>< b /></span>} /> }`, '< b />'],
+			['`/>` after text', `function App() @{ <div>{<span>x /> y</span>}</div> }`, 'x /> y'],
 		]) {
 			const span = findElement(source, 'span');
 
@@ -10712,6 +10951,42 @@ describe('literal `<` in markup text', () => {
 				label,
 			).toEqual(['JSXText']);
 			expect(child(span, 0, 'JSXText').value, label).toBe(text);
+		}
+	});
+
+	it('keeps the text before a `/>` inside an expression container', () => {
+		// The `x` was dropped: the run was read again from the `/`.
+		const span = findElement(`function App() @{ <Foo p={<span>x/><b /></span>} /> }`, 'span');
+
+		expect(span.children.map((child) => child.type)).toEqual(['JSXText', 'JSXElement']);
+		expect(child(span, 0, 'JSXText').value).toBe('x/>');
+	});
+
+	// After a directive's block outside a container, and after a code block
+	// with statements that follows one inside a container, the token after the
+	// `}` was read as code, so `< b />` there was an element. It is text, as
+	// after any other child: only a `<` right before a name starts a tag.
+	it('reads a `<` that cannot start a tag as text right after a directive or a code block', () => {
+		for (const before of [
+			'@if (c) {<i />}',
+			'@if (c) {<i />}@{}',
+			'@if (c) {<i />}@{ foo(); }',
+			'@{}',
+			'<i />',
+		]) {
+			for (const text of ['< b />', '<3', '<\tb />']) {
+				for (const source of [
+					`function App() @{\n  <div><span>${before}${text}</span></div>\n}`,
+					`function App() {\n  return <span>${before}${text}</span>;\n}`,
+					`function App() @{\n  <Foo p={<span>${before}${text}</span>} />\n}`,
+					`const v = (<span>${before}${text}</span>, 1) / 2;`,
+				]) {
+					const span = findElement(source, 'span');
+					const last = span.children.at(-1);
+					assert_type(last, 'JSXText');
+					expect(last.value, source).toBe(text);
+				}
+			}
 		}
 	});
 });
