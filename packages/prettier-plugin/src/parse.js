@@ -139,13 +139,52 @@ function isAbstractInBlock(error, text) {
 		text.startsWith('abstract', error.pos) &&
 		// Not modifiers before a class `static` block, which the tree leaves out,
 		// as Prettier's does.
-		!regex_static_block_modifiers.test(text.slice(error.pos))
+		!startsStaticBlock(text, error.pos)
 	);
 }
 
-/** Modifiers, then a class `static` block's `static {`, with comments between them. */
-const regex_static_block_modifiers =
-	/^(?:(?:abstract|accessor|declare|override|private|protected|public|readonly)(?:\s|\/\*[\s\S]*?\*\/|\/\/.*)+)+static(?:\s|\/\*[\s\S]*?\*\/|\/\/.*)*\{/u;
+/**
+ * Whether `text` from `position` is modifiers, each followed by whitespace or
+ * comments, then a class `static` block's `static {`. One `static` before
+ * anything else is one of the modifiers (`abstract static static {}`), and a
+ * second one is the member's name, as TypeScript reads them. A block comment
+ * ends at its first end and a line comment at the end of its line, each read
+ * once: a pattern with comments in a repeated group tried every later end of a
+ * block comment, in time exponential in their number, and read the code
+ * between two comments as one comment, or a line comment's text as code.
+ * @param {string} text
+ * @param {number} position
+ * @returns {boolean}
+ */
+function startsStaticBlock(text, position) {
+	let start = position;
+	let modifier_static = false;
+	for (let count = 0; ; count++) {
+		const word = wordAt(text, start);
+		const end = gapEnd(text, start + word.length);
+		if (word === 'static' && count > 0) {
+			if (text[end] === '{') return true;
+			if (modifier_static) return false;
+			modifier_static = true;
+		} else if (!STATIC_BLOCK_MODIFIERS.has(word)) {
+			return false;
+		}
+		if (end === start + word.length) return false;
+		start = end;
+	}
+}
+
+/** The modifiers before a class `static` block, which its tree leaves out. */
+const STATIC_BLOCK_MODIFIERS = new Set([
+	'abstract',
+	'accessor',
+	'declare',
+	'override',
+	'private',
+	'protected',
+	'public',
+	'readonly',
+]);
 
 /**
  * Whether `error` is for modifiers that include `declare` before a `using` or
