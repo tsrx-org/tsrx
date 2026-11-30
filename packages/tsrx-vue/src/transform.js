@@ -2750,7 +2750,7 @@ function literal_property(object, name) {
 	/** @type {AST.Expression | undefined} */
 	let value;
 	for (const property of init.properties) {
-		if (property.type === 'SpreadElement') return undefined;
+		if (property.type === 'SpreadElement' || reads_this(property.value)) return undefined;
 		const key = property.computed
 			? static_name(/** @type {AST.Node} */ (property.key))
 			: property.key.type === 'Identifier'
@@ -2765,6 +2765,32 @@ function literal_property(object, name) {
 }
 
 /**
+ * Whether `node` is a function, other than an arrow function, that reads
+ * `this`: as a method of an object literal, it can change the literal.
+ *
+ * @param {unknown} node
+ * @returns {boolean}
+ */
+function reads_this(node) {
+	const value = /** @type {AST.Node} */ (node);
+	if (value?.type !== 'FunctionExpression') return false;
+	/**
+	 * @param {unknown} child
+	 * @returns {boolean}
+	 */
+	const has_this = (child) => {
+		if (Array.isArray(child)) return child.some(has_this);
+		if (!child || typeof child !== 'object') return false;
+		const inner = /** @type {AST.Node} */ (child);
+		if (inner.type === 'ThisExpression') return true;
+		return Object.entries(inner).some(
+			([key, grandchild]) => key !== 'loc' && key !== 'metadata' && has_this(grandchild),
+		);
+	};
+	return has_this(value.body);
+}
+
+/**
  * Whether every reference to `binding` reads a member of it with the name
  * written out, and none assigns, updates or deletes that member.
  *
@@ -2776,9 +2802,16 @@ function is_sealed(binding) {
 	resolver.sealed ??= new Map();
 	let sealed = resolver.sealed.get(binding);
 	if (sealed === undefined) {
-		// The analysis lists the declaring identifier among the references.
+		// The analysis lists the declaring identifier among the references:
+		// declared in an export, another module can change it.
 		sealed = binding.references.every(({ node, path }) => {
-			if (node === binding.node) return true;
+			if (node === binding.node) {
+				return !path.some(
+					(ancestor) =>
+						ancestor.type === 'ExportNamedDeclaration' ||
+						ancestor.type === 'ExportDefaultDeclaration',
+				);
+			}
 			const member = path.at(-1);
 			const user = path.at(-2);
 			return (

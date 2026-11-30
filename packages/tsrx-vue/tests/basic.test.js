@@ -4908,6 +4908,11 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		class BaseController { attrs = useAttrs(); }
 		class ChildController extends BaseController {}
 		const nowApi = { attrs: useAttrs, now: () => 42 };
+		const swapped = { useAttrs: () => ({}) };
+		swapped.useAttrs = useAttrs;
+		const selfSwap = { h: () => ({}), swap() { this.h = useAttrs as any; } };
+		selfSwap.swap();
+		export const exported = { h: () => ({}) };
 		const Model = defineVaporComponent((props: { modelValue?: string }) => @{
 			const model = Vue.useModel(props, 'modelValue');
 			<i>{String(model.value)}</i>
@@ -4960,6 +4965,9 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['a getter that calls one', 'getterApi.attrs'],
 		['a class getter that calls one', 'getterController.attrs'],
 		['a class whose base class calls one', 'new ChildController()'],
+		['a member the module assigns', 'swapped.useAttrs()'],
+		['a member of an object whose method sets it', 'selfSwap.h()'],
+		['a member of an exported object', 'exported.h()'],
 		[
 			'the binding of a for…of',
 			'(() => { let last: unknown; for (const own of fns) last = own(); return last; })()',
@@ -4974,7 +4982,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 				<div>
 					@if (props.on) {
 						const value = ${call};
-						<b>{String(value)}</b>
+						<b>{value}</b>
 					}
 				</div>
 			}
@@ -5016,7 +5024,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 				<div>
 					@if (props.on) {
 						const value = ${call};
-						<b${attributes}>{String(value)}</b>
+						<b${attributes}>{value}</b>
 					}
 				</div>
 			}
@@ -5072,6 +5080,28 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 					@if (props.off) {
 						const x = b();
 						<i>{x.title}</i>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('<__TsrxScope ');
+	});
+
+	it('keeps the shared lowering for a branch that calls into a cycle another function finished', () => {
+		// Working out \`a\` meets it again in \`b\`, which counts as plain until
+		// \`a\` comes out as a wrapper; \`b\` is then worked out again for \`read\`.
+		const { code } = compile(
+			`import { useAttrs } from 'vue';
+			function a(): unknown { return b() ?? useAttrs(); }
+			function b(): unknown { return a(); }
+			function read() { const kept = [a]; return [kept, b()]; }
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const value = read();
+						<b>{value}</b>
 					}
 				</div>
 			}`,
