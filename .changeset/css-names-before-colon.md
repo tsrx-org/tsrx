@@ -17,6 +17,6 @@ These are now TSRX3013, as their plain spellings already were:
 - a custom property with an escaped name whose value leaves a `(` or `[` open (`\--x: var(--a; color: red }`, "Unexpected end of input");
 - an escaped `initial-value` whose value leaves a bracket open or has a string that runs to the end of its line.
 
-Browsers drop such a declaration. An open bracket also takes everything after it, unless it comes at the very end of the style sheet, where browsers keep it.
+Browsers drop such a declaration (a `@property` whose `initial-value` holds such a string is registered without an initial value), and an open bracket takes everything after it with it. Only at the very end of the style sheet may browsers keep a declaration that leaves a bracket open, when what the bracket holds is otherwise valid: `.a { color: red; \--x: ({ }` keeps `--x`, and `initial-v\61lue: [{ }` gives the property the initial value `[{ }`, but `.a { color: red; \--x: var(--a }` loses `--x`.
 
 Migration: remove an empty declaration, and close the bracket or string in a custom property's or `initial-value`'s value (`\--x: var(--a);`).
