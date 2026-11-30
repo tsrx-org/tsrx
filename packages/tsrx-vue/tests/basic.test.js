@@ -5027,6 +5027,10 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['a static getter of a class', 'Context.title'],
 		['a getter of a let object', 'instanceHolder.title'],
 		[
+			"currentInstance destructured from what can't be seen",
+			'(() => { const { currentInstance: own } = (globalThis as any).Vue; return own; })()',
+		],
+		[
 			'a getter named currentInstance, destructured',
 			'(() => { const { currentInstance: own } = instanceGetter; return own; })()',
 		],
