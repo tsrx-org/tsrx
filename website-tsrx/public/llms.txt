@@ -1720,14 +1720,15 @@ whose value only computes with its own parameters and returns what it computes
 (`const h = (n) => n * 2`, with no calls, members, destructuring or outside
 names, never returning an argument) and that the module only calls, computes
 with or names again, a binding named `currentInstance` holding a primitive
-literal, an operator applied to a component's `props.currentInstance`
-(`props.currentInstance + ''`) and a call in a function given to a host
-element's event handler don't. A global, a parameter, an import from another
-module or any other Vue function, what a function returns and any member named
-like one of these (`factory.h()`, `props.useModel()`) count by name, since the
-compiler can't see what they hold: a composable of another module that calls one
-of these gets the scope, so call it in the component's own setup. A string `ref`
-passed through a binding or a spread in a scope registers with the scope.
+literal, and an operator applied to a component's `props.currentInstance`
+(`props.currentInstance + ''`) don't. A global, a parameter, an import from
+another module or any other Vue function, what a function returns, a call in a
+host element's event handler (a function `ref`, a directive or a mount hook can
+fire the event as the branch mounts) and any member named like one of these
+(`factory.h()`, `props.useModel()`) count by name, since the compiler can't see
+what they hold: a composable of another module that calls one of these gets the
+scope, so call it in the component's own setup. A string `ref` passed through a
+binding or a spread in a scope registers with the scope.
 
 ### Octane
 

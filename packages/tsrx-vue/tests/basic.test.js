@@ -4967,6 +4967,10 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		let reassignedGetter: any = {};
 		reassignedGetter = { get title() { return attrs().title; } };
 		const deletable: any = { get title() { return attrs().title; } };
+		const writeOnly: any = { get title() { return attrs().title; }, set title(value: unknown) {} };
+		class ShadowBase { static get title() { return attrs().title; } }
+		const instanceTagged: any = () => 0;
+		class Shadowing extends ShadowBase { static get title() { return 'local'; } }
 		function passBlock(fn: any) { if (fn) { return fn; } return 0; }
 		const unaryModel = { get title() { return 'ready'; }, set title(value: unknown) { attrs(); } };
 		const labels = { get title() { return attrs().title; } };
@@ -5112,7 +5116,16 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'a setter updated through an assertion',
 			'(() => { (wrappedModel.title as any)++; return 1; })()',
 		],
+		['a prop named currentInstance in a template', '`${(props as any).currentInstance}`'],
+		[
+			'a prop named currentInstance in a tagged template',
+			'(globalThis as any).tag`${(props as any).currentInstance}`',
+		],
 		['a prop named currentInstance, called', '(props as any).currentInstance()'],
+		[
+			'a function named currentInstance handed to a tag',
+			'(() => { const currentInstance = instanceTagged; return ((globalThis as any).pass`${currentInstance}` as any).title; })()',
+		],
 		[
 			'a prop named currentInstance, stored and called',
 			'(() => { const read = (props as any).currentInstance; return read(); })()',
@@ -5213,10 +5226,20 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['a binding of the branch named h', '(() => { const h = double; return h(1); })()', ''],
 		['a binding named currentInstance', 'currentInstance + 1', ''],
 		['a prop named currentInstance', "(props as any).currentInstance + ''", ''],
-		['a prop named currentInstance in a template', '`${(props as any).currentInstance}`', ''],
 		['a literal named currentInstance, read whole', 'currentInstance', ''],
 		['a getter deleted', 'delete deletable.title', ''],
-		['h only in an event handler', '1', " onClick={() => h('i')}"],
+		['a getter deleted through an assertion', 'delete deletable.title!', ''],
+		[
+			'a getter whose setter is written by destructuring',
+			"(() => { ({ title: writeOnly.title } = { title: 'new' }); return 1; })()",
+			'',
+		],
+		[
+			'a getter whose setter is written through an assertion',
+			"(() => { (writeOnly.title as any) = 'new'; return 1; })()",
+			'',
+		],
+		["a static getter hiding its base class's", 'Shadowing.title', ''],
 		['a function that calls one, as an event handler', '1', ' onClick={useField}'],
 		["a plain member of Vue's namespace", 'Vue.ref(0)', ''],
 		["a plain function destructured from Vue's namespace", 'plainRef(0)', ''],
@@ -5550,9 +5573,35 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(performance.now() - started).toBeLessThan(5000);
 	});
 
+	it("keeps the shared lowering for a host element's handler that calls an owner function", () => {
+		// A function ref, a directive or a mount hook can dispatch the event as
+		// the branch mounts, under the branch's instance.
+		const { code } = compile(
+			`import { useAttrs } from 'vue';
+			export let seen: unknown;
+			export function App(props: { on: boolean }) @{
+				<main>
+					@if (props.on) {
+						const value = 1;
+						<div>
+							<input
+								onFocus={() => { seen = useAttrs().title; }}
+								ref={(el: HTMLInputElement | null) => el?.dispatchEvent(new Event('focus'))}
+							/>
+							<b>{value}</b>
+						</div>
+					}
+				</main>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('<__TsrxScope ');
+	});
+
 	it("keeps the shared lowering for a component's on… hook that calls an owner function", () => {
 		// VaporTransition runs its hooks as the branch's element mounts, under
-		// the branch's instance; only a host element's handler waits for an event.
+		// the branch's instance.
 		const { code } = compile(
 			`import { ref, VaporTransition, useAttrs } from 'vue';
 			export const show = ref(false);

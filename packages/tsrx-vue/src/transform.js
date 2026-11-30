@@ -2546,9 +2546,7 @@ function reads_owner(node, parent) {
 		const tag = opening.name.type === 'JSXIdentifier' ? opening.name.name : null;
 		if (tag === 'slot') return true;
 		if (tag !== null && /^[a-z]/.test(tag) && tag !== 'component' && tag !== 'template') {
-			return opening.attributes.some(
-				(attribute) => !is_later_handler(attribute) && reads_owner(attribute, opening),
-			);
+			return opening.attributes.some((attribute) => reads_owner(attribute, opening));
 		}
 	}
 	if (value.type === 'JSXAttribute') {
@@ -2580,7 +2578,8 @@ function reads_owner(node, parent) {
 			if (value_kind(value.object) !== 'props' || !operand_only(value, parent)) return true;
 		} else if (
 			member_kind(value_kind(value.object), name) === 'owner' ||
-			accessor_reads_owner(value.object, name, accessor_use(value, parent))
+			(!unread_members.has(value) &&
+				accessor_reads_owner(value.object, name, accessor_use(value, parent)))
 		) {
 			return true;
 		}
@@ -2618,6 +2617,7 @@ function reads_owner(node, parent) {
 			value.type === 'ForInStatement' ||
 			(value.type === 'AssignmentExpression' && value.operator === '=');
 		for (const { member, plain: set } of written_members(target, plain)) {
+			unread_members.add(member);
 			if (
 				accessor_reads_owner(
 					/** @type {AST.Expression} */ (member.object),
@@ -2628,6 +2628,13 @@ function reads_owner(node, parent) {
 				return true;
 			}
 		}
+	}
+	if (value.type === 'UnaryExpression' && value.operator === 'delete') {
+		let target = /** @type {AST.Node} */ (value.argument);
+		while (wraps(target, /** @type {{ expression?: AST.Node }} */ (target).expression ?? target)) {
+			target = /** @type {{ expression: AST.Node }} */ (target).expression;
+		}
+		if (target.type === 'MemberExpression') unread_members.add(target);
 	}
 	// Spreading an object copies every member, running its getters.
 	if (
@@ -2723,30 +2730,6 @@ function reads_value(identifier, parent) {
 	return parent.type.startsWith('TS')
 		? wraps(parent, identifier)
 		: is_reference(identifier, parent);
-}
-
-/**
- * Whether a host element's `on…` attribute hands it a function literal
- * (`onClick={() => …}`), which runs on a DOM event: not where the branch
- * renders, and with no current instance. A name or a member there is read
- * as the element renders, which can run a getter, so it's walked as usual.
- *
- * @param {ESTreeJSX.JSXAttribute | ESTreeJSX.JSXSpreadAttribute} attribute
- * @returns {boolean}
- */
-function is_later_handler(attribute) {
-	if (attribute.type !== 'JSXAttribute') return false;
-	const name =
-		attribute.name.type === 'JSXIdentifier' ? attribute.name.name : attribute.name.namespace.name;
-	if (!/^on[A-Z]/.test(name) || attribute.value?.type !== 'JSXExpressionContainer') return false;
-	let handler = /** @type {AST.Node} */ (attribute.value.expression);
-	while (
-		TS_VALUE_WRAPPERS.has(handler.type) ||
-		/** @type {{ type: string }} */ (handler).type === 'ParenthesizedExpression'
-	) {
-		handler = /** @type {{ expression: AST.Node }} */ (/** @type {unknown} */ (handler)).expression;
-	}
-	return handler.type === 'ArrowFunctionExpression' || handler.type === 'FunctionExpression';
 }
 
 /**
@@ -2896,11 +2879,20 @@ function primitive_literal(node) {
 }
 
 /**
+ * The members a write or a `delete` names, whose accessors the write counts
+ * (`written_members`) and `delete` doesn't run: walked as their object and
+ * key, not read.
+ *
+ * @type {WeakSet<AST.Node>}
+ */
+const unread_members = new WeakSet();
+
+/**
  * Whether `parent` only takes the value of `node` as an operator's operand:
- * arithmetic, comparison, a template, a unary operator other than `delete`,
- * the test of a choice, or the left of `&&` (which hands it on only when it's
- * falsy, so a primitive). Not `instanceof` or `in`, which ask the value
- * itself.
+ * arithmetic, comparison, a unary operator other than `delete`, the test of
+ * a choice, or the left of `&&` (which hands it on only when it's falsy, so a
+ * primitive). Not `instanceof` or `in`, which ask the value itself, or a
+ * template, which a tag can take the value from.
  *
  * @param {AST.Node} node
  * @param {unknown} parent
@@ -2911,8 +2903,6 @@ function operand_only(node, parent) {
 	switch (user?.type) {
 		case 'BinaryExpression':
 			return user.operator !== 'instanceof' && user.operator !== 'in';
-		case 'TemplateLiteral':
-			return true;
 		case 'UnaryExpression':
 			return user.operator !== 'delete';
 		case 'ConditionalExpression':
@@ -2935,15 +2925,17 @@ function operand_only(node, parent) {
  * @returns {boolean}
  */
 function used_whole(reference, seen = new Set()) {
-	const { user, child } = user_of(reference.node, reference.path, reference.path.length - 1);
+	const { user, child, index } = user_of(reference.node, reference.path, reference.path.length - 1);
 	switch (user?.type) {
 		case 'CallExpression':
 		case 'NewExpression':
 			return user.callee === child;
 		case 'BinaryExpression':
-		case 'TemplateLiteral':
 		case 'ExpressionStatement':
 			return true;
+		// A tagged template hands its values to the tag.
+		case 'TemplateLiteral':
+			return user_of(user, reference.path, index - 1).user?.type !== 'TaggedTemplateExpression';
 		case 'UnaryExpression':
 			return user.operator !== 'delete';
 		// A choice or `||` can hand the value itself on; its test, or the left of
@@ -3707,9 +3699,18 @@ function literal_accessor(object, name, use = null, depth = 0) {
 			const key = property_key(/** @type {AST.Property} */ (/** @type {unknown} */ (member)));
 			return name === null || key === null || key === name ? [member.value] : [];
 		});
-		// A static accessor of a local class it extends.
+		// A static accessor of a local class it extends, unless one of its own
+		// static members of that name hides it.
+		const hidden =
+			name !== null &&
+			initial.body.body.some(
+				(member) =>
+					(member.type === 'MethodDefinition' || member.type === 'PropertyDefinition') &&
+					member.static &&
+					property_key(/** @type {AST.Property} */ (/** @type {unknown} */ (member))) === name,
+			);
 		const base =
-			initial.superClass && depth < MAX_OWNER_DEPTH
+			initial.superClass && !hidden && depth < MAX_OWNER_DEPTH
 				? literal_accessor(initial.superClass, name, use, depth + 1)
 				: [];
 		return [...own, ...base];
