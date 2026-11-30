@@ -5104,6 +5104,14 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'(() => { (wrappedModel.title as any) = 2; return 1; })()',
 		],
 		[
+			'a setter updated through an assertion',
+			'(() => { (wrappedModel.title as any)++; return 1; })()',
+		],
+		[
+			'a setter updated through a non-null assertion',
+			'(() => { wrappedModel.title!++; return 1; })()',
+		],
+		[
 			'a local h whose body returns its argument',
 			'(() => { const h = passBlock; return h((props as any).read)(); })()',
 		],
@@ -5380,6 +5388,29 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 				<div>
 					@if (props.on) {
 						const value = f2000;
+						<b>{value}</b>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('<__TsrxScope ');
+	});
+
+	it('keeps the shared lowering for a local h behind a 2,000-alias chain', () => {
+		// A chain too long to follow counts by name, without a stack overflow.
+		const aliases = Array.from(
+			{ length: 2000 },
+			(_, index) => `const a${index} = ${index === 0 ? 'h' : `a${index - 1}`};`,
+		).join('\n');
+		const { code } = compile(
+			`const h = (n: number) => n * 2;
+			${aliases}
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const value = h(2);
 						<b>{value}</b>
 					}
 				</div>

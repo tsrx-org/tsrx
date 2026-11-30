@@ -2602,15 +2602,20 @@ function reads_owner(node, parent) {
 			if (accessor_reads_owner(object, name, 'get')) return true;
 		}
 	}
-	// Writing a member runs its setter (and, compound, its getter), wherever
-	// the write puts it.
+	// Writing a member runs its setter (and, compound or updated, its getter),
+	// wherever the write puts it.
 	if (
 		value.type === 'AssignmentExpression' ||
 		value.type === 'ForOfStatement' ||
-		value.type === 'ForInStatement'
+		value.type === 'ForInStatement' ||
+		value.type === 'UpdateExpression'
 	) {
-		const plain = value.type !== 'AssignmentExpression' || value.operator === '=';
-		for (const { member, plain: set } of written_members(value.left, plain)) {
+		const target = value.type === 'UpdateExpression' ? value.argument : value.left;
+		const plain =
+			value.type === 'ForOfStatement' ||
+			value.type === 'ForInStatement' ||
+			(value.type === 'AssignmentExpression' && value.operator === '=');
+		for (const { member, plain: set } of written_members(target, plain)) {
 			if (
 				accessor_reads_owner(
 					/** @type {AST.Expression} */ (member.object),
@@ -2897,6 +2902,8 @@ function used_whole(reference, seen = new Set()) {
 			const alias = resolve_reference(user.id);
 			if (!alias) return false;
 			if (seen.has(alias)) return true;
+			// A chain of aliases too long to follow isn't plain.
+			if (seen.size >= MAX_OWNER_DEPTH) return false;
 			seen.add(alias);
 			return alias.references.every(
 				(use) =>
@@ -3707,7 +3714,7 @@ function accessor_use(member, parent) {
 }
 
 /**
- * The members an assignment or a `for…in`/`for…of` head writes, past `!`,
+ * The members an assignment, an update or a `for…in`/`for…of` head writes, past `!`,
  * `as` and parentheses and through a destructuring pattern
  * (`({ a: model.title } = …)`), each with whether the write is `=` (a setter
  * runs) or compound (the getter runs too).
