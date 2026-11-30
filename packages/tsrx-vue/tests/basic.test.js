@@ -4955,6 +4955,8 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		const doubleHeight = (h: number) => h * 2;
 		let nonNullAssigned: (() => any) | undefined = () => null;
 		nonNullAssigned! = attrs;
+		let readLater: any = () => null;
+		readLater! = attrs;
 		const labels = { get title() { return attrs().title; } };
 		const currentInstanceFn = (n: number) => n;
 		Object.defineProperty(currentInstanceFn, 'title', { get: () => attrs().title });
@@ -5077,6 +5079,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'a binding assigned through a non-null assertion',
 			'(() => { const h = nonNullAssigned!; return h(); })()',
 		],
+		['a binding of another name assigned through a non-null assertion', 'readLater()'],
 		['a getter read by a computed key', '(labels as any)[(props as any).field]'],
 		[
 			'a getter added to a function named currentInstance',
@@ -5309,7 +5312,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 	});
 
 	it('keeps the shared lowering, without a stack overflow, for a long chain of plain bindings', () => {
-		// Reading each binding first caches its kind; the local \`h\` then follows
+		// Calling each binding first caches its kind; the local \`h\` then follows
 		// the whole chain to see that it is plain, and gives up instead.
 		const names = Array.from({ length: 2001 }, (_, index) => `f${index}`);
 		const { code } = compile(
@@ -5321,7 +5324,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			export function App(props: { on: boolean }) @{
 				<div>
 					@if (props.on) {
-						const warm = [${names.join(', ')}];
+						${names.map((name) => `${name}(1);`).join('\n')}
 						const h = f2000;
 						const value = h(2);
 						<b>{value}</b>
