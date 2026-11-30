@@ -4863,6 +4863,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		import { inject as useHost } from 'vue';
 		import { defineVaporComponent, useProps as vaporProps, h } from 'vue-jsx-vapor';
 		import { helper } from './helper';
+		import { h as hash } from './hash';
 		const { useSlots: destructured } = Vue;
 		const { ref: plainRef } = Vue;
 		const stored = useAttrs;
@@ -4930,6 +4931,9 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		const heldArrow = Vue.shallowRef(() => useAttrs());
 		const rect = Vue.reactive({ h: 12 });
 		const tools = { h: (n: number) => n * 2 };
+		const instanceBox: any = {};
+		Object.defineProperty(instanceBox, 'currentInstance', { get: () => (Vue as any).currentInstance });
+		function getReader() { return Vue.useAttrs; }
 		const { h: twice } = tools;
 		const Model = defineVaporComponent((props: { modelValue?: string }) => @{
 			const model = Vue.useModel(props, 'modelValue');
@@ -5004,6 +5008,8 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'(() => { const { currentInstance: own } = Vue as any; return own; })()',
 		],
 		['a function literal held by a shallowRef', 'heldArrow.value()'],
+		["a plain object's currentInstance", 'instanceBox.currentInstance'],
+		["a function that returns Vue's useAttrs", '(getReader() as any)()'],
 		// A function handed to a call may be called there.
 		['a component made by defineVaporComponent, handed to a call', 'String(Model)'],
 		['a member the module assigns', 'swapped.useAttrs()'],
@@ -5054,6 +5060,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['a parameter named h that is never called', '[1].map((h: number) => 1)', ''],
 		['a function that calls inject', 'useTheme()', ''],
 		['an import from another module', 'helper()', ''],
+		["another module's h imported under another name", "hash('x')", ''],
 		['the type of currentInstance', 'null as typeof currentInstance | null', ''],
 	])('renders a branch that reads %s through TsrxScope', (_name, call, attributes) => {
 		const { code } = compile(
@@ -5167,6 +5174,57 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		);
 
 		expect(code).not.toContain('<__TsrxScope ');
+	});
+
+	it('renders a branch that calls a method of what a function of the module returned through TsrxScope', () => {
+		// \`useTitle()\` ran in the component's setup; what it returned can't be seen.
+		const { code } = compile(
+			`import { useAttrs } from 'vue';
+			function useTitle() { return String(useAttrs().title); }
+			export function App(props: { on: boolean }) @{
+				const title = useTitle();
+				<div>
+					@if (props.on) {
+						const label = title.toUpperCase();
+						<b>{label}</b>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<__TsrxScope v-if={props.on} ');
+	});
+
+	it('keeps the shared lowering, quickly, for a branch that would take too long to work out', () => {
+		// Twelve functions that all call each other: each is worked out again
+		// while another is still being worked out, so the guard gives up.
+		const names = Array.from({ length: 12 }, (_, index) => `f${index}`);
+		const functions = names
+			.map(
+				(name) =>
+					`function ${name}(n: number): number { return n > 0 ? ${names
+						.filter((other) => other !== name)
+						.map((other) => `${other}(n - 1)`)
+						.join(' + ')} : 0; }`,
+			)
+			.join('\n');
+		const started = performance.now();
+		const { code } = compile(
+			`${functions}
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const value = f0(2);
+						<b>{value}</b>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('<__TsrxScope ');
+		expect(performance.now() - started).toBeLessThan(5000);
 	});
 
 	it("keeps the shared lowering for a component's on… hook that calls an owner function", () => {
