@@ -4953,6 +4953,13 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		const titleOf = ({ title }: any) => title;
 		const configured = { get title() { return attrs().title; } };
 		const doubleHeight = (h: number) => h * 2;
+		let nonNullAssigned: (() => any) | undefined = () => null;
+		nonNullAssigned! = attrs;
+		const labels = { get title() { return attrs().title; } };
+		const field = {
+			get title() { return 1; },
+			set title(value: unknown) { attrs(); },
+		};
 		var redeclaredGetter: any;
 		var redeclaredGetter = { get title() { return attrs().title; } };
 		const instanceBox: any = {};
@@ -5059,6 +5066,12 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		],
 		['a spread of an object with a getter that calls one', '({ ...configured }).title'],
 		[
+			'a binding assigned through a non-null assertion',
+			'(() => { const h = nonNullAssigned!; return h(); })()',
+		],
+		['a getter read by a computed key', '(labels as any)[(props as any).field]'],
+		['a setter that calls one, written', "(() => { field.title = 'x'; return 1; })()"],
+		[
 			'a rest of an object with a getter that calls one',
 			'(() => { const { ...copy } = configured; return copy.title; })()',
 		],
@@ -5125,6 +5138,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['typeof an owner function', 'typeof useAttrs', ''],
 		['a plain field of an instance whose method calls one', 'reader.label', ''],
 		['a function whose parameter is named h', 'doubleHeight(2)', ''],
+		['a getter whose setter calls one, read', 'field.title', ''],
 		[
 			'a parameter named currentInstance that is never read',
 			'[1].map((currentInstance: number) => 1)',
@@ -5262,6 +5276,32 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 				<div>
 					@if (props.on) {
 						const value = h().title;
+						<b>{value}</b>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('<__TsrxScope ');
+	});
+
+	it('keeps the shared lowering, without a stack overflow, for a long chain of plain bindings', () => {
+		// Reading each binding first caches its kind; the local \`h\` then follows
+		// the whole chain to see that it is plain, and gives up instead.
+		const names = Array.from({ length: 2001 }, (_, index) => `f${index}`);
+		const { code } = compile(
+			`const f0 = (n: number) => n * 2;
+			${names
+				.slice(1)
+				.map((name, index) => `const ${name} = f${index};`)
+				.join('\n')}
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const warm = [${names.join(', ')}];
+						const h = f2000;
+						const value = h(2);
 						<b>{value}</b>
 					}
 				</div>

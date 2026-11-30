@@ -271,6 +271,7 @@ export function transform(ast, source, filename, options, analysis) {
 				references: null,
 				kinds: new Map(),
 				steps: 0,
+				plain_depth: 0,
 				active: [],
 				cycle: Infinity,
 			}
@@ -2496,6 +2497,7 @@ const OWNER_SOURCES = new Set([
  *   kinds: Map<object, OwnerKind>,
  *   steps: number,
  *   plain?: Map<Binding, boolean>,
+ *   plain_depth: number,
  *   active: object[],
  *   cycle: number,
  *   scope_nodes?: Map<ScopeInterface, AST.Node>,
@@ -2576,7 +2578,7 @@ function reads_owner(node, parent) {
 			if (object !== 'props') return true;
 		} else if (
 			member_kind(value_kind(value.object), name) === 'owner' ||
-			(name !== null && accessor_reads_owner(value.object, name))
+			accessor_reads_owner(value.object, name, accessor_use(value, parent))
 		) {
 			return true;
 		}
@@ -2594,18 +2596,17 @@ function reads_owner(node, parent) {
 			value.type === 'VariableDeclarator' ? value.init : value.right
 		);
 		for (const property of pattern.properties) {
+			// A computed key can be any member; a rest element copies every other.
 			const name = property.type === 'Property' ? property_key(property) : null;
 			if (name === 'currentInstance' && value_kind(object) !== 'props') return true;
-			if (name !== null && accessor_reads_owner(object, name)) return true;
-			// A rest element copies every other member.
-			if (property.type === 'RestElement' && accessor_reads_owner(object, null)) return true;
+			if (accessor_reads_owner(object, name, 'get')) return true;
 		}
 	}
 	// Spreading an object copies every member, running its getters.
 	if (
 		value.type === 'SpreadElement' &&
 		/** @type {{ type?: string }} */ (parent)?.type === 'ObjectExpression' &&
-		accessor_reads_owner(value.argument, null)
+		accessor_reads_owner(value.argument, null, 'get')
 	) {
 		return true;
 	}
@@ -2788,41 +2789,49 @@ function visibly_plain(binding) {
 	resolver.plain ??= new Map();
 	const known = resolver.plain.get(binding);
 	if (known !== undefined) return known;
-	// One that reaches itself again isn't plain.
+	// One that reaches itself again, or too deep, isn't plain.
+	if (resolver.plain_depth > MAX_OWNER_DEPTH) return false;
 	resolver.plain.set(binding, false);
-	const plain = (() => {
-		if (binding.references.some((reference) => assigned_kind(reference) !== undefined)) {
-			return false;
-		}
-		const initial = binding.initial;
-		if (initial?.type === 'FunctionDeclaration' || initial?.type === 'ClassDeclaration') {
-			return initial.type === 'FunctionDeclaration' && runs_only_itself(initial);
-		}
-		if (binding.declaration_kind !== 'const' && binding.declaration_kind !== 'let') return false;
-		const declarations = find_declarators(binding);
-		return (
-			declarations.length > 0 &&
-			declarations.every(({ declarator, declared }) => {
-				if (declarator.id !== declared.node || !declarator.init) return false;
-				const init = unwrap_expression(declarator.init);
-				switch (init.type) {
-					case 'Literal':
-						return true;
-					case 'TemplateLiteral':
-						return init.expressions.length === 0;
-					case 'ArrowFunctionExpression':
-					case 'FunctionExpression':
-						return runs_only_itself(init);
-					case 'Identifier': {
-						const other = resolve_reference(init);
-						return !!other && binding_kind(other) === null && visibly_plain(other);
+	resolver.plain_depth++;
+	/** @type {boolean} */
+	let plain;
+	try {
+		plain = (() => {
+			if (binding.references.some((reference) => assigned_kind(reference) !== undefined)) {
+				return false;
+			}
+			const initial = binding.initial;
+			if (initial?.type === 'FunctionDeclaration' || initial?.type === 'ClassDeclaration') {
+				return initial.type === 'FunctionDeclaration' && runs_only_itself(initial);
+			}
+			if (binding.declaration_kind !== 'const' && binding.declaration_kind !== 'let') return false;
+			const declarations = find_declarators(binding);
+			return (
+				declarations.length > 0 &&
+				declarations.every(({ declarator, declared }) => {
+					if (declarator.id !== declared.node || !declarator.init) return false;
+					const init = unwrap_expression(declarator.init);
+					switch (init.type) {
+						case 'Literal':
+							return true;
+						case 'TemplateLiteral':
+							return init.expressions.length === 0;
+						case 'ArrowFunctionExpression':
+						case 'FunctionExpression':
+							return runs_only_itself(init);
+						case 'Identifier': {
+							const other = resolve_reference(init);
+							return !!other && binding_kind(other) === null && visibly_plain(other);
+						}
+						default:
+							return false;
 					}
-					default:
-						return false;
-				}
-			})
-		);
-	})();
+				})
+			);
+		})();
+	} finally {
+		resolver.plain_depth--;
+	}
 	resolver.plain.set(binding, plain);
 	return plain;
 }
@@ -3231,6 +3240,17 @@ function import_kind(declaration, local) {
  * @returns {OwnerKind | undefined}
  */
 function pattern_kind(pattern, target, kind) {
+	// `h! = …`, `(h as any) = …`
+	const unwrapped = /** @type {AST.Node} */ (pattern);
+	if (
+		wraps(unwrapped, /** @type {{ expression?: AST.Node }} */ (unwrapped).expression ?? unwrapped)
+	) {
+		return pattern_kind(
+			/** @type {AST.Pattern} */ (/** @type {{ expression: AST.Node }} */ (unwrapped).expression),
+			target,
+			kind,
+		);
+	}
 	switch (pattern.type) {
 		case 'Identifier':
 			return pattern === target ? kind : undefined;
@@ -3447,13 +3467,14 @@ function call_kind(node) {
 /**
  * The getters and setters for `name` (all of them for `null`) of the object
  * literal a binding was declared with, or the static ones of the class, that
- * `object` reads.
+ * `object` reads; only the getters or only the setters for `use`.
  *
  * @param {AST.Node} object
  * @param {string | null} name
+ * @param {'get' | 'set' | null} [use]
  * @returns {AST.Node[]}
  */
-function literal_accessor(object, name) {
+function literal_accessor(object, name, use = null) {
 	const node = unwrap_expression(object);
 	const binding = node.type === 'Identifier' ? resolve_reference(node) : undefined;
 	if (!binding) return [];
@@ -3465,6 +3486,7 @@ function literal_accessor(object, name) {
 			member.static &&
 			member.kind !== 'method' &&
 			member.kind !== 'constructor' &&
+			(use === null || member.kind === use) &&
 			(name === null ||
 				property_key(/** @type {AST.Property} */ (/** @type {unknown} */ (member))) === name)
 				? [member.value]
@@ -3480,6 +3502,7 @@ function literal_accessor(object, name) {
 		return literal.properties.flatMap((property) =>
 			property.type === 'Property' &&
 			property.kind !== 'init' &&
+			(use === null || property.kind === use) &&
 			(name === null || property_key(property) === name)
 				? [property.value]
 				: [],
@@ -3488,16 +3511,35 @@ function literal_accessor(object, name) {
 }
 
 /**
- * Whether reading or writing the member `name` of `object` (any member, for
- * `null`) runs a getter or a setter of its object literal that reads the
- * owner.
+ * Whether using the member `name` of `object` (any member, for `null`) runs a
+ * getter (`use` `'get'`), a setter (`'set'`) or either (`null`) of its object
+ * literal that reads the owner.
  *
  * @param {AST.Node} object
  * @param {string | null} name
+ * @param {'get' | 'set' | null} use
  * @returns {boolean}
  */
-function accessor_reads_owner(object, name) {
-	return literal_accessor(object, name).some(runs_owner);
+function accessor_reads_owner(object, name, use) {
+	return literal_accessor(object, name, use).some(runs_owner);
+}
+
+/**
+ * Which accessor using `member` where its `parent` puts it runs: a setter
+ * for `=`, both for a compound assignment, an update or `delete`, a getter
+ * otherwise.
+ *
+ * @param {AST.MemberExpression} member
+ * @param {unknown} parent
+ * @returns {'get' | 'set' | null}
+ */
+function accessor_use(member, parent) {
+	const user = /** @type {AST.Node | undefined} */ (parent);
+	if (user?.type === 'AssignmentExpression' && user.left === member) {
+		return user.operator === '=' ? 'set' : null;
+	}
+	if (user?.type === 'UpdateExpression') return null;
+	return 'get';
 }
 
 /**
