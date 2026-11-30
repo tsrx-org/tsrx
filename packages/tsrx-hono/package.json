@@ -3,7 +3,7 @@
   "description": "Hono JSX compiler target for TSRX",
   "license": "MIT",
   "author": "Dominic Gannaway",
-  "version": "0.3.17",
+  "version": "0.3.18",
   "type": "module",
   "publishConfig": {
     "access": "public"

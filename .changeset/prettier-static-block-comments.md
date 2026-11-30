@@ -1,5 +1,0 @@
----
-'@tsrx/prettier-plugin': patch
----
-
-Read the comments after an `abstract` in a block once each. Whether a class `static` block follows the modifiers was read with a pattern that took time exponential in the number of comments after `abstract` when none follows: `function f() { abstract` and 28 comments before `interface I {} }` took seconds to report its error, 30 half a minute. The pattern also read the code between two comments as one comment, and the text of a line comment as code, so an `abstract` in a block was formatted with its modifiers left out when a comment before a class `static` block came anywhere after it (`abstract /* a */ interface I {}`), or a line comment after it held `static {` (`abstract static // static {`), where Prettier's `typescript` parser reports it. Both now report the error at once. A `static` among the modifiers before a class `static` block (`abstract static static {}`) is now one of them, as Prettier's `typescript` parser reads it, and formats as the block, where the formatter reported TS1184.
