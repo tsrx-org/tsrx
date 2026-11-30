@@ -1,5 +1,16 @@
 # @tsrx/typescript-plugin
 
+## 0.7.19
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @tsrx/content-mapper@0.1.6
+  - @tsrx/preact@0.4.18
+  - @tsrx/react@0.5.18
+  - @tsrx/solid@0.4.18
+  - @tsrx/vue@0.5.1
+
 ## 0.7.18
 
 ### Patch Changes

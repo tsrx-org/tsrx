@@ -1,5 +1,147 @@
 # @tsrx/core
 
+## 0.13.0
+
+### Minor Changes
+
+- [#1551](https://github.com/tsrx-org/tsrx/pull/1551)
+  [`7637f8f`](https://github.com/tsrx-org/tsrx/commit/7637f8fe94e658c6f3e500ab37c7a766227ef953)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - A directive (`@if`,
+  `@for`, `@switch`, `@try`) two or more elements deep in markup in an attribute
+  value, a spread attribute, or a `( )` or `${ }` in code no longer breaks what
+  follows those elements.
+  `<Foo p={c ? <a><b>@for (const x of xs; key x) {<i />}</b></a> : null} />` threw
+  `Unexpected token` at `null`
+  (``Unexpected token `}`. Did you mean `&rbrace;` or `{"}"}`?`` with three
+  elements), deeper markup failed the same way in the `:` branch and in `p={…}`
+  itself (`Unterminated regular expression`), and
+  `(<a><b>@if (c) {}</b></a>, 1) / 2` read `/ 2` as a regular expression. After
+  its blocks, the directive put back the template context of one element around it
+  inside a `{ }` container, and of none outside one, so each later closing tag
+  popped one context too many. It now restores the tokenizer's context stack as it
+  was at its `@`, and the element parses the same in a conditional's `?` branch as
+  in its `:` branch, at any depth.
+
+  Around it:
+
+  - A `@{ }` child right after a directive is read like any other child. Reading
+    its `@` after the directive's block pushed a statement context that the code
+    block kept, so `(<a>@if (k) {}@{ <i /> }{c && <i />}</a>) / 2`, the same
+    markup in a template literal or a directive's header, and in a container
+    `<Foo p={<a>@if (k) {}@{} 1st</a>} />` or
+    `@{}[#1](https://github.com/tsrx-org/tsrx/issues/1)`, threw.
+  - In a collecting or loose parse (the editor's), a clause that belongs to no
+    directive right after another directive's block (`@for (…) {…}@else {…}`,
+    TSRX1012), in markup in an attribute value or in code, now collects TSRX1012
+    where it threw `Unexpected token`, and
+    `<Foo p={<a><a>@if (<b />) {}</a></a>} q={1} />`, an element in the header of
+    a directive in the first element of a container, no longer fails with
+    TSRX1008.
+  - In an element inside a `{ }` container or an attribute value without braces, a
+    `/>` after other text is text, as elsewhere: `<Foo p={<a>x /> y</a>} />` and
+    `<Foo p={<a>< b /></a>} />` threw `Invalid regular expression flag`, and the
+    text before the first `/>` of a run was dropped
+    (`<Foo p={<a>1 /> 2 /> 3</a>} />` gave `/> 2 /> 3`, `<b p=<i>t /></i> />` gave
+    `/>`). A `/>` that starts a run of text (`<a>/></a>`, `<a>{x}/></a>`) still
+    fails, in and out of containers.
+
+  Two readings change for code that compiled on main, where the token after a
+  directive's block was read with the wrong context:
+
+  - A `<` that can't start a tag right after a directive's block outside a `{ }`
+    container, or right after a `@{ }` block with statements and no output
+    (`@{ foo(); }`) that follows a directive inside one, is now text, as after any
+    other child. `<a>@if (c) {<i />}< b /></a>` and
+    `<Foo p={<a>@if (c) {}@{ foo(); }< b /></a>} />` gave the element `<b />` and
+    now give the text `< b />`, so `< b></b>` there now fails (TSRX1002, or
+    TSRX1003 in a collecting parse), and `<3` or `<= x` after a directive, which
+    threw, are text.
+  - A `/>` that starts a run of text right after an element or a `{ }` child is
+    not text, as without a directive before it. Where that child follows a
+    directive outside a `{ }` container (`<a>@if (c) {<i />}{x}/></a>`,
+    `<a>@if (c) {}<b />/></a>`), or follows a directive and a `@{ }` block with
+    statements and no output, in a container too
+    (`<a>@if (c) {}@{ f(); }{x}/></a>`), main read it as text, and it now fails
+    (`Invalid regular expression flag`).
+
+  Migration: to keep an element right after a directive or a code block, write its
+  tag with no whitespace after the `<` (`<b />` rather than `< b />`), as Prettier
+  formats it. To keep a `/>` that starts text right after a child, write it as
+  `/&gt;` or `{'/>'}`.
+
+- [#1554](https://github.com/tsrx-org/tsrx/pull/1554)
+  [`4f9378f`](https://github.com/tsrx-org/tsrx/commit/4f9378f19a3a93d7f6a8a2255aa05b6c8a9234b7)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - Read a declaration's
+  name with escapes in it, and comments before its colon, as CSS does.
+
+  - A custom property whose value is a `{}` block was TSRX3013 when its name had
+    an escape in it (`\--x: {a}`, `\2d \2d x: {a}`, or `--x\61 b: {a}`, where the
+    space ends the hex escape and is part of the name `--xab`) or a comment came
+    before its colon (`--x/**/: {a}`). So was a `@property`'s `initial-value`
+    written with an escape (`initial-v\61lue: {a} b`).
+  - An empty value was TSRX3013 for a custom property with an escaped name
+    (`\--x: ;`) and for a `@function`'s `result` (`result: ;`, `result/**/: ;`),
+    which browsers accept.
+
+  Each now compiles to the CSS as written.
+
+  A custom property name written with an escape, or followed by a comment, then a
+  colon and a block (`\--x:hover { color: red }`, `--x/**/:hover { … }`) is now
+  read as a custom property, as browsers read it, not as a nested rule with a
+  scoped selector.
+
+  These are now TSRX3013, as their plain spellings already were:
+
+  - a declaration whose name holds an escaped `:` or whitespace and whose value is
+    empty, such as `\63 olor: ;` (an empty `color`) or `a\:b: ;` ("CSS Declaration
+    cannot be empty"). The name was cut at the escape and the rest read as its
+    value;
+  - a custom property with an escaped name whose value leaves a `(` or `[` open
+    (`\--x: var(--a; color: red }`, "Unexpected end of input");
+  - an escaped `initial-value` whose value leaves a bracket open or has a string
+    that runs to the end of its line.
+
+  Browsers drop such a declaration (a `@property` whose `initial-value` holds such
+  a string is registered without an initial value), and an open bracket takes
+  everything after it with it. Only at the very end of the style sheet may
+  browsers keep a declaration that leaves a bracket open, when what the bracket
+  holds is otherwise valid: `.a { color: red; \--x: ({ }` keeps `--x`, and
+  `initial-v\61lue: [{ }` gives the property the initial value `[{ }`, but
+  `.a { color: red; \--x: var(--a }` loses `--x`.
+
+  Migration: remove an empty declaration, and close the bracket or string in a
+  custom property's or `initial-value`'s value (`\--x: var(--a);`).
+
+### Patch Changes
+
+- [#1555](https://github.com/tsrx-org/tsrx/pull/1555)
+  [`2c766d9`](https://github.com/tsrx-org/tsrx/commit/2c766d9f00046c970e8e12fd88b75c600b0ca72b)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - Keep the combinator
+  after a hex escape that a dropped bare `:global` leaves next to whitespace.
+  `:global.wrap.\31:global .icon` compiled to `.wrap.\31 .icon`: CSS reads the
+  space as the end of the escape, so the rule matched `.wrap.\31.icon`, one
+  compound, instead of `.icon` inside `.wrap.\31`. The same held for a line break,
+  a CR, a CRLF or a form feed there, after a run of bare `:global`s
+  (`:global.\31:global:global .icon`), after a pseudo-class written with an escape
+  in a scoped compound, whose hash goes before the pseudo-class
+  (`.wrap:hove\72:global .icon`), in a compound with a nested rule's `&`, which
+  takes no hash, and where the descendant combinator before a bare `:global` is
+  dropped with it, comments and all (`:global.wrap.\62/* c */ :global .icon`). The
+  `:global` is now written as a space there.
+
+- [#1553](https://github.com/tsrx-org/tsrx/pull/1553)
+  [`c998033`](https://github.com/tsrx-org/tsrx/commit/c9980338c9aba587a1f3491e53f26c4d2b07e342)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - Read a long run of
+  `declare` that starts no declaration in linear time. Each `declare` there is a
+  statement, the name `declare`, and the reads of the modifiers from each one read
+  the rest of the run again: `{` and 2,000 `declare` before `x; }` took over two
+  seconds to parse, 5,000 fourteen. The reads now remember the words from which
+  they found no declaration, so the run is read once. Thousands of `declare` and
+  `abstract` before a declaration or a name (`{ declare declare … let x; }`) no
+  longer fail with `Not enough stack space to parse input`, where they were read
+  with a call for each word: they report the error that the same code with fewer
+  words reports.
+
 ## 0.12.0
 
 ### Minor Changes
