@@ -12,19 +12,8 @@ const REGEX_COMBINATOR = /^(\+|~|>|\|\|)/;
 const REGEX_VALID_IDENTIFIER_CHAR = /[a-zA-Z0-9_-]/;
 const REGEX_LEADING_HYPHEN_OR_DIGIT = /^-?\d/;
 const REGEX_WHITESPACE_OR_COLON = /[\s:]/;
-// The end of a declaration's name: whitespace, its `:`, or a comment.
-const REGEX_PROPERTY_END = /[\s:]|\/\*/;
-// A declaration's name: an identifier, of letters, digits, `-`, `_`,
-// non-ASCII and escapes, which starts with no digit after an optional `-`.
-const REGEX_DECLARATION_NAME =
-	/^(?:--|-?(?:[a-zA-Z_]|[^\x00-\x7f]|\\[^\n]))(?:[\w-]|[^\x00-\x7f]|\\[^\n])*$/;
 // An escape, and the one space that ends a hex escape (`\r\n` too).
 const REGEX_VALUE_ESCAPE = /\\(?:[0-9a-fA-F]{1,6}(?:\r\n|[ \t\n\r\f])?|[^\n\r\f])/y;
-// `--` and a name (letters, digits, `-`, `_`, non-ASCII, escapes), then `:`.
-// The whitespace before the `:` that isn't ASCII, such as U+00A0, the name
-// takes up to the first ASCII whitespace: a character both could take made a
-// failed match quadratic.
-const REGEX_CUSTOM_PROPERTY_START = /^--(?:[\w-]|[^\x00-\x7f]|\\[^\n])*(?:[\t\n\v\f\r ]\s*)?:/;
 // A name, a `:` and a `{`: a declaration whose value may be a `{}` block. The
 // name starts as an identifier does and takes no escapes, which the
 // declaration's reader reads differently (`a\:b`), and the whitespace is
@@ -44,12 +33,10 @@ const REGEX_NTH_OF_COMMENTS = new RegExp(
 const REGEX_HEX_ESCAPE = /^[0-9a-fA-F]{1,6}(\r\n|[ \t\n\r\f])?/;
 // In a string, an escaped newline is a line continuation and decodes to nothing
 const REGEX_ESCAPE = /\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\n\r\f])?|(\r\n|[\n\r\f])|([\s\S]))/g;
-// A `@property`'s `initial-value` descriptor, in any case, to its colon, after
-// whitespace and comments, which CSS reads as nothing there.
-const REGEX_INITIAL_VALUE_START =
-	/^initial-value(?:[ \t\n\r\f]|\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/)*:/i;
 
 const regex_whitespace = /\s/;
+const regex_ascii_whitespace = /[\t\n\v\f\r ]/;
+const regex_css_whitespace = /[ \t\n\r\f]/;
 
 class Parser {
 	index = 0;
@@ -64,6 +51,9 @@ class Parser {
 	// pseudo-element (`::part(a b)`) or of another pseudo-class (an An+B), but
 	// again in an `:is()` in one of those.
 	selector = true;
+	// Whether the block being read is a `@function`'s, or in one, whose
+	// `result` may be empty.
+	function_body = false;
 
 	/**
 	 * @param {string} template
@@ -357,10 +347,11 @@ function read_at_rule(parser) {
 
 	if (parser.match('{')) {
 		// e.g. `@media (...) {...}`
-		block = read_block(
-			parser,
-			unescape_css(name).replace(/[A-Z]/g, (c) => c.toLowerCase()) === 'property',
-		);
+		const keyword = unescape_css(name).replace(/[A-Z]/g, (c) => c.toLowerCase());
+		const function_body = parser.function_body;
+		if (keyword === 'function') parser.function_body = true;
+		block = read_block(parser, keyword === 'property');
+		parser.function_body = function_body;
 	} else {
 		// e.g. `@import '...'`
 		parser.eat(';', true);
@@ -447,14 +438,15 @@ function read_block_item(parser, property = false) {
 
 	// A `@property`'s `initial-value` takes any value, as a custom property's
 	// does (`{a} b`, `foo(){}`), and a `@property` holds no rules.
-	if (property && parser.match_regex(REGEX_INITIAL_VALUE_START)) {
+	if (property && declaration_name_ahead(parser, false) === 'initial-value') {
 		return read_declaration(parser, true);
 	}
 
 	// A custom property's value may hold `{}` blocks (`--x: {a}`), which the
 	// read-ahead below would take for a nested rule's. CSS reads an item that
-	// starts with a custom property name and a `:` as a declaration.
-	if (parser.match_regex(REGEX_CUSTOM_PROPERTY_START)) {
+	// starts with a custom property name and a `:` as a declaration. Its name
+	// may be written with escapes (`\--x`, `--x\61 b`).
+	if (declaration_name_ahead(parser, true)?.startsWith('--')) {
 		return read_declaration(parser);
 	}
 
@@ -493,6 +485,205 @@ function read_block_item(parser, property = false) {
 }
 
 /**
+ * The name of the declaration at the parser's index, decoded and with its
+ * ASCII letters in lower case (`initial-value`, `--xab` for `--x\61 b`), if a
+ * `:` follows it after whitespace and comments, as CSS reads them, or `null`.
+ * A custom property's name (`custom`) is also read as it was before, and gives
+ * `--` (see `custom_property_ahead`).
+ * @param {Parser} parser
+ * @param {boolean} custom
+ * @returns {string | null}
+ */
+function declaration_name_ahead(parser, custom) {
+	const text = parser.template;
+	if (custom && custom_property_ahead(text, parser.index)) return '--';
+	const end = name_end(text, parser.index);
+	if (end === parser.index || !colon_follows(text, end)) return null;
+	return decoded_name(text.slice(parser.index, end));
+}
+
+/**
+ * Whether a custom property's name and its `:` start at `index` as they were
+ * read before: `--` and a name whose escapes are a `\` and any character but
+ * an LF, then the `:`, after whitespace that starts with an ASCII one and may
+ * hold another, such as U+00A0. Each character is read once, where a pattern
+ * for a name with a U+00A0 after it and no colon took quadratic time.
+ * @param {string} text
+ * @param {number} index
+ */
+function custom_property_ahead(text, index) {
+	if (!text.startsWith('--', index)) return false;
+	let i = index + 2;
+	while (i < text.length) {
+		const code = text.charCodeAt(i);
+		if (code === 92 && i + 1 < text.length && text[i + 1] !== '\n') {
+			i += 2;
+		} else if (code >= 0x80 || is_word_code(code)) {
+			i++;
+		} else {
+			break;
+		}
+	}
+	if (regex_ascii_whitespace.test(text[i] ?? '')) {
+		i++;
+		while (i < text.length && regex_whitespace.test(text[i])) i++;
+	}
+	return text[i] === ':';
+}
+
+/**
+ * A declaration's name decoded, with its ASCII letters in lower case, as far as
+ * the reader asks of it: whether it starts with `--`, or is one of the short
+ * names it knows (`initial-value`, `result`). The start of a long name is
+ * enough, as no escape takes more than nine characters.
+ * @param {string} name
+ */
+function decoded_name(name) {
+	const start = name.length > 128 ? name.slice(0, 128) : name;
+	return unescape_css(start).replace(/[A-Z]/g, (c) => c.toLowerCase());
+}
+
+/**
+ * Whether a `:` follows `index`, after whitespace and comments, as CSS reads
+ * them.
+ * @param {string} text
+ * @param {number} index
+ */
+function colon_follows(text, index) {
+	let i = index;
+	while (i < text.length) {
+		if (regex_css_whitespace.test(text[i])) {
+			i++;
+		} else if (text.startsWith('/*', i)) {
+			const close = text.indexOf('*/', i + 2);
+			if (close === -1) return false;
+			i = close + 2;
+		} else {
+			break;
+		}
+	}
+	return text[i] === ':';
+}
+
+/**
+ * The name of the declaration at the parser's index, up to whitespace, its
+ * `:` or a comment, with each escape read whole (see `escape_end`): the
+ * whitespace that ends a hex escape is the name's (`--x\61 b`), not whitespace
+ * before the `:`. At the end of the name it is left after it, which changes
+ * nothing there (`--x\61 : a` is `--x\61: a`). A `\` that starts no escape is
+ * read alone.
+ * @param {Parser} parser
+ * @returns {string}
+ */
+function read_property(parser) {
+	const text = parser.template;
+	const start = parser.index;
+	let end = start;
+	let i = start;
+	while (i < text.length) {
+		const char = text[i];
+		if (char === '\\') {
+			const escape = escape_end(text, i);
+			if (escape === -1) {
+				end = ++i;
+				continue;
+			}
+			// Where its digits end, before the whitespace that ends them.
+			let digits = i + 1;
+			while (digits < escape && is_hex_digit(text.charCodeAt(digits))) digits++;
+			end = digits > i + 1 ? digits : escape;
+			i = escape;
+		} else if (char === ':' || regex_whitespace.test(char) || text.startsWith('/*', i)) {
+			break;
+		} else {
+			end = ++i;
+		}
+	}
+	parser.index = end;
+	return text.slice(start, end);
+}
+
+/**
+ * Whether `name` is a declaration's name: an identifier, of letters, digits,
+ * `-`, `_`, non-ASCII and escapes, which starts with no digit after an
+ * optional `-`.
+ * @param {string} name
+ */
+function is_declaration_name(name) {
+	let i = name.startsWith('--') ? 2 : name.startsWith('-') ? 1 : 0;
+	if (i < 2) {
+		const code = name.charCodeAt(i);
+		if (code === 92) {
+			i = escape_end(name, i);
+			if (i === -1) return false;
+		} else if (((code | 32) >= 97 && (code | 32) <= 122) || code === 95 || code >= 0x80) {
+			i++;
+		} else {
+			return false;
+		}
+	}
+	return name_end(name, i) === name.length;
+}
+
+/**
+ * Where the name from `index` ends: letters, digits, `-`, `_`, non-ASCII and
+ * escapes, each read whole (see `escape_end`). A loop, where a pattern ran out
+ * of stack for a name of hundreds of thousands of escapes.
+ * @param {string} text
+ * @param {number} index
+ */
+function name_end(text, index) {
+	let i = index;
+	while (i < text.length) {
+		const code = text.charCodeAt(i);
+		if (code === 92) {
+			const end = escape_end(text, i);
+			if (end === -1) break;
+			i = end;
+		} else if (code >= 0x80 || is_word_code(code)) {
+			i++;
+		} else {
+			break;
+		}
+	}
+	return i;
+}
+
+/**
+ * Whether `code` is an ASCII letter's, a digit's, `-` or `_`: what a name
+ * holds besides non-ASCII and escapes.
+ * @param {number} code
+ */
+function is_word_code(code) {
+	return (
+		code === 45 ||
+		code === 95 ||
+		(code >= 48 && code <= 57) ||
+		((code | 32) >= 97 && (code | 32) <= 122)
+	);
+}
+
+/**
+ * Where the escape at `index`, a `\`, ends: after up to six hex digits and the
+ * one whitespace that ends them (`\r\n` too), or after the character that
+ * follows the `\`. -1 where nothing follows, or a newline, a CR or a form
+ * feed, which CSS reads as newlines, and as no escape after a `\`.
+ * @param {string} text
+ * @param {number} index
+ */
+function escape_end(text, index) {
+	let i = index + 1;
+	while (i < index + 7 && is_hex_digit(text.charCodeAt(i))) i++;
+	if (i > index + 1) {
+		if (text.startsWith('\r\n', i)) return i + 2;
+		return regex_css_whitespace.test(text[i] ?? '') ? i + 1 : i;
+	}
+	const next = text[i];
+	if (next === undefined || next === '\n' || next === '\r' || next === '\f') return -1;
+	return i + 1;
+}
+
+/**
  * @param {Parser} parser
  * @param {boolean} [block_value] whether the value may hold `{}` blocks: one
  *   that is a `{}` block, or a `@property`'s `initial-value`, read as a custom
@@ -502,10 +693,10 @@ function read_block_item(parser, property = false) {
 function read_declaration(parser, block_value = false) {
 	const start = parser.index;
 
-	let property = parser.read_until(REGEX_PROPERTY_END);
+	let property = read_property(parser);
 	// CSS reads comments before the colon as nothing (`animation /* c */ : spin`),
 	// after a name; not a `/*` in a string (`"/*"`), which is no comment.
-	if (!REGEX_DECLARATION_NAME.test(property) || !eat_colon_after_comments(parser)) {
+	if (!is_declaration_name(property) || !eat_colon_after_comments(parser)) {
 		// With no colon, which CSS reads no declaration without, it is read as it
 		// was: the name up to whitespace or a colon, the value after it.
 		parser.index = start;
@@ -516,22 +707,25 @@ function read_declaration(parser, block_value = false) {
 	let index = parser.index;
 	parser.allow_whitespace();
 
+	// The name decoded, with its ASCII letters in lower case: a custom property's
+	// starts with `--` written with escapes too (`\--x`).
+	let name = decoded_name(property);
 	let value = block_value
 		? read_custom_property_value(parser, false, true)
-		: property.startsWith('--')
+		: name.startsWith('--')
 			? read_custom_property_value(parser)
 			: read_value(parser);
 
 	// With comments before the colon and no value after it, it is read as it
 	// was, with the comments and the colon as its value, so it compiles as
 	// before: CSS reads an empty value there, which some declarations may have
-	// that the check below doesn't know (a custom property with an escaped
-	// name, `\--x /* c */ : ;`, or a `@function`'s `result`), and browsers drop
-	// the others.
+	// that the check below doesn't know, and browsers drop the others. Not a
+	// custom property's or a `@function`'s `result`, which it knows.
 	if (
 		!value &&
 		!block_value &&
-		!property.startsWith('--') &&
+		!name.startsWith('--') &&
+		!(parser.function_body && name === 'result') &&
 		parser.template.slice(start, index).includes('/*')
 	) {
 		parser.index = start;
@@ -540,10 +734,18 @@ function read_declaration(parser, block_value = false) {
 		parser.eat(':');
 		parser.allow_whitespace();
 		value = read_value(parser);
+		name = decoded_name(property);
 	}
 
-	// A custom property's value may be empty, and so may an `initial-value`'s.
-	if (!value && !block_value && !property.startsWith('--') && !parser.loose) {
+	// A custom property's value may be empty, and so may an `initial-value`'s,
+	// and a `@function`'s `result` (`result: ;`).
+	if (
+		!value &&
+		!block_value &&
+		!name.startsWith('--') &&
+		!(parser.function_body && name === 'result') &&
+		!parser.loose
+	) {
 		throw new Error('CSS Declaration cannot be empty');
 	}
 

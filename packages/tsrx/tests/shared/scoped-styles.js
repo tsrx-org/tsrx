@@ -2160,6 +2160,38 @@ export function runSharedScopedStyleTests({
 			}
 		});
 
+		it('reads a declaration name with escapes, or comments before its colon, as CSS does', () => {
+			const B = String.fromCharCode(92);
+			// Each was TSRX3013, though browsers read the declaration: a custom
+			// property (a hex escape takes the space after it, `--x\61 b` is
+			// `--xab`) whose value is a block or empty, an escaped `initial-value`,
+			// and a `@function`'s empty `result`.
+			for (const declarations of [
+				`--x${B}61 b: { a; b }; color: red;`,
+				'--x/**/: { a; b }; color: red;',
+				`${B}--x: {a}; color: red;`,
+				`${B}--x: ; color: red;`,
+			]) {
+				const { css, cssHash } = compile(
+					`export function App() @{
+						<>
+							<style>.a { ${declarations} }</style>
+							<div ${attr}="a" />
+						</>
+					}`,
+					'App.tsrx',
+				);
+				expect(css, declarations).toContain(`.a.${hashes_of(cssHash)[0]} { ${declarations} }`);
+			}
+			for (const rule of [
+				`@property --x { syntax: "*"; inherits: false; initial-v${B}61lue: {a} b; }`,
+				'@function --e() { result: ; }',
+			]) {
+				const { css } = compile(`export const theme = <style>${rule}</style>;`, 'App.tsrx');
+				expect(css, rule).toContain(rule);
+			}
+		});
+
 		it('global-forms: :global leaves the wrapped part unscoped and scopes the rest of the selector', () => {
 			const { code, css, cssHash } = compile(
 				`export function App() @{
