@@ -2959,6 +2959,12 @@ describe('parse errors', () => {
 			'class A { abstract /* c */ static {} }',
 			'class A { abstract static /* c */ {} }',
 			'class A { abstract /* a */ public static {} /* c */ }',
+			'class A { abstract // a\n  public /**/ /* b */ static {} }',
+			// And a `static` among them.
+			'abstract class A { abstract static static {} }',
+			'class A { abstract static // a\n  static {} }',
+			'abstract class A { abstract static // static {\n  /* a */ static {} }',
+			'class A { abstract static public static {} }',
 		]) {
 			const output = await format(input);
 			expect(output, input).toBe(await prettier.format(input, { parser: 'typescript' }));
@@ -3001,6 +3007,21 @@ describe('parse errors', () => {
 			'const g = async (x, ...rest: string[], y) => x;',
 			'const g = async (x, ...rest: string[], y) => x;\n',
 		);
+	});
+
+	test('reads the comments after `abstract` in a block once each', async () => {
+		// Whether a class `static` block follows them, read with a pattern that
+		// took time exponential in their number: 28 took seconds.
+		const comments = '/* c */ '.repeat(30);
+		const start = performance.now();
+		await expect_reported(
+			`function f() {\n  abstract ${comments}interface I {}\n}`,
+			TS_ERRORS.MODIFIERS_CANNOT_APPEAR_HERE,
+			'2:3',
+		);
+		expect(performance.now() - start).toBeLessThan(1000);
+		const block = `class A { abstract ${comments}static {} }`;
+		expect(await format(block)).toBe(await prettier.format(block, { parser: 'typescript' }));
 	});
 
 	test("mistakes Prettier's typescript parser rejects are errors, not left out", async () => {
@@ -3090,6 +3111,19 @@ describe('parse errors', () => {
 			// In a block, TypeScript reports `abstract` there as TS1184 first (#783).
 			[
 				'function f() {\n  abstract interface I {}\n}',
+				TS_ERRORS.MODIFIERS_CANNOT_APPEAR_HERE,
+				'2:3',
+			],
+			// Also with a comment after it and a class `static` block's after that,
+			// which aren't one comment before the block, or `static {` in a line
+			// comment: the formatter dropped the modifiers there.
+			[
+				'function f() {\n  abstract /* a */ interface I {}\n}\nclass C {\n  /* b */ static {}\n}',
+				TS_ERRORS.MODIFIERS_CANNOT_APPEAR_HERE,
+				'2:3',
+			],
+			[
+				'function f() {\n  abstract static // static {\n  interface I {}\n}',
 				TS_ERRORS.MODIFIERS_CANNOT_APPEAR_HERE,
 				'2:3',
 			],
