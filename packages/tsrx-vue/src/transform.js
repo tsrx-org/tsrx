@@ -2597,7 +2597,17 @@ function reads_owner(node, parent) {
 			const name = property.type === 'Property' ? property_key(property) : null;
 			if (name === 'currentInstance' && value_kind(object) !== 'props') return true;
 			if (name !== null && accessor_reads_owner(object, name)) return true;
+			// A rest element copies every other member.
+			if (property.type === 'RestElement' && accessor_reads_owner(object, null)) return true;
 		}
+	}
+	// Spreading an object copies every member, running its getters.
+	if (
+		value.type === 'SpreadElement' &&
+		/** @type {{ type?: string }} */ (parent)?.type === 'ObjectExpression' &&
+		accessor_reads_owner(value.argument, null)
+	) {
+		return true;
 	}
 	// `typeof useAttrs` reads no more than the function.
 	if (
@@ -2754,10 +2764,11 @@ function reference_reads_owner(identifier) {
 	const kind = binding ? binding_kind(binding) : 'unknown';
 	if (kind === 'owner') return true;
 	if (binding && reference_key(binding.node) === reference_key(identifier)) return false;
-	if (identifier.name === 'currentInstance') {
-		return kind !== 'props' && !(kind === null && binding && visibly_plain(binding));
-	}
-	return kind === 'unknown' && OWNER_CALLS.has(identifier.name);
+	return (
+		identifier.name === 'currentInstance' &&
+		kind !== 'props' &&
+		!(kind === null && binding && visibly_plain(binding))
+	);
 }
 
 /**
@@ -2817,11 +2828,14 @@ function visibly_plain(binding) {
 }
 
 /**
- * Whether the function or class `fn` can run no code but its own: it calls
- * nothing, reads no member (a getter, a computed's `value`), reads no
- * `this` or `super`, and reads no name it doesn't declare itself, so
- * what it works on comes from its arguments, which the branch hands it
- * (`calls_owner`).
+ * Whether the function `fn` runs no code but its own: its parameters are
+ * plain names, and its body only declares and assigns names of its own,
+ * returns, branches, and computes with operators on its own names and
+ * literals. It calls nothing, reads no member (a getter, a computed's
+ * `value`), takes nothing apart or spreads or iterates it (a getter, an
+ * iterator), and reads no `this`, `super` or name it doesn't declare. An
+ * argument still converts to a primitive where an operator needs one, which
+ * runs its `valueOf` or `toString`.
  *
  * @param {AST.Node} fn
  * @returns {boolean}
@@ -2839,34 +2853,57 @@ function runs_only_itself(fn) {
 		if (Array.isArray(node)) return node.every((child) => own(child, parent));
 		if (!node || typeof node !== 'object') return true;
 		const value = /** @type {AST.Node} */ (node);
-		switch (value.type) {
-			case 'CallExpression':
-			case 'NewExpression':
-			case 'TaggedTemplateExpression':
-			case 'MemberExpression':
-			case 'ThisExpression':
-			case 'Super':
-			case 'ImportExpression':
-			case 'ClassBody':
-				return false;
-			case 'Identifier': {
-				if (!parent || !reads_value(value, parent)) return true;
-				const binding = resolve_reference(value);
-				/** @type {ScopeInterface | null | undefined} */
-				let at = binding?.scope;
-				for (; at; at = at.parent) if (at === scope) return true;
-				return false;
-			}
+		if (value.type === 'Identifier') {
+			if (!parent || !reads_value(value, parent)) return true;
+			const binding = resolve_reference(value);
+			/** @type {ScopeInterface | null | undefined} */
+			let at = binding?.scope;
+			for (; at; at = at.parent) if (at === scope) return true;
+			return false;
 		}
+		const allowed =
+			SELF_CONTAINED.has(value.type) ||
+			TS_VALUE_WRAPPERS.has(value.type) ||
+			(value.type === 'BinaryExpression' &&
+				value.operator !== 'in' &&
+				value.operator !== 'instanceof') ||
+			(value.type === 'UnaryExpression' && value.operator !== 'delete') ||
+			(value.type === 'AssignmentExpression' && value.left.type === 'Identifier') ||
+			(value.type === 'VariableDeclarator' && value.id.type === 'Identifier') ||
+			(value.type === 'AssignmentPattern' && value.left.type === 'Identifier');
+		if (!allowed) return false;
 		return Object.entries(value).every(
 			([key, child]) => NOT_OWNER_KEYS.has(key) || own(child, value),
 		);
 	};
+	const params = /** @type {{ params: AST.Node[] }} */ (fn).params;
 	return (
-		own(/** @type {{ params: unknown }} */ (fn).params, fn) &&
+		params.every((param) => param.type === 'Identifier' || param.type === 'AssignmentPattern') &&
+		own(params, fn) &&
 		own(/** @type {{ body: unknown }} */ (fn).body, fn)
 	);
 }
+
+/** Nodes `runs_only_itself` allows as they are; their children are checked. */
+const SELF_CONTAINED = new Set([
+	'ArrowFunctionExpression',
+	'FunctionExpression',
+	'FunctionDeclaration',
+	'BlockStatement',
+	'ExpressionStatement',
+	'ReturnStatement',
+	'IfStatement',
+	'EmptyStatement',
+	'VariableDeclaration',
+	'Literal',
+	'TemplateLiteral',
+	'TemplateElement',
+	'LogicalExpression',
+	'ConditionalExpression',
+	'UpdateExpression',
+	'SequenceExpression',
+	'ParenthesizedExpression',
+]);
 
 /**
  * The binding `identifier` reads, from the scope analysis (which counts a
@@ -3410,11 +3447,12 @@ function call_kind(node) {
 }
 
 /**
- * The getters and setters for `name` of the object literal a binding was
- * declared with, or the static ones of the class, that `object` reads.
+ * The getters and setters for `name` (all of them for `null`) of the object
+ * literal a binding was declared with, or the static ones of the class, that
+ * `object` reads.
  *
  * @param {AST.Node} object
- * @param {string} name
+ * @param {string | null} name
  * @returns {AST.Node[]}
  */
 function literal_accessor(object, name) {
@@ -3429,7 +3467,8 @@ function literal_accessor(object, name) {
 			member.static &&
 			member.kind !== 'method' &&
 			member.kind !== 'constructor' &&
-			property_key(/** @type {AST.Property} */ (/** @type {unknown} */ (member))) === name
+			(name === null ||
+				property_key(/** @type {AST.Property} */ (/** @type {unknown} */ (member))) === name)
 				? [member.value]
 				: [],
 		);
@@ -3441,7 +3480,9 @@ function literal_accessor(object, name) {
 				: null;
 		if (literal?.type !== 'ObjectExpression') return [];
 		return literal.properties.flatMap((property) =>
-			property.type === 'Property' && property.kind !== 'init' && property_key(property) === name
+			property.type === 'Property' &&
+			property.kind !== 'init' &&
+			(name === null || property_key(property) === name)
 				? [property.value]
 				: [],
 		);
@@ -3449,11 +3490,12 @@ function literal_accessor(object, name) {
 }
 
 /**
- * Whether reading or writing the member `name` of `object` runs a getter or a
- * setter of its object literal that reads the owner.
+ * Whether reading or writing the member `name` of `object` (any member, for
+ * `null`) runs a getter or a setter of its object literal that reads the
+ * owner.
  *
  * @param {AST.Node} object
- * @param {string} name
+ * @param {string | null} name
  * @returns {boolean}
  */
 function accessor_reads_owner(object, name) {

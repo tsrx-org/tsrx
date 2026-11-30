@@ -4950,6 +4950,9 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		const readsComputed = () => computedTitle.value;
 		const k = 3;
 		const timesK = (n: number) => n * k;
+		const titleOf = ({ title }: any) => title;
+		const configured = { get title() { return attrs().title; } };
+		const doubleHeight = (h: number) => h * 2;
 		var redeclaredGetter: any;
 		var redeclaredGetter = { get title() { return attrs().title; } };
 		const instanceBox: any = {};
@@ -5050,6 +5053,15 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['a local h that calls a global', '(() => { const h = doubleH; return h(1); })()'],
 		['a local h that reads a computed', '(() => { const h = readsComputed; return h(); })()'],
 		['a local h that reads a name it closes over', '(() => { const h = timesK; return h(1); })()'],
+		[
+			'a local h that takes its argument apart',
+			'(() => { const h = titleOf; return h((props as any).data); })()',
+		],
+		['a spread of an object with a getter that calls one', '({ ...configured }).title'],
+		[
+			'a rest of an object with a getter that calls one',
+			'(() => { const { ...copy } = configured; return copy.title; })()',
+		],
 		['a getter of an object a var is declared again with', 'redeclaredGetter.title'],
 		[
 			'currentInstance of an object that holds the props',
@@ -5112,6 +5124,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['a recursive function', 'walk(2)', ''],
 		['typeof an owner function', 'typeof useAttrs', ''],
 		['a plain field of an instance whose method calls one', 'reader.label', ''],
+		['a function whose parameter is named h', 'doubleHeight(2)', ''],
 		['a plain member read named h', 'rect.h', ''],
 		['a function that calls one, only read', 'typeof useField', ''],
 		['a component read as a value', 'props.on ? Card : null', ''],

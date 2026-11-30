@@ -1716,7 +1716,8 @@ compiler follows names through the module's imports and bindings: an import from
 Vue under another name, a destructure of Vue's namespace, a stored or bound
 function and a function, getter or class of the module's own that calls one of
 these all count. A binding of your own that only shares one of these names and
-whose value calls nothing (`const h = (n) => n * 2`), `props.currentInstance`
+whose value only computes with its own parameters (`const h = (n) => n * 2`,
+with no calls, members, destructuring or outside names), `props.currentInstance`
 and a call in a function given to a host element's event handler don't. A
 global, a parameter, an import from another module or any other Vue function,
 what a function returns and any member named like one of these (`factory.h()`,
