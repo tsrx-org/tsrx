@@ -4956,6 +4956,14 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		let nonNullAssigned: (() => any) | undefined = () => null;
 		nonNullAssigned! = attrs;
 		const labels = { get title() { return attrs().title; } };
+		const currentInstanceFn = (n: number) => n;
+		Object.defineProperty(currentInstanceFn, 'title', { get: () => attrs().title });
+		const titleKey = 'title';
+		const computedKey = { get [titleKey]() { return attrs().title; } };
+		let setTitle: unknown;
+		const setterModel = { set title(next: unknown) { setTitle = attrs().title; } };
+		class BaseContext { static get title() { return attrs().title; } }
+		class PageContext extends BaseContext {}
 		const field = {
 			get title() { return 1; },
 			set title(value: unknown) { attrs(); },
@@ -5070,6 +5078,20 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'(() => { const h = nonNullAssigned!; return h(); })()',
 		],
 		['a getter read by a computed key', '(labels as any)[(props as any).field]'],
+		[
+			'a getter added to a function named currentInstance',
+			'(() => { const currentInstance = currentInstanceFn; return (currentInstance as any).title; })()',
+		],
+		[
+			'a regular expression named currentInstance',
+			'(() => { const currentInstance = /a/; return currentInstance.source; })()',
+		],
+		['a getter defined with a computed key', 'computedKey.title'],
+		[
+			'a setter written by a destructuring assignment',
+			"(() => { ({ title: setterModel.title } = { title: 'x' }); return setTitle; })()",
+		],
+		["a base class's static getter", 'PageContext.title'],
 		['a setter that calls one, written', "(() => { field.title = 'x'; return 1; })()"],
 		[
 			'a rest of an object with a getter that calls one',

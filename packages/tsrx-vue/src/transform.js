@@ -2797,7 +2797,13 @@ function visibly_plain(binding) {
 	let plain;
 	try {
 		plain = (() => {
-			if (binding.references.some((reference) => assigned_kind(reference) !== undefined)) {
+			if (
+				binding.references.some(
+					(reference) =>
+						assigned_kind(reference) !== undefined ||
+						(reference.node !== binding.node && !used_whole(reference)),
+				)
+			) {
 				return false;
 			}
 			const initial = binding.initial;
@@ -2813,7 +2819,7 @@ function visibly_plain(binding) {
 					const init = unwrap_expression(declarator.init);
 					switch (init.type) {
 						case 'Literal':
-							return true;
+							return !('regex' in init);
 						case 'TemplateLiteral':
 							return init.expressions.length === 0;
 						case 'ArrowFunctionExpression':
@@ -2834,6 +2840,37 @@ function visibly_plain(binding) {
 	}
 	resolver.plain.set(binding, plain);
 	return plain;
+}
+
+/**
+ * Whether `reference` uses its binding's value as a whole: calls it, or
+ * computes with it, or binds it to another name, which is checked the same
+ * way; not reading a member of it (a getter `Object.defineProperty` could
+ * add) or handing it to a call.
+ *
+ * @param {{ node: AST.Identifier, path: AST.Node[] }} reference
+ * @returns {boolean}
+ */
+function used_whole(reference) {
+	const { user, child } = user_of(reference.node, reference.path, reference.path.length - 1);
+	switch (user?.type) {
+		case 'CallExpression':
+		case 'NewExpression':
+			return user.callee === child;
+		case 'BinaryExpression':
+		case 'LogicalExpression':
+		case 'ConditionalExpression':
+		case 'TemplateLiteral':
+		case 'ExpressionStatement':
+			return true;
+		case 'UnaryExpression':
+			return user.operator !== 'delete';
+		// Another binding of it, which is checked the same way.
+		case 'VariableDeclarator':
+			return user.init === child && user.id.type === 'Identifier';
+		default:
+			return false;
+	}
 }
 
 /**
@@ -3472,26 +3509,36 @@ function call_kind(node) {
  * @param {AST.Node} object
  * @param {string | null} name
  * @param {'get' | 'set' | null} [use]
+ * @param {number} [depth] how many classes deep the lookup is
  * @returns {AST.Node[]}
  */
-function literal_accessor(object, name, use = null) {
+function literal_accessor(object, name, use = null, depth = 0) {
 	const node = unwrap_expression(object);
 	const binding = node.type === 'Identifier' ? resolve_reference(node) : undefined;
 	if (!binding) return [];
 	// A class's own static getters and setters.
 	const initial = binding.initial ? unwrap_expression(binding.initial) : null;
 	if (initial?.type === 'ClassDeclaration' || initial?.type === 'ClassExpression') {
-		return initial.body.body.flatMap((member) =>
-			member.type === 'MethodDefinition' &&
-			member.static &&
-			member.kind !== 'method' &&
-			member.kind !== 'constructor' &&
-			(use === null || member.kind === use) &&
-			(name === null ||
-				property_key(/** @type {AST.Property} */ (/** @type {unknown} */ (member))) === name)
-				? [member.value]
-				: [],
-		);
+		/** @type {AST.Node[]} */
+		const own = initial.body.body.flatMap((member) => {
+			if (
+				member.type !== 'MethodDefinition' ||
+				!member.static ||
+				member.kind === 'method' ||
+				member.kind === 'constructor' ||
+				(use !== null && member.kind !== use)
+			) {
+				return [];
+			}
+			const key = property_key(/** @type {AST.Property} */ (/** @type {unknown} */ (member)));
+			return name === null || key === null || key === name ? [member.value] : [];
+		});
+		// A static accessor of a local class it extends.
+		const base =
+			initial.superClass && depth < MAX_OWNER_DEPTH
+				? literal_accessor(initial.superClass, name, use, depth + 1)
+				: [];
+		return [...own, ...base];
 	}
 	return find_declarators(binding).flatMap(({ declarator, declared }) => {
 		const literal =
@@ -3503,7 +3550,7 @@ function literal_accessor(object, name, use = null) {
 			property.type === 'Property' &&
 			property.kind !== 'init' &&
 			(use === null || property.kind === use) &&
-			(name === null || property_key(property) === name)
+			(name === null || property_key(property) === null || property_key(property) === name)
 				? [property.value]
 				: [],
 		);
@@ -3526,8 +3573,9 @@ function accessor_reads_owner(object, name, use) {
 
 /**
  * Which accessor using `member` where its `parent` puts it runs: a setter
- * for `=`, both for a compound assignment, an update or `delete`, a getter
- * otherwise.
+ * for `=`, a getter for a read, and either where the parent can't tell (a
+ * compound assignment, an update, `delete`, a wrapper or a pattern that may
+ * be a destructuring assignment's target).
  *
  * @param {AST.MemberExpression} member
  * @param {unknown} parent
@@ -3538,7 +3586,22 @@ function accessor_use(member, parent) {
 	if (user?.type === 'AssignmentExpression' && user.left === member) {
 		return user.operator === '=' ? 'set' : null;
 	}
-	if (user?.type === 'UpdateExpression') return null;
+	// An update, `delete`, or a place that may be a destructuring target, under
+	// a wrapper or in a pattern (`({ a: model.title } = …)`).
+	if (
+		!user ||
+		user.type === 'UpdateExpression' ||
+		user.type === 'UnaryExpression' ||
+		user.type === 'Property' ||
+		user.type === 'ArrayPattern' ||
+		user.type === 'RestElement' ||
+		user.type === 'AssignmentPattern' ||
+		user.type === 'ForOfStatement' ||
+		user.type === 'ForInStatement' ||
+		wraps(user, member)
+	) {
+		return null;
+	}
 	return 'get';
 }
 
