@@ -4888,6 +4888,26 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		function walk(n: number): number { return n > 0 ? walk(n - 1) : 0; }
 		function Card() @{ const a = useAttrs(); <i>{String(a.title)}</i> }
 		function useTheme() { return Vue.inject('theme'); }
+		const reactiveApi = Vue.reactive({ useAttrs });
+		const heldRef = Vue.shallowRef(useAttrs);
+		const nestedApi = { nested: {} as any };
+		nestedApi.nested.useAttrs = useAttrs;
+		const aliasApi: any = {};
+		const aliasOf = aliasApi;
+		aliasOf.useAttrs = useAttrs;
+		const assignedApi: any = {};
+		Object.assign(assignedApi, { useAttrs });
+		const pushed: any[] = [];
+		pushed.push({ useAttrs });
+		var redeclared = Vue.useAttrs;
+		var redeclared: any;
+		const [, holeAttrs] = [null, useAttrs];
+		const getterApi = { get attrs() { return useAttrs(); } };
+		class GetterController { get attrs() { return useAttrs(); } }
+		const getterController = new GetterController();
+		class BaseController { attrs = useAttrs(); }
+		class ChildController extends BaseController {}
+		const nowApi = { attrs: useAttrs, now: () => 42 };
 		const Model = defineVaporComponent((props: { modelValue?: string }) => @{
 			const model = Vue.useModel(props, 'modelValue');
 			<i>{String(model.value)}</i>
@@ -4921,6 +4941,25 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['a function that renders a <slot>', 'renderSlot()'],
 		['a class whose field calls one', 'new Controller()'],
 		['a function of the branch that calls one', '(() => attrs())()'],
+		// An argument can't be seen, so a parameter counts by name, as before.
+		['a parameter named h', '((h: (n: number) => number) => h(1))(double)'],
+		['a namespace handed to a parameter', '((ns: typeof Vue) => ns.useAttrs())(Vue)'],
+		[
+			'a namespace caught as an error',
+			'(() => { try { throw Vue; } catch (ns: any) { return ns.useAttrs(); } })()',
+		],
+		// A member named like one counts unless nothing can have changed it.
+		['an owner function in a reactive object', 'reactiveApi.useAttrs()'],
+		['an owner function in a shallowRef', 'heldRef.value()'],
+		['an owner function assigned to a nested member', 'nestedApi.nested.useAttrs()'],
+		['an owner function assigned through an alias', 'aliasApi.useAttrs()'],
+		['an owner function copied in by Object.assign', 'assignedApi.useAttrs()'],
+		['an owner function pushed into an array', 'pushed[0].useAttrs()'],
+		['a var declared again without a value', 'redeclared()'],
+		['an array pattern with a hole', 'holeAttrs()'],
+		['a getter that calls one', 'getterApi.attrs'],
+		['a class getter that calls one', 'getterController.attrs'],
+		['a class whose base class calls one', 'new ChildController()'],
 		[
 			'the binding of a for…of',
 			'(() => { let last: unknown; for (const own of fns) last = own(); return last; })()',
@@ -4952,11 +4991,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['a binding of the branch named h', '(() => { const h = double; return h(1); })()', ''],
 		["a function of Vue's imported under an owner function's name", "useHost('theme')", ''],
 		['a component made by defineVaporComponent, handed to a call', 'String(Model)', ''],
-		[
-			'a local binding that shadows an owner function',
-			'((h: (n: number) => number) => h(1))(double)',
-			'',
-		],
 		['a member named h', 'factory.h()', ''],
 		['a member named createComponent', 'factory.createComponent()', ''],
 		['a prop named useModel', '(props as any).useModel?.()', ''],
@@ -4967,6 +5001,9 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		["a plain member of Vue's namespace", 'Vue.ref(0)', ''],
 		["a plain function destructured from Vue's namespace", 'plainRef(0)', ''],
 		['a recursive function', 'walk(2)', ''],
+		['a plain method beside an owner function', 'nowApi.now()', ''],
+		['typeof an owner function', 'typeof useAttrs', ''],
+		['a prop named h', '(props as any).h()', ''],
 		['a function that calls one, only read', 'typeof useField', ''],
 		['a component read as a value', 'props.on ? Card : null', ''],
 		['a function that calls inject', 'useTheme()', ''],
@@ -5006,6 +5043,58 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 					@if (props.off) {
 						const value = second(1);
 						<i>{String(value)}</i>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('<__TsrxScope ');
+	});
+
+	it('keeps the shared lowering for a branch whose binding comes out of a cycle as an owner function', () => {
+		// \`b\` is first worked out while \`a\` is, as a value of another module;
+		// once \`a\` turns out to be \`useAttrs\`, \`b\` is worked out again.
+		const { code } = compile(
+			`import { useAttrs } from 'vue';
+			import { fallback } from './other';
+			let a: any;
+			let b: any = a || fallback;
+			a = b;
+			a = useAttrs;
+			b = a;
+			export function App(props: { on: boolean; off: boolean }) @{
+				<div>
+					@if (props.on) {
+						const x = a();
+						<b>{x.title}</b>
+					}
+					@if (props.off) {
+						const x = b();
+						<i>{x.title}</i>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('<__TsrxScope ');
+	});
+
+	it("keeps the shared lowering for a component's on… hook that calls an owner function", () => {
+		// VaporTransition runs its hooks as the branch's element mounts, under
+		// the branch's instance; only a host element's handler waits for an event.
+		const { code } = compile(
+			`import { ref, VaporTransition, useAttrs } from 'vue';
+			export const show = ref(false);
+			export let title: unknown;
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const n = 1;
+						<VaporTransition css={false} onBeforeEnter={() => { title = useAttrs().title; }}>
+							<b v-if={show.value}>{n}</b>
+						</VaporTransition>
 					}
 				</div>
 			}`,

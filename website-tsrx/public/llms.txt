@@ -1714,13 +1714,15 @@ and the like), `setCurrentInstance`, or vue-jsx-vapor's `h`, `useProps`,
 or has a string literal `ref` keeps rendering as before, in its component. The
 compiler follows names through the module's imports and bindings: an aliased
 import, a destructure of Vue's namespace, a stored or bound function and a
-function of the module's own that calls one of these all count, while a binding
-of your own that only shares one of these names (a local `h`, `props.useModel`)
-doesn't, and neither does a call in an event handler. A global and a function
-imported from another module count by name, since the compiler can't see what
-they do: a composable of another module that calls one of these gets the scope,
-so call it in the component's own setup. A string `ref` passed through a binding
-or a spread in a scope registers with the scope.
+function, getter or class of the module's own that calls one of these all count.
+A binding of your own that only shares one of these names (a local `h`), a prop
+(`props.useModel`), a member of a `const` object literal the module never
+changes (`factory.h()`) and a call in a host element's event handler don't. A
+global, a parameter, a function imported from another module and any other
+member named like one of these count by name, since the compiler can't see what
+they hold: a composable of another module that calls one of these gets the
+scope, so call it in the component's own setup. A string `ref` passed through a
+binding or a spread in a scope registers with the scope.
 
 ### Octane
 
