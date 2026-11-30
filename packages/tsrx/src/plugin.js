@@ -3864,10 +3864,13 @@ export function TSRXPlugin(config) {
 			 *   (JS switch label) bails: those describe the surrounding construct, not
 			 *   this position, and significant whitespace between template siblings must
 			 *   not depend on which construct the template sits in.
+			 * @param {boolean} [after_text] The position is in a run of text already
+			 *   read, so a `/>` there is text, not the end of a tag.
 			 */
 			#shouldReadTemplateRawTextToken(
 				allow_inside_expression_container = false,
 				ignore_directive_start = false,
+				after_text = false,
 			) {
 				if (
 					this.#closingNativeTemplateNode ||
@@ -3937,6 +3940,7 @@ export function TSRXPlugin(config) {
 					return false;
 				}
 				if (
+					!after_text &&
 					this.input.charCodeAt(this.pos) === CharCode.slash &&
 					this.input.charCodeAt(this.pos + 1) === CharCode.greaterThan
 				) {
@@ -15967,8 +15971,15 @@ export function TSRXPlugin(config) {
 							// when the element is nested inside a `{ … }` expression container
 							// (`{cond && (<a>x/y</a>)}`, `{a}/{b}` between child expressions).
 							// Bailing to JS tokenization here would read the `/` as the start
-							// of a regular expression.
-							if (this.#shouldReadTemplateRawTextToken(true)) {
+							// of a regular expression. So would a `/>` after text in the run
+							// (`x />`, `< b />`, which can't start a tag): only a tag ends
+							// there, and a tag's `/>` isn't read as children text.
+							if (
+								this.#shouldReadTemplateRawTextToken(true) ||
+								(this.input.charCodeAt(this.pos + 1) === CharCode.greaterThan &&
+									(out !== '' || this.pos > chunkStart) &&
+									this.#shouldReadTemplateRawTextToken(true, false, true))
+							) {
 								++this.pos;
 								break;
 							}
@@ -16525,6 +16536,18 @@ export function TSRXPlugin(config) {
 							this.startLoc = at_position;
 							this.curLine = loc.line;
 							this.lineStart = at_index - loc.column;
+						}
+						// After a directive's block the token after it is read as code,
+						// since it may be the directive's clause, and an `@` there pushed
+						// a statement context over the element's children context (see
+						// `jsx_readToken`). A directive the `@` starts drops it after its
+						// blocks (see `#resumeTemplateChildren`). A code block puts back
+						// the stack it starts with, so drop it first: left there, what
+						// follows the block is read as code (a `{ }` child's brace as a
+						// block's), and the element's closing tag pops it in place of the
+						// element's context (#1548).
+						if (this.curContext() === b_stat && this.context.at(-2) === tstc.tc_expr) {
+							this.#popContext();
 						}
 						body.push(this.#parseCodeBlock());
 						continue;

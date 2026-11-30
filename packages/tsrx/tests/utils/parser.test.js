@@ -2423,6 +2423,43 @@ abc
 				'BinaryExpression',
 			]);
 		});
+
+		/** @param {string} source */
+		const children_of_a = (source) =>
+			findElement(source, 'a').children.map((child) =>
+				child.type === 'JSXText' ? JSON.stringify(child.value) : child.type,
+			);
+
+		it('reads a `@{ }` child right after a directive as any other child', () => {
+			// Reading the `@` after the directive's block pushed a statement
+			// context, which the code block kept and put back after its `}`.
+			const element = '<a>@if (k) {}@{ <i /> }{c && <i />}</a>';
+			for (const source of [
+				`function f() {\n  const v = (${element}) / 2;\n}`,
+				`function f() {\n  const w = \`\${${element}} / \${1 / 2}\`;\n}`,
+				`function App() @{\n  @if (f(${element}) / 2) {<i />}\n}`,
+				`function App() @{\n  <Foo p={${element}} q={1} />\n}`,
+				`function App() @{\n  <Foo p={c ? <b>${element}</b> : null} q={1} />\n}`,
+			]) {
+				expect(children_of_a(source), source).toEqual([
+					'JSXIfExpression',
+					'JSXCodeBlock',
+					'JSXExpressionContainer',
+				]);
+			}
+			for (const [text, value] of [
+				[' 1st', ' 1st'],
+				['#1', '#1'],
+				['< b />', '< b />'],
+			]) {
+				const source = `function App() @{\n  <Foo p={<a>@if (k) {}@{}${text}</a>} q={1} />\n}`;
+				expect(children_of_a(source), source).toEqual([
+					'JSXIfExpression',
+					'JSXCodeBlock',
+					JSON.stringify(value),
+				]);
+			}
+		});
 	});
 
 	it('parses a directive attribute value on an element with children', () => {
@@ -10860,6 +10897,8 @@ describe('literal `<` in markup text', () => {
 			['operator', `function App() @{ <div>{<span><= x</span>}</div> }`, '<= x'],
 			['surrounding spaces', `function App() @{ <div>{<span>a < b</span>}</div> }`, 'a < b'],
 			['JSX return', `function App() { return <div>{<span><3</span>}</div>; }`, '<3'],
+			['before `/>`', `function App() @{ <Foo p={<span>< b /></span>} /> }`, '< b />'],
+			['`/>` after text', `function App() @{ <div>{<span>x /> y</span>}</div> }`, 'x /> y'],
 		]) {
 			const span = findElement(source, 'span');
 
@@ -10868,6 +10907,27 @@ describe('literal `<` in markup text', () => {
 				label,
 			).toEqual(['JSXText']);
 			expect(child(span, 0, 'JSXText').value, label).toBe(text);
+		}
+	});
+
+	// After a directive's block, outside a container, the token after the
+	// `}` was read as code, so `< b />` there was an element. It is text, as
+	// after any other child: only a `<` right before a name starts a tag.
+	it('reads a `<` that cannot start a tag as text right after a directive or a code block', () => {
+		for (const before of ['@if (c) {<i />}', '@if (c) {<i />}@{}', '@{}', '<i />']) {
+			for (const text of ['< b />', '<3', '<\tb />']) {
+				for (const source of [
+					`function App() @{\n  <div><span>${before}${text}</span></div>\n}`,
+					`function App() {\n  return <span>${before}${text}</span>;\n}`,
+					`function App() @{\n  <Foo p={<span>${before}${text}</span>} />\n}`,
+					`const v = (<span>${before}${text}</span>, 1) / 2;`,
+				]) {
+					const span = findElement(source, 'span');
+					const last = span.children.at(-1);
+					assert_type(last, 'JSXText');
+					expect(last.value, source).toBe(text);
+				}
+			}
 		}
 	});
 });
