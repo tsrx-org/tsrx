@@ -2573,9 +2573,11 @@ function reads_owner(node, parent) {
 	if (value.type === 'MemberExpression') {
 		const name = member_name(value);
 		if (name === 'currentInstance') {
-			// Vue's `currentInstance` is read as the branch renders.
-			const object = value_kind(value.object);
-			if (object !== 'props') return true;
+			// Vue's `currentInstance` is read as the branch renders. A component's
+			// `props.currentInstance` is what its parent passed, plain only where an
+			// operator takes its value; called, stored or rendered it may be Vue's
+			// `useAttrs`.
+			if (value_kind(value.object) !== 'props' || !operand_only(value, parent)) return true;
 		} else if (
 			member_kind(value_kind(value.object), name) === 'owner' ||
 			accessor_reads_owner(value.object, name, accessor_use(value, parent))
@@ -2598,7 +2600,7 @@ function reads_owner(node, parent) {
 		for (const property of pattern.properties) {
 			// A computed key can be any member; a rest element copies every other.
 			const name = property.type === 'Property' ? property_key(property) : null;
-			if (name === 'currentInstance' && value_kind(object) !== 'props') return true;
+			if (name === 'currentInstance') return true;
 			if (accessor_reads_owner(object, name, 'get')) return true;
 		}
 	}
@@ -2827,11 +2829,22 @@ function visibly_plain(binding) {
 	let plain;
 	try {
 		plain = (() => {
+			// A primitive has no members of its own to add a getter to, so it can
+			// be used any way; anything else only called, computed with or named
+			// again.
+			const primitive =
+				(binding.declaration_kind === 'const' || binding.declaration_kind === 'let') &&
+				find_declarators(binding).every(
+					({ declarator, declared }) =>
+						declarator.id === declared.node &&
+						!!declarator.init &&
+						primitive_literal(unwrap_expression(declarator.init)),
+				);
 			if (
 				binding.references.some(
 					(reference) =>
 						assigned_kind(reference) !== undefined ||
-						(reference.node !== binding.node && !used_whole(reference)),
+						(!primitive && reference.node !== binding.node && !used_whole(reference)),
 				)
 			) {
 				return false;
@@ -2847,11 +2860,8 @@ function visibly_plain(binding) {
 				declarations.every(({ declarator, declared }) => {
 					if (declarator.id !== declared.node || !declarator.init) return false;
 					const init = unwrap_expression(declarator.init);
+					if (primitive_literal(init)) return true;
 					switch (init.type) {
-						case 'Literal':
-							return !('regex' in init);
-						case 'TemplateLiteral':
-							return init.expressions.length === 0;
 						case 'ArrowFunctionExpression':
 						case 'FunctionExpression':
 							return runs_only_itself(init);
@@ -2873,6 +2883,48 @@ function visibly_plain(binding) {
 }
 
 /**
+ * Whether `node` is a literal of a primitive: not a regular expression, and a
+ * template only without expressions.
+ *
+ * @param {AST.Node} node
+ * @returns {boolean}
+ */
+function primitive_literal(node) {
+	return node.type === 'Literal'
+		? !('regex' in node)
+		: node.type === 'TemplateLiteral' && node.expressions.length === 0;
+}
+
+/**
+ * Whether `parent` only takes the value of `node` as an operator's operand:
+ * arithmetic, comparison, a template, a unary operator other than `delete`,
+ * the test of a choice, or the left of `&&` (which hands it on only when it's
+ * falsy, so a primitive). Not `instanceof` or `in`, which ask the value
+ * itself.
+ *
+ * @param {AST.Node} node
+ * @param {unknown} parent
+ * @returns {boolean}
+ */
+function operand_only(node, parent) {
+	const user = /** @type {AST.Node | undefined} */ (parent);
+	switch (user?.type) {
+		case 'BinaryExpression':
+			return user.operator !== 'instanceof' && user.operator !== 'in';
+		case 'TemplateLiteral':
+			return true;
+		case 'UnaryExpression':
+			return user.operator !== 'delete';
+		case 'ConditionalExpression':
+			return user.test === node;
+		case 'LogicalExpression':
+			return user.operator === '&&' && user.left === node;
+		default:
+			return false;
+	}
+}
+
+/**
  * Whether `reference` uses its binding's value as a whole: calls it, or
  * computes with it, or binds it to another name, which is checked the same
  * way; not reading a member of it (a getter `Object.defineProperty` could
@@ -2889,13 +2941,17 @@ function used_whole(reference, seen = new Set()) {
 		case 'NewExpression':
 			return user.callee === child;
 		case 'BinaryExpression':
-		case 'LogicalExpression':
-		case 'ConditionalExpression':
 		case 'TemplateLiteral':
 		case 'ExpressionStatement':
 			return true;
 		case 'UnaryExpression':
 			return user.operator !== 'delete';
+		// A choice or `||` can hand the value itself on; its test, or the left of
+		// `&&` (handed on only when falsy), can't.
+		case 'ConditionalExpression':
+			return user.test === child;
+		case 'LogicalExpression':
+			return user.operator === '&&' && user.left === child;
 		// Another binding of it, whose own uses are checked the same way.
 		case 'VariableDeclarator': {
 			if (user.init !== child || user.id.type !== 'Identifier') return false;
@@ -3626,7 +3682,7 @@ function call_kind(node) {
  *
  * @param {AST.Node} object
  * @param {string | null} name
- * @param {'get' | 'set' | null} [use]
+ * @param {'get' | 'set' | 'none' | null} [use]
  * @param {number} [depth] how many classes deep the lookup is
  * @returns {AST.Node[]}
  */
@@ -3658,12 +3714,19 @@ function literal_accessor(object, name, use = null, depth = 0) {
 				: [];
 		return [...own, ...base];
 	}
-	return find_declarators(binding).flatMap(({ declarator, declared }) => {
-		const literal =
-			declarator.id === declared.node && declarator.init
-				? unwrap_expression(declarator.init)
-				: null;
-		if (literal?.type !== 'ObjectExpression') return [];
+	// The object literals it's declared with, or assigned later.
+	const values = [
+		...find_declarators(binding).flatMap(({ declarator, declared }) =>
+			declarator.id === declared.node && declarator.init ? [declarator.init] : [],
+		),
+		...binding.references.flatMap((reference) => {
+			const { user, child } = user_of(reference.node, reference.path, reference.path.length - 1);
+			return user?.type === 'AssignmentExpression' && user.left === child ? [user.right] : [];
+		}),
+	];
+	return values.flatMap((value) => {
+		const literal = unwrap_expression(value);
+		if (literal.type !== 'ObjectExpression') return [];
 		return literal.properties.flatMap((property) =>
 			property.type === 'Property' &&
 			property.kind !== 'init' &&
@@ -3682,7 +3745,7 @@ function literal_accessor(object, name, use = null, depth = 0) {
  *
  * @param {AST.Node} object
  * @param {string | null} name
- * @param {'get' | 'set' | null} use
+ * @param {'get' | 'set' | 'none' | null} use
  * @returns {boolean}
  */
 function accessor_reads_owner(object, name, use) {
@@ -3691,25 +3754,21 @@ function accessor_reads_owner(object, name, use) {
 
 /**
  * Which accessor using `member` where its `parent` puts it runs: a setter
- * for `=`, a getter for a read, and either where the parent can't tell (a
- * compound assignment, an update, `delete`, a wrapper or a pattern that may
- * be a destructuring assignment's target).
+ * for `=`, both for a compound assignment or an update, neither for
+ * `delete`, and a getter otherwise (a write through a wrapper or a pattern
+ * is found from the assignment, `written_members`).
  *
  * @param {AST.MemberExpression} member
  * @param {unknown} parent
- * @returns {'get' | 'set' | null}
+ * @returns {'get' | 'set' | 'none' | null}
  */
 function accessor_use(member, parent) {
 	const user = /** @type {AST.Node | undefined} */ (parent);
 	if (user?.type === 'AssignmentExpression' && user.left === member) {
 		return user.operator === '=' ? 'set' : null;
 	}
-	if (
-		user?.type === 'UpdateExpression' ||
-		(user?.type === 'UnaryExpression' && user.operator === 'delete')
-	) {
-		return null;
-	}
+	if (user?.type === 'UpdateExpression') return null;
+	if (user?.type === 'UnaryExpression' && user.operator === 'delete') return 'none';
 	return 'get';
 }
 

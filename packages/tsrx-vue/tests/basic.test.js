@@ -4962,6 +4962,11 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		const exposedAlias = currentInstanceLike;
 		Object.defineProperty(exposedAlias, 'title', { get() { return attrs().title; } });
 		const wrappedModel = { get title() { return 1; }, set title(value: number) { attrs(); } };
+		const instanceOr: any = () => 0;
+		Object.defineProperty(instanceOr || null, 'title', { get() { return attrs().title; } });
+		let reassignedGetter: any = {};
+		reassignedGetter = { get title() { return attrs().title; } };
+		const deletable: any = { get title() { return attrs().title; } };
 		function passBlock(fn: any) { if (fn) { return fn; } return 0; }
 		const unaryModel = { get title() { return 'ready'; }, set title(value: unknown) { attrs(); } };
 		const labels = { get title() { return attrs().title; } };
@@ -5107,6 +5112,20 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'a setter updated through an assertion',
 			'(() => { (wrappedModel.title as any)++; return 1; })()',
 		],
+		['a prop named currentInstance, called', '(props as any).currentInstance()'],
+		[
+			'a prop named currentInstance, stored and called',
+			'(() => { const read = (props as any).currentInstance; return read(); })()',
+		],
+		[
+			'a prop named currentInstance, destructured and called',
+			'(() => { const { currentInstance: read } = props as any; return read(); })()',
+		],
+		[
+			'a function named currentInstance handed on by ||',
+			'(() => { const currentInstance = instanceOr; return (currentInstance || null).title; })()',
+		],
+		['a getter of an object literal assigned later', 'reassignedGetter.title'],
 		[
 			'a setter updated through a non-null assertion',
 			'(() => { wrappedModel.title!++; return 1; })()',
@@ -5193,7 +5212,10 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 	it.each([
 		['a binding of the branch named h', '(() => { const h = double; return h(1); })()', ''],
 		['a binding named currentInstance', 'currentInstance + 1', ''],
-		['a prop named currentInstance', '(props as any).currentInstance', ''],
+		['a prop named currentInstance', "(props as any).currentInstance + ''", ''],
+		['a prop named currentInstance in a template', '`${(props as any).currentInstance}`', ''],
+		['a literal named currentInstance, read whole', 'currentInstance', ''],
+		['a getter deleted', 'delete deletable.title', ''],
 		['h only in an event handler', '1', " onClick={() => h('i')}"],
 		['a function that calls one, as an event handler', '1', ' onClick={useField}'],
 		["a plain member of Vue's namespace", 'Vue.ref(0)', ''],
@@ -5449,7 +5471,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			export const App = defineVaporComponent((props: any) => @{
 				<div>
 					@if (props.on) {
-						const value = props.currentInstance;
+						const value = props.currentInstance + '';
 						<b>{value}</b>
 					}
 				</div>
