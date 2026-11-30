@@ -545,14 +545,33 @@ function has_global_in_middle(rule) {
  *   minifying removes before this runs if not
  * @param {boolean} [after_start] whether `selector` isn't the first of its
  *   compound, in a selector the output keeps
+ * @param {number} [exposed] where the selector before a bare `:global`
+ *   ends, if it meets what follows the `:global` in the output (see
+ *   `exposed_end`), or -1
  */
-function remove_global_pseudo_class(selector, combinator, state, kept, after_start = false) {
+function remove_global_pseudo_class(
+	selector,
+	combinator,
+	state,
+	kept,
+	after_start = false,
+	exposed = -1,
+) {
 	if (selector.args === null) {
 		// div :global.x becomes div.x, and so does div /* c */ :global.x: the
 		// descendant combinator runs over the comments in it.
 		const start = combinator?.name === ' ' ? combinator.start : selector.start;
 		if (kept) write_cr_as_space(start, state);
-		state.code.update(start, selector.start + ':global'.length, '');
+		const end = selector.start + ':global'.length;
+		// A hex escape that meets the whitespace after it in the output would take
+		// that as its own, and the combinator with it: `:global.a.\31:global .b`
+		// gave `.a.\31 .b`, one compound. A space in its place ends the escape.
+		const space =
+			kept &&
+			exposed !== -1 &&
+			regex_css_whitespace.test(state.code.original[end] ?? '') &&
+			ends_with_open_hex_escape(state.code.original, exposed);
+		state.code.update(start, end, space ? ' ' : '');
 	} else {
 		const args = selector.args;
 		const type = after_start ? leading_type_selector(args) : null;
@@ -589,13 +608,24 @@ function remove_global_pseudo_class(selector, combinator, state, kept, after_sta
 function write_cr_as_space(index, state) {
 	const source = state.code.original;
 	if (source[index - 1] !== '\r' || source[index] === '\n') return;
-	let i = index - 2;
-	while (i >= index - 7 && /[0-9a-fA-F]/.test(source[i] ?? '')) i--;
-	if (i === index - 2 || source[i] !== '\\') return;
+	if (ends_with_open_hex_escape(source, index - 1)) state.code.update(index - 1, index, ' ');
+}
+
+/**
+ * Whether a hex escape with nothing after it to end it ends right before
+ * `index`: one to six hex digits after a `\` that starts an escape.
+ *
+ * @param {string} source
+ * @param {number} index
+ */
+function ends_with_open_hex_escape(source, index) {
+	let i = index - 1;
+	while (i >= index - 6 && /[0-9a-fA-F]/.test(source[i] ?? '')) i--;
+	if (i === index - 1 || source[i] !== '\\') return false;
 	// The `\` starts the escape only after an even number of others.
 	let backslashes = 0;
 	while (source[i - 1 - backslashes] === '\\') backslashes++;
-	if (backslashes % 2 === 0) state.code.update(index - 1, index, ' ');
+	return backslashes % 2 === 0;
 }
 
 /**
@@ -713,18 +743,74 @@ function leading_type_selector(list) {
  */
 function wrap_type_after_global(relative_selector, state) {
 	relative_selector.selectors.forEach((selector, i) => {
-		const previous = relative_selector.selectors[i - 1];
-		if (
-			previous?.type === 'PseudoClassSelector' &&
-			previous.name === 'global' &&
-			previous.args !== null &&
-			(selector.type === 'TypeSelector' ||
-				(selector.type === 'Nth' && /^-?[a-z_][\w-]*$/i.test(selector.value)))
-		) {
+		if (is_type_after_global(relative_selector, i)) {
 			state.code.prependRight(selector.start, ':is(');
 			state.code.appendLeft(selector.end, ')');
 		}
 	});
+}
+
+/**
+ * Whether the selector at `index` of `relative_selector` is a type selector
+ * right after a `:global(...)`, which `wrap_type_after_global` puts in an
+ * `:is()`.
+ *
+ * @param {AST.CSS.RelativeSelector} relative_selector
+ * @param {number} index
+ */
+function is_type_after_global(relative_selector, index) {
+	const previous = relative_selector.selectors[index - 1];
+	const selector = relative_selector.selectors[index];
+	return (
+		previous?.type === 'PseudoClassSelector' &&
+		previous.name === 'global' &&
+		previous.args !== null &&
+		(selector.type === 'TypeSelector' ||
+			(selector.type === 'Nth' && /^-?[a-z_][\w-]*$/i.test(selector.value)))
+	);
+}
+
+/**
+ * Where the selector before the bare `:global` at `index` of
+ * `relative_selector`, and any bare `:global`s right before it, ends, if it
+ * meets the whitespace after the `:global` in the output once they are
+ * dropped, or -1. The hash of a compound that takes one (`hashed`) goes after
+ * its last selector but pseudo-classes and pseudo-elements, and so between
+ * them, and so does the `)` of the `:is()` a type selector after a
+ * `:global(...)` goes in. Only the last of a run of bare `:global`s has
+ * whitespace after it, so a run is read once.
+ *
+ * @param {AST.CSS.RelativeSelector} relative_selector
+ * @param {number} index
+ * @param {boolean} hashed
+ * @param {string} source
+ */
+function exposed_end(relative_selector, index, hashed, source) {
+	const selectors = relative_selector.selectors;
+	if (!regex_css_whitespace.test(source[selectors[index].end] ?? '')) return -1;
+	let i = index - 1;
+	while (i >= 0 && is_bare_global(selectors[i])) i--;
+	const previous = selectors[i];
+	if (
+		previous === undefined ||
+		is_type_after_global(relative_selector, i) ||
+		(hashed &&
+			previous.type !== 'PseudoClassSelector' &&
+			previous.type !== 'PseudoElementSelector') ||
+		source.slice(previous.end, selectors[index].start) !== ':global'.repeat(index - 1 - i)
+	) {
+		return -1;
+	}
+	return previous.end;
+}
+
+/**
+ * @param {AST.CSS.SimpleSelector} selector
+ */
+function is_bare_global(selector) {
+	return (
+		selector.type === 'PseudoClassSelector' && selector.name === 'global' && selector.args === null
+	);
 }
 
 /**
@@ -1160,13 +1246,30 @@ const visitors = {
 		const kept = !is_pruned(node, context.path);
 
 		for (const relative_selector of node.children) {
+			// Skip scoping if we're inside a global block, or a pruned selector,
+			// whose hash a minified output would keep on its own
+			// (`.missing:is(.icon), .wrap` gave `.<hash> .wrap.<hash>`). A compound
+			// with :root or :host never takes the hash, nor the specificity bump,
+			// which goes to the next compound as it does after :root alone.
+			const scoped =
+				kept &&
+				relative_selector.metadata.scoped &&
+				!relative_selector.metadata.is_global_like &&
+				!is_in_global_block(context.path);
+			// An `&` stands for the rule around it, which has the hash already,
+			// except directly in a `@scope`, where it is the scope's root.
+			const nested =
+				relative_selector.selectors.some((s) => s.type === 'NestingSelector') &&
+				!is_scope_root_ampersand(node.metadata.rule);
+			const source = context.state.code.original;
 			if (relative_selector.metadata.is_global && !insideScopingPseudo) {
 				const global = /** @type {AST.CSS.PseudoClassSelector} */ (relative_selector.selectors[0]);
 				remove_global_pseudo_class(global, relative_selector.combinator, context.state, kept);
 				// So is any other :global(...) of the compound (`:global(div):global(.x)`).
-				for (const selector of relative_selector.selectors.slice(1)) {
-					if (selector.type === 'PseudoClassSelector' && selector.name === 'global') {
-						remove_global_pseudo_class(selector, null, context.state, kept, kept);
+				for (const [i, selector] of relative_selector.selectors.entries()) {
+					if (i > 0 && selector.type === 'PseudoClassSelector' && selector.name === 'global') {
+						const exposed = exposed_end(relative_selector, i, false, source);
+						remove_global_pseudo_class(selector, null, context.state, kept, kept, exposed);
 					}
 				}
 				if (kept) wrap_type_after_global(relative_selector, context.state);
@@ -1189,23 +1292,14 @@ const visitors = {
 				// for any :global() or :global at the middle of compound selector
 				for (const [i, selector] of relative_selector.selectors.entries()) {
 					if (selector.type === 'PseudoClassSelector' && selector.name === 'global') {
-						remove_global_pseudo_class(selector, null, context.state, kept, kept && i > 0);
+						const exposed = exposed_end(relative_selector, i, scoped && !nested, source);
+						remove_global_pseudo_class(selector, null, context.state, kept, kept && i > 0, exposed);
 					}
 				}
 				if (kept) wrap_type_after_global(relative_selector, context.state);
 			}
 
-			// Skip scoping if we're inside a global block, or a pruned selector,
-			// whose hash a minified output would keep on its own
-			// (`.missing:is(.icon), .wrap` gave `.<hash> .wrap.<hash>`). A compound
-			// with :root or :host never takes the hash, nor the specificity bump,
-			// which goes to the next compound as it does after :root alone.
-			if (
-				kept &&
-				relative_selector.metadata.scoped &&
-				!relative_selector.metadata.is_global_like &&
-				!is_in_global_block(context.path)
-			) {
+			if (scoped) {
 				if (relative_selector.selectors.length === 1) {
 					// skip standalone :is/:where/& selectors
 					const selector = relative_selector.selectors[0];
@@ -1217,14 +1311,7 @@ const visitors = {
 					}
 				}
 
-				// An `&` stands for the rule around it, which has the hash already,
-				// except directly in a `@scope`, where it is the scope's root.
-				if (
-					relative_selector.selectors.some((s) => s.type === 'NestingSelector') &&
-					!is_scope_root_ampersand(node.metadata.rule)
-				) {
-					continue;
-				}
+				if (nested) continue;
 
 				// for the first occurrence, we use a classname selector, so that every
 				// encapsulated selector gets a +0-1-0 specificity bump. thereafter,
