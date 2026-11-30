@@ -2449,6 +2449,20 @@ const OWNER_SOURCES = new Set([
 ]);
 
 /**
+ * Whether `source` is a module in `OWNER_SOURCES`, or a file of one
+ * (`vue/dist/vue.runtime.esm-bundler.js`).
+ *
+ * @param {unknown} source
+ * @returns {boolean}
+ */
+function is_owner_source(source) {
+	const name = String(source);
+	return (
+		OWNER_SOURCES.has(name) || [...OWNER_SOURCES].some((module) => name.startsWith(module + '/'))
+	);
+}
+
+/**
  * The scope analysis `compile` made of the program it transforms, and what
  * `find_tainted` works out from it, once per `transform` call, the first
  * time a branch that could scope is checked.
@@ -2623,9 +2637,7 @@ function is_namespace(node) {
 	let expression = unwrap_expression(node);
 	if (expression.type === 'AwaitExpression') expression = unwrap_expression(expression.argument);
 	if (expression.type === 'ImportExpression') {
-		return (
-			expression.source.type === 'Literal' && OWNER_SOURCES.has(String(expression.source.value))
-		);
+		return expression.source.type === 'Literal' && is_owner_source(expression.source.value);
 	}
 	if (expression.type !== 'Identifier') return false;
 	const binding = resolve_reference(expression);
@@ -2692,12 +2704,17 @@ function find_tainted() {
 		if (kind === 'owner') taint(binding);
 		else if (kind === 'namespace') namespaces.add(binding);
 	}
-	// A binding given Vue's namespace is one too (`const V = Vue`).
+	// A constant given Vue's namespace is one too (`const V = Vue`).
 	for (let grew = true; grew;) {
 		grew = false;
 		for (const binding of bindings) {
 			if (namespaces.has(binding) || binding.declaration_kind === 'import') continue;
-			if (binding.initial && declared_whole(binding) && is_namespace(binding.initial)) {
+			if (
+				binding.declaration_kind === 'const' &&
+				binding.initial &&
+				declared_whole(binding) &&
+				is_namespace(binding.initial)
+			) {
 				namespaces.add(binding);
 				grew = true;
 			}
@@ -2735,7 +2752,7 @@ function import_kind(binding) {
 	const declaration = /** @type {AST.ImportDeclaration} */ (binding.initial);
 	if (
 		/** @type {{ importKind?: string }} */ (declaration).importKind === 'type' ||
-		!OWNER_SOURCES.has(String(declaration.source.value))
+		!is_owner_source(declaration.source.value)
 	) {
 		return null;
 	}
@@ -2788,6 +2805,10 @@ function flows_into(binding) {
 				rest ||= in_pattern;
 			} else if (parent.type === 'MemberExpression' && parent.object === child) {
 				member = true;
+			} else if (parent.type === 'CallExpression' && parent.callee === child && member) {
+				// A method called on it (`list.push(read)`) can store what it's
+				// given; what it returns can be part of it (`list.at(0).read = …`).
+				flows.push({ source: parent, owner: false, shares: false, whole: false });
 			} else if (
 				parent.type !== 'ObjectPattern' &&
 				parent.type !== 'ArrayPattern' &&
@@ -2818,9 +2839,8 @@ function flows_into(binding) {
 			value = parent.right;
 		} else if (
 			(parent.type === 'CallExpression' || parent.type === 'NewExpression') &&
-			(parent.callee === child
-				? !whole
-				: parent.arguments[0] === child && is_object_method(parent.callee))
+			parent.arguments[0] === child &&
+			is_object_method(parent.callee)
 		) {
 			flows.push({ source: parent, owner: false, shares: false, whole: false });
 			continue;

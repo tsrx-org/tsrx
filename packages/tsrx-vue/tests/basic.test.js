@@ -4942,6 +4942,10 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		innerPart.read = attrs;
 		declare const GlobalVue: any;
 		function readGlobal() { return GlobalVue.useAttrs(); }
+		let reassignedVue: any = Vue;
+		reassignedVue = { read: Vue.useAttrs };
+		const firstOf: any[] = [{}];
+		firstOf.at(0).read = attrs;
 		let LaterContext: any;
 		LaterContext = class { static get title() { return attrs().title; } };
 		const doubleHeight = (h: number) => h * 2;
@@ -5097,6 +5101,8 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		["what a function that returns Vue's namespace returned", '(getVue() as any).useAttrs()'],
 		['an owner function written through a destructured part', 'innerHolder.inner.read()'],
 		['a function calling an owner member of a global namespace', 'readGlobal()'],
+		["a let given Vue's namespace, then an object holding one", 'reassignedVue.read()'],
+		['an owner function written to what a method returned', 'firstOf[0].read()'],
 		["the rest of Vue's namespace", '(vueRest as any)[(props as any).key]()'],
 		['a computed whose getter calls one', 'titleComputed.value'],
 		['a getter added by Object.defineProperty', 'definedApi.title'],
@@ -5535,6 +5541,23 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(code).not.toContain('<__TsrxScope ');
 		expect(code).not.toContain('_$_case');
 		expect(code).toMatch(/\{item\.value\.on\s*\? \(\(\) => \{/);
+	});
+
+	it("keeps the shared lowering for a branch that calls one imported from a file of Vue's package", () => {
+		const { code } = compile(
+			`import { useAttrs as read } from 'vue/dist/vue.runtime-with-vapor.esm-browser.js';
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const own = read();
+						<b>{String(own.title)}</b>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('<__TsrxScope ');
 	});
 
 	it("keeps the shared lowering for a branch that calls one taken out of import('vue')", () => {
