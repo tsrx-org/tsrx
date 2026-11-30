@@ -52,7 +52,7 @@ export function compile(source, filename, options) {
 		filename,
 		collect ? { errors, comments } : undefined,
 	);
-	analyzeTsrx(
+	const analysis = analyzeTsrx(
 		ast,
 		filename,
 		collect ? { collect: true, loose: !!options?.loose, errors, comments } : undefined,
@@ -62,6 +62,7 @@ export function compile(source, filename, options) {
 		source,
 		filename,
 		collect ? { ...options, collect: true, loose: !!options?.loose, errors, comments } : options,
+		analysis,
 	);
 	return { ...result, errors };
 }

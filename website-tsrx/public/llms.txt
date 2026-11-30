@@ -1710,12 +1710,17 @@ its own setup). A branch that calls `useSlots`, `useAttrs`, `useModel`,
 helpers that resolve a name or a slot, register a template ref or set a scope id
 (`createComponent`, `createSlot`, `setTemplateRefBinding`, `createPlainElement`
 and the like), `setCurrentInstance`, or vue-jsx-vapor's `h`, `useProps`,
-`useFullProps` or `defineExpose` (by name, or as a member such as
-`Vue.useAttrs()`), reads `currentInstance`, renders a `<slot>`, or has a string
-literal `ref` keeps rendering as before, in its component; one of these reached
-any other way (an alias, a stored function, a helper of your own) gets the
-scope, so call it in the component's own setup. A string `ref` passed through a
-binding or a spread in a scope registers with the scope.
+`useFullProps` or `defineExpose`, reads `currentInstance`, renders a `<slot>`,
+or has a string literal `ref` keeps rendering as before, in its component. The
+compiler follows names through the module's imports and bindings: an aliased
+import, a destructure of Vue's namespace, a stored or bound function and a
+function of the module's own that calls one of these all count, while a binding
+of your own that only shares one of these names (a local `h`, `props.useModel`)
+doesn't, and neither does a call in an event handler. A global and a function
+imported from another module count by name, since the compiler can't see what
+they do: a composable of another module that calls one of these gets the scope,
+so call it in the component's own setup. A string `ref` passed through a binding
+or a spread in a scope registers with the scope.
 
 ### Octane
 

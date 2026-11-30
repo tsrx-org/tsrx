@@ -23,6 +23,7 @@ import {
 	setTemplateRefBinding,
 } from 'vue';
 import * as Vue from 'vue';
+import { useAttrs as attrsAlias, useModel as modelAlias } from 'vue';
 import { defineVaporComponent, getCurrentInstance, h, useFullProps, useProps } from 'vue-jsx-vapor';
 
 // A branch with setup statements that calls a composable acting on the
@@ -291,6 +292,96 @@ function CapturesSiblings() @{
 	</div>
 }
 
+// The same composables reached another way: under another name, through a
+// destructure of Vue's namespace, or through a function of the module's own.
+
+function AliasedAttrsChild() @{
+	<div class="owner-aliased-attrs">
+		@if (on.value) {
+			const attrs = attrsAlias();
+			<b>{String(attrs.title)}</b>
+		}
+	</div>
+}
+
+function AliasedAttrsHost() @{
+	<AliasedAttrsChild title="hello" />
+}
+
+const { useSlots: slotsFromNamespace } = Vue;
+
+function DestructuredSlotsChild() @{
+	<div class="owner-destructured-slots">
+		@if (on.value) {
+			const slots = slotsFromNamespace();
+			<b>{Object.keys(slots).join(',')}</b>
+		}
+	</div>
+}
+
+function DestructuredSlotsHost() @{
+	<DestructuredSlotsChild>
+		<i>{'given'}</i>
+	</DestructuredSlotsChild>
+}
+
+function useTitle() {
+	return String(useAttrs().title);
+}
+
+function WrappedAttrsChild() @{
+	<div class="owner-wrapped-attrs">
+		@if (on.value) {
+			const title = useTitle();
+			<b>{title}</b>
+		}
+	</div>
+}
+
+function WrappedAttrsHost() @{
+	<WrappedAttrsChild title="hello" />
+}
+
+const AliasedModelChild = defineVaporComponent(
+	(props: { modelValue?: string }) => @{
+		<div class="owner-aliased-model">
+			@if (on.value) {
+				const model = modelAlias(props, 'modelValue');
+				<button onClick={() => (model.value = 'changed')}>{String(model.value)}</button>
+			}
+		</div>
+	},
+	{ props: ['modelValue'], emits: ['update:modelValue'] },
+);
+
+function AliasedModelHost() @{
+	<AliasedModelChild
+		modelValue={model_value.value}
+		onUpdate:modelValue={(value: string) => (model_value.value = value)}
+	/>
+}
+
+// A function of the module's own that only shares a name with one doesn't
+// keep the branch out of its scope: its statements run once per mount.
+
+const local_h = { runs: 0 };
+const count = ref(0);
+
+function h_of_own(value: number) {
+	return value * 2;
+}
+
+function LocalH() @{
+	<div class="owner-local-h">
+		@if (on.value) {
+			const factory = { h: h_of_own };
+			const doubled = factory.h(count.value);
+			local_h.runs++;
+			<b>{String(doubled)}</b>
+		}
+	</div>
+}
+
 async function mount(component: unknown) {
 	const warnings: string[] = [];
 	const app = createVaporApp(component as Parameters<typeof createVaporApp>[0]);
@@ -440,6 +531,51 @@ describe('tsrx-vue a branch that calls a composable acting on its component', ()
 	});
 
 	it.each([
+		['an aliased useAttrs', AliasedAttrsHost, '.owner-aliased-attrs b', 'hello'],
+		[
+			'useSlots destructured from Vue',
+			DestructuredSlotsHost,
+			'.owner-destructured-slots b',
+			'default',
+		],
+		[
+			'a function of its own that calls useAttrs',
+			WrappedAttrsHost,
+			'.owner-wrapped-attrs b',
+			'hello',
+		],
+	] as const)('reads its component through %s', async (_name, host, selector, text) => {
+		const { app, warnings } = await mount(host);
+		expect(container.querySelector(selector)?.textContent).toBe(text);
+		expect(warnings).toEqual([]);
+		app.unmount();
+	});
+
+	it('reads and updates its component’s model with an aliased useModel', async () => {
+		const { app, warnings } = await mount(AliasedModelHost);
+		const button = container.querySelector('.owner-aliased-model button') as HTMLElement;
+		expect(button.textContent).toBe('initial');
+		button.click();
+		await flush();
+		expect(model_value.value).toBe('changed');
+		expect(warnings).toEqual([]);
+		app.unmount();
+	});
+
+	it('runs a branch that calls a member named h once per mount', async () => {
+		local_h.runs = 0;
+		count.value = 1;
+		const { app } = await mount(LocalH);
+		expect(container.querySelector('.owner-local-h b')?.textContent).toBe('2');
+		count.value = 2;
+		await flush();
+		// In a scope, a value the statements compute keeps its value at mount.
+		expect(local_h.runs).toBe(1);
+		expect(container.querySelector('.owner-local-h b')?.textContent).toBe('2');
+		app.unmount();
+	});
+
+	it.each([
 		['useHost', 'x-tsrx-scope-host', HostElement],
 		['useShadowRoot', 'x-tsrx-scope-shadow-root', ShadowRootElement],
 	] as const)('reads its custom element with %s', async (_name, tag, element_class) => {
@@ -472,6 +608,18 @@ const hydrated = [
 		ModelHost,
 		'<div class="owner-model"><!--[--><button>initial</button><!--]--></div>',
 		'initial',
+	],
+	[
+		'an aliased useAttrs',
+		AliasedAttrsHost,
+		'<div class="owner-aliased-attrs" title="hello"><!--[--><b>hello</b><!--]--></div>',
+		'hello',
+	],
+	[
+		'a function of its own that calls useAttrs',
+		WrappedAttrsHost,
+		'<div class="owner-wrapped-attrs" title="hello"><!--[--><b>hello</b><!--]--></div>',
+		'hello',
 	],
 ] as const;
 

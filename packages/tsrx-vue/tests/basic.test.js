@@ -4855,6 +4855,233 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(code).toMatch(/\{props\.on\s*\? \(\(\) => \{/);
 	});
 
+	// What the module declares around the branches below: owner functions under
+	// other names, functions of its own that call them, and look-alikes.
+	const owner_module = `import * as Vue from 'vue';
+		import { useAttrs, useSlots as slotsAlias, onMounted } from 'vue';
+		import { useAttrs as attrs, getCurrentInstance as instance } from 'vue';
+		import { inject as useHost } from 'vue';
+		import { defineVaporComponent, useProps as vaporProps, h } from 'vue-jsx-vapor';
+		import { useAttrs as autoAttrs } from '#imports';
+		import { helper } from './helper';
+		const { useSlots: destructured } = Vue;
+		const { ref: plainRef } = Vue;
+		const stored = useAttrs;
+		const bound = useAttrs.bind(null);
+		let assigned = () => ({});
+		assigned = useAttrs;
+		const holder: { attrs?: unknown } = {};
+		holder.attrs = useAttrs;
+		function useField() { return useAttrs(); }
+		const useArrow = () => useSlots();
+		function useOuter() { return useField(); }
+		function useLater() { return useHoisted(); }
+		const api = { attrs: () => useAttrs() };
+		const fns = [useAttrs];
+		function ping(n: number): unknown { return n > 0 ? pong(n - 1) : useAttrs(); }
+		function pong(n: number): unknown { return ping(n); }
+		function renderSlot() { return <slot />; }
+		class Controller { attrs = useAttrs(); }
+		const double = (value: number) => value * 2;
+		const factory = { h: () => 1, createComponent: () => 2 };
+		const currentInstance = 1;
+		function walk(n: number): number { return n > 0 ? walk(n - 1) : 0; }
+		function Card() @{ const a = useAttrs(); <i>{String(a.title)}</i> }
+		function useTheme() { return Vue.inject('theme'); }
+		const Model = defineVaporComponent((props: { modelValue?: string }) => @{
+			const model = Vue.useModel(props, 'modelValue');
+			<i>{String(model.value)}</i>
+		});`;
+	const owner_module_end = `function useHoisted() { return useSlots(); }`;
+
+	it.each([
+		['an aliased import', 'attrs()'],
+		["vue-jsx-vapor's useProps aliased", 'vaporProps()'],
+		['getCurrentInstance aliased', 'instance()'],
+		['an alias imported from another module', 'autoAttrs()'],
+		["a renamed destructure of Vue's namespace", 'destructured()'],
+		[
+			'a renamed destructure in the branch',
+			'(() => { const { useAttrs: own } = Vue; return own(); })()',
+		],
+		['a stored owner function', 'stored()'],
+		['a bound owner function', 'bound()'],
+		['a reassigned binding', 'assigned()'],
+		['a property assigned an owner function', '(holder.attrs as any)()'],
+		['useAttrs.call', 'useAttrs.call(null)'],
+		['an owner function in an array', '[useAttrs][0]()'],
+		['an array of owner functions', 'fns[0]()'],
+		['a function of the module that calls one', 'useField()'],
+		['an arrow function of the module that calls one', 'useArrow()'],
+		['a function that calls such a function', 'useOuter()'],
+		['a function declared after the component', 'useLater()'],
+		['two functions that call each other', 'pong(1)'],
+		['a method that calls one', 'api.attrs()'],
+		['a function handed to a call', '[1].map(useField)'],
+		['a function that renders a <slot>', 'renderSlot()'],
+		['a class whose field calls one', 'new Controller()'],
+		['a function of the branch that calls one', '(() => attrs())()'],
+		[
+			'the binding of a for…of',
+			'(() => { let last: unknown; for (const own of fns) last = own(); return last; })()',
+		],
+	])(
+		'keeps the shared lowering for a branch that reaches an owner call through %s',
+		(_name, call) => {
+			// \`reads_owner\` resolves the name through the module's bindings.
+			const { code } = compile(
+				`${owner_module}
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const value = ${call};
+						<b>{String(value)}</b>
+					}
+				</div>
+			}
+			${owner_module_end}`,
+				'App.tsrx',
+			);
+
+			expect(code).not.toContain('<__TsrxScope ');
+			expect(code).toMatch(/\{props\.on\s*\? \(\(\) => \{/);
+		},
+	);
+
+	it.each([
+		['a binding of the branch named h', '(() => { const h = double; return h(1); })()', ''],
+		["a function of Vue's imported under an owner function's name", "useHost('theme')", ''],
+		['a component made by defineVaporComponent, handed to a call', 'String(Model)', ''],
+		[
+			'a local binding that shadows an owner function',
+			'((h: (n: number) => number) => h(1))(double)',
+			'',
+		],
+		['a member named h', 'factory.h()', ''],
+		['a member named createComponent', 'factory.createComponent()', ''],
+		['a prop named useModel', '(props as any).useModel?.()', ''],
+		['a binding named currentInstance', 'currentInstance + 1', ''],
+		['a prop named currentInstance', '(props as any).currentInstance', ''],
+		['h only in an event handler', '1', " onClick={() => h('i')}"],
+		['a function that calls one, as an event handler', '1', ' onClick={useField}'],
+		["a plain member of Vue's namespace", 'Vue.ref(0)', ''],
+		["a plain function destructured from Vue's namespace", 'plainRef(0)', ''],
+		['a recursive function', 'walk(2)', ''],
+		['a function that calls one, only read', 'typeof useField', ''],
+		['a component read as a value', 'props.on ? Card : null', ''],
+		['a function that calls inject', 'useTheme()', ''],
+		['an import from another module', 'helper()', ''],
+		['the type of currentInstance', 'null as typeof currentInstance | null', ''],
+	])('renders a branch that reads %s through TsrxScope', (_name, call, attributes) => {
+		const { code } = compile(
+			`${owner_module}
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const value = ${call};
+						<b${attributes}>{String(value)}</b>
+					}
+				</div>
+			}
+			${owner_module_end}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<__TsrxScope v-if={props.on} ');
+	});
+
+	it('keeps the shared lowering for each branch that reaches an owner call through a cycle', () => {
+		// Working out \`first\` meets it again in \`second\`, which counts as
+		// plain only until \`first\` comes out as an owner call.
+		const { code } = compile(
+			`import { useAttrs } from 'vue';
+			function first(n: number): unknown { return n > 0 ? second(n - 1) : useAttrs(); }
+			function second(n: number): unknown { return first(n); }
+			export function App(props: { on: boolean; off: boolean }) @{
+				<div>
+					@if (props.on) {
+						const value = first(1);
+						<b>{String(value)}</b>
+					}
+					@if (props.off) {
+						const value = second(1);
+						<i>{String(value)}</i>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('<__TsrxScope ');
+	});
+
+	it('keeps the shared lowering for a case or a row branch that calls an aliased useAttrs', () => {
+		const { code } = compile(
+			`import { useAttrs as attrs } from 'vue';
+			export function App(props: { items: { id: string; on: boolean }[]; kind: number }) @{
+				<div>
+					<ul>
+						@for (const item of props.items; key item.id) {
+							@if (item.on) {
+								const own = attrs();
+								<li>{String(own.title)}</li>
+							}
+						}
+					</ul>
+					<p>
+						@switch (props.kind) {
+							@case 1: {
+								const own = attrs();
+								<b>{String(own.title)}</b>
+							}
+							@default: {
+								<i>{'other'}</i>
+							}
+						}
+					</p>
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('<__TsrxScope ');
+		expect(code).not.toContain('_$_case');
+		expect(code).toMatch(/\{item\.value\.on\s*\? \(\(\) => \{/);
+	});
+
+	it('renders a case or a row branch that calls a local h through TsrxScope', () => {
+		const { code } = compile(
+			`const h = (value: string) => value + '!';
+			export function App(props: { items: { id: string; on: boolean }[]; kind: number }) @{
+				<div>
+					<ul>
+						@for (const item of props.items; key item.id) {
+							@if (item.on) {
+								const label = h(item.id);
+								<li>{label}</li>
+							}
+						}
+					</ul>
+					<p>
+						@switch (props.kind) {
+							@case 1: {
+								const label = h('one');
+								<b>{label}</b>
+							}
+							@default: {
+								<i>{'other'}</i>
+							}
+						}
+					</p>
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code.match(/<__TsrxScope /g)).toHaveLength(2);
+		expect(code).toContain('_$_case');
+	});
+
 	it("leaves no trace of a branch's @switch lowering that it drops for a <slot>", () => {
 		// The branch element's \`@switch\` lowers first; the \`<slot>\` then keeps
 		// the branch, and its \`@switch\`, as before.
