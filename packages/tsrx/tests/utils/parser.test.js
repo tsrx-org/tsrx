@@ -10954,11 +10954,26 @@ describe('literal `<` in markup text', () => {
 		}
 	});
 
-	// After a directive's block, outside a container, the token after the
+	it('keeps the text before a `/>` inside an expression container', () => {
+		// The `x` was dropped: the run was read again from the `/`.
+		const span = findElement(`function App() @{ <Foo p={<span>x/><b /></span>} /> }`, 'span');
+
+		expect(span.children.map((child) => child.type)).toEqual(['JSXText', 'JSXElement']);
+		expect(child(span, 0, 'JSXText').value).toBe('x/>');
+	});
+
+	// After a directive's block outside a container, and after a code block
+	// with statements that follows one inside a container, the token after the
 	// `}` was read as code, so `< b />` there was an element. It is text, as
 	// after any other child: only a `<` right before a name starts a tag.
 	it('reads a `<` that cannot start a tag as text right after a directive or a code block', () => {
-		for (const before of ['@if (c) {<i />}', '@if (c) {<i />}@{}', '@{}', '<i />']) {
+		for (const before of [
+			'@if (c) {<i />}',
+			'@if (c) {<i />}@{}',
+			'@if (c) {<i />}@{ foo(); }',
+			'@{}',
+			'<i />',
+		]) {
 			for (const text of ['< b />', '<3', '<\tb />']) {
 				for (const source of [
 					`function App() @{\n  <div><span>${before}${text}</span></div>\n}`,
