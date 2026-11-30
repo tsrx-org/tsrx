@@ -4958,6 +4958,10 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		let readLater: any = () => null;
 		readLater! = attrs;
 		const passThrough = (fn: any) => fn;
+		const currentInstanceLike = () => 0;
+		const exposedAlias = currentInstanceLike;
+		Object.defineProperty(exposedAlias, 'title', { get() { return attrs().title; } });
+		const wrappedModel = { get title() { return 1; }, set title(value: number) { attrs(); } };
 		function passBlock(fn: any) { if (fn) { return fn; } return 0; }
 		const unaryModel = { get title() { return 'ready'; }, set title(value: unknown) { attrs(); } };
 		const labels = { get title() { return attrs().title; } };
@@ -5088,6 +5092,18 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'(() => { const h = passThrough; return h((props as any).read)(); })()',
 		],
 		[
+			"typeof a member of Vue's namespace with a computed key that calls one",
+			'typeof (Vue as any)[attrs().title]',
+		],
+		[
+			'a function named currentInstance given a getter through an alias',
+			'(() => { const currentInstance = currentInstanceLike; const copy = currentInstance; return (copy as any).title; })()',
+		],
+		[
+			'a setter written through an assertion',
+			'(() => { (wrappedModel.title as any) = 2; return 1; })()',
+		],
+		[
 			'a local h whose body returns its argument',
 			'(() => { const h = passBlock; return h((props as any).read)(); })()',
 		],
@@ -5180,6 +5196,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['a function whose parameter is named h', 'doubleHeight(2)', ''],
 		['a getter whose setter calls one, read', 'field.title', ''],
 		['a getter whose setter calls one, read under !', '!unaryModel.title', ''],
+		['a getter whose setter calls one, read under as', 'unaryModel.title as string', ''],
 		["typeof a member of Vue's namespace", 'typeof Vue.useHost', ''],
 		[
 			'a parameter named currentInstance that is never read',
@@ -5371,6 +5388,45 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		);
 
 		expect(code).not.toContain('<__TsrxScope ');
+	});
+
+	it("keeps the shared lowering for a template helper's parameter named like an owner function", () => {
+		// Only a component's first parameter is its props: a helper's can be
+		// Vue's useAttrs.
+		const { code } = compile(
+			`import { useAttrs } from 'vue';
+			function renderCell(useAttrs: any) @{
+				<div>
+					@if (true) {
+						const value = useAttrs().title;
+						<b>{value}</b>
+					}
+				</div>
+			}
+			export function App() @{
+				<main>{renderCell(useAttrs)}</main>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('<__TsrxScope ');
+	});
+
+	it("renders a branch that reads currentInstance of a component's props through TsrxScope", () => {
+		const { code } = compile(
+			`import { defineVaporComponent } from 'vue-jsx-vapor';
+			export const App = defineVaporComponent((props: any) => @{
+				<div>
+					@if (props.on) {
+						const value = props.currentInstance;
+						<b>{value}</b>
+					}
+				</div>
+			});`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<__TsrxScope v-if={props.on} ');
 	});
 
 	it("renders a branch that reads a plain member of Vue's namespace imported as h through TsrxScope", () => {

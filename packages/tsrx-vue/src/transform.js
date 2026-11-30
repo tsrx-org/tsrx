@@ -2602,6 +2602,26 @@ function reads_owner(node, parent) {
 			if (accessor_reads_owner(object, name, 'get')) return true;
 		}
 	}
+	// Writing a member runs its setter (and, compound, its getter), wherever
+	// the write puts it.
+	if (
+		value.type === 'AssignmentExpression' ||
+		value.type === 'ForOfStatement' ||
+		value.type === 'ForInStatement'
+	) {
+		const plain = value.type !== 'AssignmentExpression' || value.operator === '=';
+		for (const { member, plain: set } of written_members(value.left, plain)) {
+			if (
+				accessor_reads_owner(
+					/** @type {AST.Expression} */ (member.object),
+					member_name(member),
+					set ? 'set' : null,
+				)
+			) {
+				return true;
+			}
+		}
+	}
 	// Spreading an object copies every member, running its getters.
 	if (
 		value.type === 'SpreadElement' &&
@@ -2611,14 +2631,19 @@ function reads_owner(node, parent) {
 		return true;
 	}
 	// `typeof useAttrs` reads no more than the function.
-	if (
-		value.type === 'UnaryExpression' &&
-		value.operator === 'typeof' &&
-		(value.argument.type === 'Identifier' ||
-			(value.argument.type === 'MemberExpression' &&
-				value_kind(/** @type {AST.Expression} */ (value.argument.object)) === 'namespace'))
-	) {
-		return false;
+	if (value.type === 'UnaryExpression' && value.operator === 'typeof') {
+		const argument = value.argument;
+		if (argument.type === 'Identifier') return false;
+		if (
+			argument.type === 'MemberExpression' &&
+			value_kind(/** @type {AST.Expression} */ (argument.object)) === 'namespace'
+		) {
+			// The object and a computed key still run.
+			return (
+				reads_owner(argument.object, argument) ||
+				(argument.computed && reads_owner(argument.property, argument))
+			);
+		}
 	}
 	// Constructing a class runs the class it extends.
 	if (
@@ -2849,9 +2874,10 @@ function visibly_plain(binding) {
  * add) or handing it to a call.
  *
  * @param {{ node: AST.Identifier, path: AST.Node[] }} reference
+ * @param {Set<Binding>} [seen] aliases already being checked
  * @returns {boolean}
  */
-function used_whole(reference) {
+function used_whole(reference, seen = new Set()) {
 	const { user, child } = user_of(reference.node, reference.path, reference.path.length - 1);
 	switch (user?.type) {
 		case 'CallExpression':
@@ -2865,9 +2891,18 @@ function used_whole(reference) {
 			return true;
 		case 'UnaryExpression':
 			return user.operator !== 'delete';
-		// Another binding of it, which is checked the same way.
-		case 'VariableDeclarator':
-			return user.init === child && user.id.type === 'Identifier';
+		// Another binding of it, whose own uses are checked the same way.
+		case 'VariableDeclarator': {
+			if (user.init !== child || user.id.type !== 'Identifier') return false;
+			const alias = resolve_reference(user.id);
+			if (!alias) return false;
+			if (seen.has(alias)) return true;
+			seen.add(alias);
+			return alias.references.every(
+				(use) =>
+					use.node === alias.node || (assigned_kind(use) === undefined && used_whole(use, seen)),
+			);
+		}
 		default:
 			return false;
 	}
@@ -3065,9 +3100,9 @@ function binding_kind(binding) {
 			// template function's first, its props. A default adds what it gives.
 			const fn = /** @type {AST.Function | undefined} */ (scope_node(binding.scope));
 			kind = 'unknown';
+			const component = !!fn && is_component_function(fn, binding);
 			for (const [index, param] of (fn?.params ?? []).entries()) {
-				const props =
-					index === 0 && /** @type {{ type: string }} */ (fn?.body)?.type === 'JSXCodeBlock';
+				const props = index === 0 && component;
 				const found = pattern_kind(
 					/** @type {AST.Pattern} */ (param),
 					binding.node,
@@ -3096,6 +3131,36 @@ function binding_kind(binding) {
 		}
 		return kind;
 	});
+}
+
+/**
+ * Whether `fn`, whose parameter `binding` declares, is a component with a
+ * template body: a function named with a capital, one bound to such a name,
+ * or one handed to `defineVaporComponent` or `defineComponent`. A template
+ * helper of another name is an ordinary function, whose first parameter can
+ * be anything.
+ *
+ * @param {AST.Function} fn
+ * @param {Binding} binding
+ * @returns {boolean}
+ */
+function is_component_function(fn, binding) {
+	if (/** @type {{ type: string }} */ (fn.body).type !== 'JSXCodeBlock') return false;
+	const id = /** @type {{ id?: AST.Identifier | null }} */ (fn).id;
+	if (id) return /^[A-Z]/.test(id.name);
+	const declaration = binding.references.find(({ node }) => node === binding.node);
+	const path = declaration?.path ?? [];
+	const at = path.lastIndexOf(fn);
+	if (at < 1) return false;
+	const { user, child } = user_of(fn, path, at - 1);
+	if (user?.type === 'VariableDeclarator') {
+		return user.init === child && user.id.type === 'Identifier' && /^[A-Z]/.test(user.id.name);
+	}
+	if (user?.type === 'CallExpression' && user.arguments[0] === child) {
+		const name = callee_name(user.callee);
+		return name === 'defineVaporComponent' || name === 'defineComponent';
+	}
+	return false;
 }
 
 /**
@@ -3632,23 +3697,46 @@ function accessor_use(member, parent) {
 	if (user?.type === 'AssignmentExpression' && user.left === member) {
 		return user.operator === '=' ? 'set' : null;
 	}
-	// An update, `delete`, or a place that may be a destructuring target, under
-	// a wrapper or in a pattern (`({ a: model.title } = …)`).
 	if (
-		!user ||
-		user.type === 'UpdateExpression' ||
-		(user.type === 'UnaryExpression' && user.operator === 'delete') ||
-		user.type === 'Property' ||
-		user.type === 'ArrayPattern' ||
-		user.type === 'RestElement' ||
-		user.type === 'AssignmentPattern' ||
-		user.type === 'ForOfStatement' ||
-		user.type === 'ForInStatement' ||
-		wraps(user, member)
+		user?.type === 'UpdateExpression' ||
+		(user?.type === 'UnaryExpression' && user.operator === 'delete')
 	) {
 		return null;
 	}
 	return 'get';
+}
+
+/**
+ * The members an assignment or a `for…in`/`for…of` head writes, past `!`,
+ * `as` and parentheses and through a destructuring pattern
+ * (`({ a: model.title } = …)`), each with whether the write is `=` (a setter
+ * runs) or compound (the getter runs too).
+ *
+ * @param {AST.Node} target
+ * @param {boolean} plain
+ * @returns {Array<{ member: AST.MemberExpression, plain: boolean }>}
+ */
+function written_members(target, plain) {
+	const node = /** @type {AST.Node} */ (target);
+	if (wraps(node, /** @type {{ expression?: AST.Node }} */ (node).expression ?? node)) {
+		return written_members(/** @type {{ expression: AST.Node }} */ (node).expression, plain);
+	}
+	switch (node.type) {
+		case 'MemberExpression':
+			return [{ member: node, plain }];
+		case 'ObjectPattern':
+			return node.properties.flatMap((property) =>
+				written_members(property.type === 'Property' ? property.value : property, plain),
+			);
+		case 'ArrayPattern':
+			return node.elements.flatMap((element) => (element ? written_members(element, plain) : []));
+		case 'RestElement':
+			return written_members(node.argument, plain);
+		case 'AssignmentPattern':
+			return written_members(node.left, plain);
+		default:
+			return [];
+	}
 }
 
 /**
