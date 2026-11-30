@@ -4970,6 +4970,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		const writeOnly: any = { get title() { return attrs().title; }, set title(value: unknown) {} };
 		class ShadowBase { static get title() { return attrs().title; } }
 		const instanceTagged: any = () => 0;
+		class ClassDefaults { static theme = 'light'; static get title() { return attrs().title; } }
 		class Shadowing extends ShadowBase { static get title() { return 'local'; } }
 		function passBlock(fn: any) { if (fn) { return fn; } return 0; }
 		const unaryModel = { get title() { return 'ready'; }, set title(value: unknown) { attrs(); } };
@@ -5123,6 +5124,10 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		],
 		['a prop named currentInstance, called', '(props as any).currentInstance()'],
 		[
+			'a member of a literal named currentInstance (its prototype can have a getter)',
+			'(() => { const currentInstance = 1; return (currentInstance as any).title; })()',
+		],
+		[
 			'a function named currentInstance handed to a tag',
 			'(() => { const currentInstance = instanceTagged; return ((globalThis as any).pass`${currentInstance}` as any).title; })()',
 		],
@@ -5226,7 +5231,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['a binding of the branch named h', '(() => { const h = double; return h(1); })()', ''],
 		['a binding named currentInstance', 'currentInstance + 1', ''],
 		['a prop named currentInstance', "(props as any).currentInstance + ''", ''],
-		['a literal named currentInstance, read whole', 'currentInstance', ''],
 		['a getter deleted', 'delete deletable.title', ''],
 		['a getter deleted through an assertion', 'delete deletable.title!', ''],
 		[
@@ -5240,6 +5244,12 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'',
 		],
 		["a static getter hiding its base class's", 'Shadowing.title', ''],
+		['a class with a static getter, spread', '({ ...ClassDefaults } as any).theme', ''],
+		[
+			'a class with a static getter, copied by a rest element',
+			'(() => { const { ...rest } = ClassDefaults as any; return rest.theme; })()',
+			'',
+		],
 		['a function that calls one, as an event handler', '1', ' onClick={useField}'],
 		["a plain member of Vue's namespace", 'Vue.ref(0)', ''],
 		["a plain function destructured from Vue's namespace", 'plainRef(0)', ''],

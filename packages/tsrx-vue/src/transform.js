@@ -2600,7 +2600,13 @@ function reads_owner(node, parent) {
 			// A computed key can be any member; a rest element copies every other.
 			const name = property.type === 'Property' ? property_key(property) : null;
 			if (name === 'currentInstance') return true;
-			if (accessor_reads_owner(object, name, 'get')) return true;
+			if (
+				property.type === 'RestElement'
+					? copy_reads_owner(object)
+					: accessor_reads_owner(object, name, 'get')
+			) {
+				return true;
+			}
 		}
 	}
 	// Writing a member runs its setter (and, compound or updated, its getter),
@@ -2640,7 +2646,7 @@ function reads_owner(node, parent) {
 	if (
 		value.type === 'SpreadElement' &&
 		/** @type {{ type?: string }} */ (parent)?.type === 'ObjectExpression' &&
-		accessor_reads_owner(value.argument, null, 'get')
+		copy_reads_owner(value.argument)
 	) {
 		return true;
 	}
@@ -2812,22 +2818,13 @@ function visibly_plain(binding) {
 	let plain;
 	try {
 		plain = (() => {
-			// A primitive has no members of its own to add a getter to, so it can
-			// be used any way; anything else only called, computed with or named
-			// again.
-			const primitive =
-				(binding.declaration_kind === 'const' || binding.declaration_kind === 'let') &&
-				find_declarators(binding).every(
-					({ declarator, declared }) =>
-						declarator.id === declared.node &&
-						!!declarator.init &&
-						primitive_literal(unwrap_expression(declarator.init)),
-				);
+			// Only called, computed with or named again: a member of even a
+			// primitive reads its prototype, where a getter can be defined.
 			if (
 				binding.references.some(
 					(reference) =>
 						assigned_kind(reference) !== undefined ||
-						(!primitive && reference.node !== binding.node && !used_whole(reference)),
+						(reference.node !== binding.node && !used_whole(reference)),
 				)
 			) {
 				return false;
@@ -3737,6 +3734,28 @@ function literal_accessor(object, name, use = null, depth = 0) {
 				: [],
 		);
 	});
+}
+
+/**
+ * Whether copying the own enumerable members of `object` (a spread, a rest
+ * element) runs a getter that reads the owner: an object literal's getters
+ * are enumerable; a class's static ones aren't, unless something else is
+ * assigned to its binding.
+ *
+ * @param {AST.Node} object
+ * @returns {boolean}
+ */
+function copy_reads_owner(object) {
+	const node = unwrap_expression(object);
+	const binding = node.type === 'Identifier' ? resolve_reference(node) : undefined;
+	const initial = binding?.initial ? unwrap_expression(binding.initial) : null;
+	if (
+		(initial?.type === 'ClassDeclaration' || initial?.type === 'ClassExpression') &&
+		binding?.references.every((reference) => assigned_kind(reference) === undefined)
+	) {
+		return false;
+	}
+	return accessor_reads_owner(object, null, 'get');
 }
 
 /**
