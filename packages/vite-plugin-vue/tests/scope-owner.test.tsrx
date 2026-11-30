@@ -374,8 +374,8 @@ function h_of_own(value: number) {
 function LocalH() @{
 	<div class="owner-local-h">
 		@if (on.value) {
-			const factory = { h: h_of_own };
-			const doubled = factory.h(count.value);
+			const h = h_of_own;
+			const doubled = h(count.value);
 			local_h.runs++;
 			<b>{String(doubled)}</b>
 		}
@@ -562,7 +562,7 @@ describe('tsrx-vue a branch that calls a composable acting on its component', ()
 		app.unmount();
 	});
 
-	it('runs a branch that calls a member named h once per mount', async () => {
+	it('runs a branch that calls a local h once per mount', async () => {
 		local_h.runs = 0;
 		count.value = 1;
 		const { app } = await mount(LocalH);

@@ -270,8 +270,7 @@ export function transform(ast, source, filename, options, analysis) {
 				analysis,
 				references: null,
 				kinds: new Map(),
-				provisional: new Map(),
-				reached: new Set(),
+				steps: 0,
 				active: [],
 				cycle: Infinity,
 			}
@@ -2383,7 +2382,7 @@ function renders_in_scope(block) {
 		last?.type === 'ReturnStatement' &&
 		last.argument?.type === 'JSXElement' &&
 		!suspends(block) &&
-		!reads_owner(block)
+		!branch_reads_owner(block)
 	);
 }
 
@@ -2443,9 +2442,10 @@ const OWNER_CALLS = new Set([
 ]);
 
 /**
- * Modules that export what `OWNER_CALLS` names. A name imported from one of
- * them that isn't on the list is a plain value, and a namespace or default
- * import of one is Vue's namespace (`import * as Vue from 'vue'`).
+ * Modules that export what `OWNER_CALLS` names. A name on the list imported
+ * from one of them is an owner function under any local name, any other
+ * name is a plain value, and a namespace or default import of one is Vue's
+ * namespace (`import * as Vue from 'vue'`).
  */
 const OWNER_SOURCES = new Set([
 	'vue',
@@ -2458,11 +2458,11 @@ const OWNER_SOURCES = new Set([
 
 /**
  * What a binding or an expression's value holds, for `reads_owner`:
- * - `'owner'`: a function from `OWNER_CALLS` that the module imports (under
- *   any name) or takes from Vue's namespace, stored, bound or destructured, or
- *   Vue's `currentInstance`. Any read of it counts (`attrs()`,
- *   `useAttrs.call(null)`, `[useAttrs][0]()`); a call of it returns a plain
- *   value.
+ * - `'owner'`: a function from `OWNER_CALLS` that the module imports from Vue
+ *   (under any name) or takes from Vue's namespace, stored, bound or
+ *   destructured, or Vue's `currentInstance`. Any read of it counts
+ *   (`attrs()`, `useAttrs.call(null)`, `[useAttrs][0]()`); a call of it
+ *   returns a plain value.
  * - `'wrapper'`: what may run code that reads the owner when it's called: a
  *   function or class of the module's own whose code does, an object, array
  *   or call result that may hold one of these or an owner function, and a
@@ -2475,12 +2475,11 @@ const OWNER_SOURCES = new Set([
  *   `currentInstance` are owner functions, the rest plain values.
  * - `'unknown'`: what the compiler can't see: a global, an import from another
  *   module, a parameter, what a function returns.
- * - `'props'`: a template function's first parameter: the parent's values, so
+ * - `'props'`: a template function's first parameter, the parent's values:
  *   `props.currentInstance` is plain, while a member named like an owner
  *   function may be one the parent passed.
  * - `null`: a plain value, such as a function of the module's own that reads
- *   nothing of the owner (a local `h`). A member of an object literal is its
- *   own property's value when nothing can change it (`sealed_object`).
+ *   nothing of the owner (a local `h`).
  *
  * @typedef {'owner' | 'wrapper' | 'namespace' | 'unknown' | 'props' | null} OwnerKind
  */
@@ -2494,11 +2493,9 @@ const OWNER_SOURCES = new Set([
  *   analysis: OwnerAnalysis,
  *   references: Map<string, Binding | null> | null,
  *   kinds: Map<object, OwnerKind>,
- *   provisional: Map<object, { kind: OwnerKind, cycle: number }>,
- *   reached: Set<object>,
+ *   steps: number,
  *   active: object[],
  *   cycle: number,
- *   sealed?: Map<Binding, AST.ObjectExpression | null>,
  *   scope_nodes?: Map<ScopeInterface, AST.Node>,
  *   declarators?: Map<object, Map<string, Array<{ declarator: AST.VariableDeclarator, scope: ScopeInterface, declared: Binding }>>>,
  * }} OwnerResolver
@@ -2520,11 +2517,11 @@ let owner_resolver = null;
  * stored or bound one, and a function, getter or class of the module's own
  * whose code reads one (followed through the functions it calls) all count. A
  * binding of the module's own that only shares one of these names (a local
- * `h`), `props.currentInstance` and an own property of a `const` object
- * literal that nothing can change (`factory.h()`) don't. What can't be seen
- * counts by name, as before: a global, which an auto-import fills in, a
- * parameter, an import from another module, and any other member named like
- * one (`api.useAttrs()`, `props.useModel()`). A function literal given to a
+ * `h`) and `props.currentInstance` don't. What can't be seen counts by name,
+ * as before: a global, which an auto-import fills in, a parameter, an import
+ * from another module, what a function returns, and any member named like one
+ * (`factory.h()`, `api.useAttrs()`, `props.useModel()`): proving an object's
+ * member isn't Vue's isn't sound in JavaScript. A function literal given to a
  * host element's `on…` attribute runs on a DOM event, after the branch has
  * rendered, so it doesn't count; a component's `on…` prop may run while the
  * branch renders (`VaporTransition`'s hooks do), so it does.
@@ -2571,8 +2568,11 @@ function reads_owner(node, parent) {
 		if (name === 'currentInstance') {
 			// Vue's `currentInstance` is read as the branch renders.
 			const object = value_kind(value.object);
-			if (object !== null && object !== 'props') return true;
-		} else if (name !== null && accessor_reads_owner(value.object, name)) {
+			if (object !== 'props') return true;
+		} else if (
+			member_kind(value_kind(value.object), name) === 'owner' ||
+			(name !== null && accessor_reads_owner(value.object, name))
+		) {
 			return true;
 		}
 	}
@@ -2809,7 +2809,6 @@ function binding_kind(binding) {
 					/** @type {AST.Pattern} */ (param),
 					binding.node,
 					props ? 'props' : 'unknown',
-					null,
 				);
 				if (found !== undefined) kind = found;
 			}
@@ -2824,7 +2823,6 @@ function binding_kind(binding) {
 					/** @type {AST.Pattern} */ (declarator.id),
 					declared.node,
 					init ? value_kind(init) : loop_item_kind(scope, declarator),
-					init,
 				);
 				kind = union_kind(kind, found ?? null);
 			}
@@ -2891,7 +2889,6 @@ function assigned_kind(reference) {
 					/** @type {AST.Pattern} */ (user.left),
 					reference.node,
 					value_kind(user.right),
-					unwrap_expression(user.right),
 				);
 			}
 			return ['||=', '&&=', '??='].includes(user.operator) ? value_kind(user.right) : null;
@@ -2902,7 +2899,6 @@ function assigned_kind(reference) {
 				/** @type {AST.Pattern} */ (user.left),
 				reference.node,
 				user.type === 'ForOfStatement' ? member_kind(value_kind(user.right), null) : null,
-				null,
 			);
 		}
 		const in_pattern =
@@ -3014,54 +3010,46 @@ function import_kind(declaration, local) {
 	if (specifier.type === 'ImportSpecifier') {
 		if (specifier.importKind === 'type') return null;
 		const imported = imported_name(specifier);
-		if (imported !== undefined && is_owner_name(imported)) return 'owner';
-		return from_vue ? null : 'unknown';
+		if (!from_vue) return 'unknown';
+		return imported !== undefined && is_owner_name(imported) ? 'owner' : null;
 	}
 	return from_vue ? 'namespace' : 'unknown';
 }
 
 /**
  * What the binding `target` gets when `pattern` takes apart a value that
- * holds `kind`; `undefined` when `pattern` doesn't declare `target`. `source`
- * is the value's expression, when it's known, so a destructure of a sealed
- * object literal (`sealed_object`) takes its properties' own values.
+ * holds `kind`; `undefined` when `pattern` doesn't declare `target`.
  *
  * @param {AST.Pattern} pattern
  * @param {AST.Identifier} target
  * @param {OwnerKind} kind
- * @param {AST.Node | null} source
  * @returns {OwnerKind | undefined}
  */
-function pattern_kind(pattern, target, kind, source) {
+function pattern_kind(pattern, target, kind) {
 	switch (pattern.type) {
 		case 'Identifier':
 			return pattern === target ? kind : undefined;
 		case 'AssignmentPattern':
-			return pattern_kind(pattern.left, target, union_kind(kind, value_kind(pattern.right)), null);
+			return pattern_kind(pattern.left, target, union_kind(kind, value_kind(pattern.right)));
 		case 'RestElement':
-			return pattern_kind(pattern.argument, target, kind, null);
+			return pattern_kind(pattern.argument, target, kind);
 		case 'ArrayPattern':
 			for (const element of pattern.elements) {
-				const found = element
-					? pattern_kind(element, target, member_kind(kind, null), null)
-					: undefined;
+				const found = element ? pattern_kind(element, target, member_kind(kind, null)) : undefined;
 				if (found !== undefined) return found;
 			}
 			return undefined;
 		case 'ObjectPattern':
 			for (const property of pattern.properties) {
 				if (property.type === 'RestElement') {
-					const found = pattern_kind(property.argument, target, kind, null);
+					const found = pattern_kind(property.argument, target, kind);
 					if (found !== undefined) return found;
 					continue;
 				}
-				const key = property_key(property);
-				const own = source && key !== null ? own_property(source, key) : undefined;
 				const found = pattern_kind(
 					property.value,
 					target,
-					own !== undefined ? value_kind(own) : member_kind(kind, key),
-					own ?? null,
+					member_kind(kind, property_key(property)),
 				);
 				if (found !== undefined) return found;
 			}
@@ -3152,24 +3140,19 @@ function value_kind(expression) {
 			// A name that can't be seen, spelled like an owner function, may be one.
 			return kind === 'unknown' && OWNER_CALLS.has(node.name) ? 'wrapper' : kind;
 		}
-		case 'MemberExpression': {
-			const name = member_name(node);
-			const own = name === null ? undefined : own_property(node.object, name);
-			if (own !== undefined) return value_kind(own);
-			// What a getter returns can't be seen.
-			if (name !== null && literal_accessor(node.object, name).length) return 'unknown';
-			return member_kind(value_kind(/** @type {AST.Expression} */ (node.object)), name);
-		}
+		case 'MemberExpression':
+			return member_kind(
+				value_kind(/** @type {AST.Expression} */ (node.object)),
+				member_name(node),
+			);
 		case 'ArrowFunctionExpression':
 		case 'FunctionExpression':
 		case 'ClassExpression':
 			return runs_owner(node) ? 'wrapper' : null;
-		case 'NewExpression': {
+		case 'NewExpression':
 			// An instance of a class whose code reads the owner: its methods
 			// and getters may, so reading the instance counts.
-			const kind = call_kind(node);
-			return kind === 'wrapper' && calls_value(node.callee) ? 'owner' : kind;
-		}
+			return calls_value(node.callee) ? 'owner' : call_kind(node);
 		case 'CallExpression':
 		case 'TaggedTemplateExpression':
 			return call_kind(node);
@@ -3222,8 +3205,8 @@ function value_kind(expression) {
 /**
  * What a call, `new` or tagged template returns: a function an owner function
  * or a wrapper is bound to (`.bind`), a plain value from an owner function,
- * possibly a wrapper from a wrapper or from anything an owner function, a
- * wrapper or Vue's namespace is handed to, and otherwise what can't be seen.
+ * possibly a wrapper from anything an owner function, a wrapper or Vue's
+ * namespace is handed to, and otherwise what can't be seen.
  *
  * @param {AST.CallExpression | AST.NewExpression | AST.TaggedTemplateExpression} node
  * @returns {OwnerKind}
@@ -3238,7 +3221,7 @@ function call_kind(node) {
 	}
 	const called = value_kind(callee);
 	/** @type {OwnerKind} */
-	let kind = called === 'owner' ? null : called === 'wrapper' ? 'wrapper' : 'unknown';
+	let kind = called === 'owner' ? null : 'unknown';
 	const args = node.type === 'TaggedTemplateExpression' ? node.quasi.expressions : node.arguments;
 	for (const arg of args) {
 		const held = value_kind(arg.type === 'SpreadElement' ? arg.argument : arg);
@@ -3248,191 +3231,8 @@ function call_kind(node) {
 }
 
 /**
- * The `const` object literal `binding` holds, when nothing can change its own
- * properties: it isn't exported; its keys are written out, with no spread;
- * no property is a method or a function that can reach it as `this`; and
- * every reference reads one of its own properties (`factory.h()`), or
- * destructures its own properties, without writing to them. A getter or a
- * setter of its prototype runs only for a name it doesn't have.
- *
- * @param {Binding} binding
- * @returns {AST.ObjectExpression | null}
- */
-function sealed_object(binding) {
-	const resolver = /** @type {OwnerResolver} */ (owner_resolver);
-	resolver.sealed ??= new Map();
-	const known = resolver.sealed.get(binding);
-	if (known !== undefined) return known;
-	/** @type {AST.ObjectExpression | null} */
-	let sealed = null;
-	const [entry] = binding.declaration_kind === 'const' ? find_declarators(binding) : [];
-	const init = entry?.declarator.id === binding.node && entry.declarator.init;
-	const object = init ? unwrap_expression(init) : null;
-	if (object?.type === 'ObjectExpression') {
-		/** @type {Set<string>} */
-		const own = new Set();
-		const plain = object.properties.every((property) => {
-			if (property.type !== 'Property') return false;
-			const key = property_key(property);
-			if (key === null || !cannot_reach_this(property.value)) return false;
-			own.add(key);
-			return true;
-		});
-		const kept =
-			plain &&
-			binding.references.every(({ node, path }) => {
-				if (node === binding.node) {
-					return !path.some(
-						(ancestor) =>
-							ancestor.type === 'ExportNamedDeclaration' ||
-							ancestor.type === 'ExportDefaultDeclaration',
-					);
-				}
-				const parent = path.at(-1);
-				if (parent?.type === 'MemberExpression' && parent.object === node) {
-					const name = member_name(parent);
-					return name !== null && own.has(name) && !is_written(parent, path, path.length - 2);
-				}
-				return (
-					parent?.type === 'VariableDeclarator' &&
-					parent.init === node &&
-					parent.id.type === 'ObjectPattern' &&
-					parent.id.properties.every((property) => {
-						if (property.type !== 'Property') return false;
-						const key = property_key(property);
-						return key !== null && own.has(key);
-					})
-				);
-			});
-		if (kept) sealed = object;
-	}
-	resolver.sealed.set(binding, sealed);
-	return sealed;
-}
-
-/**
- * Whether `member`, whose ancestors are `path` up to `index`, is written to:
- * assigned, updated, deleted, the head of a `for…in`/`for…of` or part of a
- * destructuring assignment's target.
- *
- * @param {AST.MemberExpression} member
- * @param {AST.Node[]} path
- * @param {number} index
- * @returns {boolean}
- */
-function is_written(member, path, index) {
-	const { user, child, index: at } = user_of(member, path, index);
-	switch (user?.type) {
-		case 'AssignmentExpression':
-			return user.left === child;
-		case 'UpdateExpression':
-			return true;
-		case 'UnaryExpression':
-			return user.operator === 'delete';
-		case 'ForOfStatement':
-		case 'ForInStatement':
-			return user.left === child;
-		case 'ArrayPattern':
-		case 'RestElement':
-			return true;
-		case 'AssignmentPattern':
-			return user.left === child;
-		case 'Property':
-			return path[at - 1]?.type === 'ObjectPattern';
-		default:
-			return false;
-	}
-}
-
-/**
- * Whether an object literal's property `value` can't reach the object as
- * `this`: a value that isn't a function, an arrow function, a function that
- * doesn't read `this`, written in place or bound to a name the module
- * declares that way, or one of Vue's.
- *
- * @param {AST.Node} value
- * @returns {boolean}
- */
-function cannot_reach_this(value) {
-	const node = unwrap_expression(value);
-	switch (node.type) {
-		case 'ArrowFunctionExpression':
-		case 'Literal':
-		case 'TemplateLiteral':
-		case 'ObjectExpression':
-		case 'ArrayExpression':
-		case 'JSXElement':
-		case 'JSXFragment':
-		case 'BinaryExpression':
-		case 'UnaryExpression':
-		case 'UpdateExpression':
-			return true;
-		case 'FunctionExpression':
-			return !contains_this(node);
-		case 'Identifier': {
-			const binding = resolve_reference(node);
-			if (!binding) return false;
-			// Vue's own functions don't read `this`.
-			if (binding.declaration_kind === 'import') {
-				const source = /** @type {AST.ImportDeclaration} */ (binding.initial).source;
-				return source.type === 'Literal' && OWNER_SOURCES.has(String(source.value));
-			}
-			if (binding.initial?.type === 'FunctionDeclaration') return !contains_this(binding.initial);
-			const declared =
-				binding.declaration_kind === 'const' ? find_declarators(binding)[0] : undefined;
-			const init = declared?.declarator.id === binding.node ? declared.declarator.init : null;
-			const fn = init ? unwrap_expression(init) : null;
-			return (
-				fn?.type === 'ArrowFunctionExpression' ||
-				(fn?.type === 'FunctionExpression' && !contains_this(fn))
-			);
-		}
-		default:
-			return false;
-	}
-}
-
-/**
- * Whether `node` has a `this` anywhere in it.
- *
- * @param {unknown} node
- * @returns {boolean}
- */
-function contains_this(node) {
-	if (Array.isArray(node)) return node.some(contains_this);
-	if (!node || typeof node !== 'object') return false;
-	if (/** @type {AST.Node} */ (node).type === 'ThisExpression') return true;
-	return Object.entries(node).some(
-		([key, child]) => key !== 'loc' && key !== 'metadata' && contains_this(child),
-	);
-}
-
-/**
- * The value of the own property `name` of a sealed object literal
- * (`sealed_object`) that `object` reads; `undefined` otherwise, and for a
- * getter.
- *
- * @param {AST.Node} object
- * @param {string} name
- * @returns {AST.Expression | undefined}
- */
-function own_property(object, name) {
-	const node = unwrap_expression(object);
-	const binding = node.type === 'Identifier' ? resolve_reference(node) : undefined;
-	const sealed = binding ? sealed_object(binding) : null;
-	/** @type {AST.Expression | undefined} */
-	let value;
-	for (const property of sealed?.properties ?? []) {
-		if (property.type === 'Property' && property_key(property) === name) {
-			value = property.kind === 'init' ? /** @type {AST.Expression} */ (property.value) : undefined;
-		}
-	}
-	return value;
-}
-
-/**
  * The getters and setters for `name` of the `const` object literal that
- * `object` reads, sealed or not.
+ * `object` reads.
  *
  * @param {AST.Node} object
  * @param {string} name
@@ -3499,9 +3299,10 @@ function runs_owner(fn) {
 /**
  * `compute()` for `key`, once per compile. Where a function or a binding
  * reaches itself again (a recursive function, two that call each other), the
- * inner reach counts as plain. A result that relied on that is kept only until
- * the outer one is worked out, unless nothing could raise it (`'owner'`), and
- * is dropped if the outer one comes out otherwise.
+ * inner reach counts as plain, and a result that relied on an outer one still
+ * being worked out isn't kept: it's worked out again when it's asked for.
+ * Past `MAX_OWNER_STEPS` in one branch, the branch counts as reading the
+ * owner (`branch_reads_owner`).
  *
  * @param {object} key
  * @param {() => OwnerKind} compute
@@ -3511,17 +3312,12 @@ function remember(key, compute) {
 	const resolver = owner_resolver;
 	if (!resolver) return compute();
 	if (resolver.kinds.has(key)) return /** @type {OwnerKind} */ (resolver.kinds.get(key));
-	const provisional = resolver.provisional.get(key);
-	if (provisional) {
-		resolver.cycle = Math.min(resolver.cycle, provisional.cycle);
-		return provisional.kind;
-	}
 	const at = resolver.active.indexOf(key);
 	if (at !== -1) {
 		resolver.cycle = Math.min(resolver.cycle, at);
-		resolver.reached.add(key);
 		return null;
 	}
+	if (++resolver.steps > MAX_OWNER_STEPS) throw TOO_MANY_STEPS;
 	const outer_cycle = resolver.cycle;
 	resolver.cycle = Infinity;
 	const depth = resolver.active.push(key) - 1;
@@ -3532,16 +3328,35 @@ function remember(key, compute) {
 	} finally {
 		resolver.active.pop();
 	}
-	// What took this one as plain while it was worked out is stale unless it is.
-	if (resolver.reached.delete(key) && kind !== null) resolver.provisional.clear();
-	if (kind !== 'owner' && resolver.cycle < depth) {
-		resolver.provisional.set(key, { kind, cycle: resolver.cycle });
-	} else {
-		resolver.kinds.set(key, kind);
-	}
+	if (kind === 'owner' || resolver.cycle >= depth) resolver.kinds.set(key, kind);
 	resolver.cycle = Math.min(outer_cycle, resolver.cycle < depth ? resolver.cycle : Infinity);
-	if (depth === 0) resolver.provisional.clear();
 	return kind;
+}
+
+/** How many bindings and functions one branch may work out (`remember`). */
+const MAX_OWNER_STEPS = 10000;
+const TOO_MANY_STEPS = Symbol('too many steps');
+
+/**
+ * `reads_owner` for a branch or case, which counts as reading the owner when
+ * working it out would take too long.
+ *
+ * @param {unknown} node
+ * @returns {boolean}
+ */
+function branch_reads_owner(node) {
+	const resolver = owner_resolver;
+	if (resolver) {
+		resolver.steps = 0;
+		resolver.active.length = 0;
+		resolver.cycle = Infinity;
+	}
+	try {
+		return reads_owner(node);
+	} catch (error) {
+		if (error === TOO_MANY_STEPS) return true;
+		throw error;
+	}
 }
 
 /**
@@ -4569,7 +4384,7 @@ function scope_branch_switches(element, transform_context) {
 					})
 				);
 	}
-	if (reads_owner(branch)) {
+	if (branch_reads_owner(branch)) {
 		transform_context.needs_scope = recorded.needs_scope;
 		transform_context.needs_vapor_computed = recorded.needs_vapor_computed;
 		if (recorded.switches === undefined) switch_counts.delete(transform_context);

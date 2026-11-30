@@ -4862,7 +4862,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		import { useAttrs as attrs, getCurrentInstance as instance } from 'vue';
 		import { inject as useHost } from 'vue';
 		import { defineVaporComponent, useProps as vaporProps, h } from 'vue-jsx-vapor';
-		import { useAttrs as autoAttrs } from '#imports';
 		import { helper } from './helper';
 		const { useSlots: destructured } = Vue;
 		const { ref: plainRef } = Vue;
@@ -4942,7 +4941,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['an aliased import', 'attrs()'],
 		["vue-jsx-vapor's useProps aliased", 'vaporProps()'],
 		['getCurrentInstance aliased', 'instance()'],
-		['an alias imported from another module', 'autoAttrs()'],
 		["a renamed destructure of Vue's namespace", 'destructured()'],
 		[
 			'a renamed destructure in the branch',
@@ -4985,7 +4983,13 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		['a getter that calls one', 'getterApi.attrs'],
 		['a class getter that calls one', 'getterController.attrs'],
 		['a class whose base class calls one', 'new ChildController()'],
-		// A prop is the parent's value, which can be Vue's \`useModel\`.
+		// A member named like one may be one, as before: the object's members
+		// can't be proven plain, and a prop is the parent's value, which can be
+		// Vue's \`useModel\`.
+		['a member named h', 'factory.h()'],
+		['a member named createComponent', 'factory.createComponent()'],
+		['a plain method beside an owner function', 'nowApi.now()'],
+		['a member named h, destructured', 'twice(2)'],
 		['a prop named useModel', '(props as any).useModel?.()'],
 		['a prop named h', '(props as any).h()'],
 		// Writes the seal check can't miss.
@@ -5035,8 +5039,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 	it.each([
 		['a binding of the branch named h', '(() => { const h = double; return h(1); })()', ''],
 		["a function of Vue's imported under an owner function's name", "useHost('theme')", ''],
-		['a member named h', 'factory.h()', ''],
-		['a member named createComponent', 'factory.createComponent()', ''],
 		['a binding named currentInstance', 'currentInstance + 1', ''],
 		['a prop named currentInstance', '(props as any).currentInstance', ''],
 		['h only in an event handler', '1', " onClick={() => h('i')}"],
@@ -5044,10 +5046,8 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		["a plain member of Vue's namespace", 'Vue.ref(0)', ''],
 		["a plain function destructured from Vue's namespace", 'plainRef(0)', ''],
 		['a recursive function', 'walk(2)', ''],
-		['a plain method beside an owner function', 'nowApi.now()', ''],
 		['typeof an owner function', 'typeof useAttrs', ''],
 		['a plain member read named h', 'rect.h', ''],
-		['a plain function destructured from a sealed object', 'twice(2)', ''],
 		['a function that calls one, only read', 'typeof useField', ''],
 		['a component read as a value', 'props.on ? Card : null', ''],
 		['a component handed to a call', 'String(Card)', ''],
@@ -5167,25 +5167,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		);
 
 		expect(code).not.toContain('<__TsrxScope ');
-	});
-
-	it('renders a branch that reads what a getter returned in setup through TsrxScope', () => {
-		const { code } = compile(
-			`import { useAttrs } from 'vue';
-			const api = { get title() { return String(useAttrs().title); } };
-			export function App(props: { on: boolean }) @{
-				const title = api.title;
-				<div>
-					@if (props.on) {
-						const label = String(title) + '!';
-						<b>{label}</b>
-					}
-				</div>
-			}`,
-			'App.tsrx',
-		);
-
-		expect(code).toContain('<__TsrxScope v-if={props.on} ');
 	});
 
 	it("keeps the shared lowering for a component's on… hook that calls an owner function", () => {
