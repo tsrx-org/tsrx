@@ -5505,6 +5505,29 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(code).toMatch(/\{item\.value\.on\s*\? \(\(\) => \{/);
 	});
 
+	it("keeps the shared lowering for a row branch that calls the row's item, an owner function", () => {
+		// The row's item comes from the items: an array of owner functions.
+		const { code } = compile(
+			`import { useAttrs as attrs, useSlots as slots } from 'vue';
+			const readers = [attrs, slots];
+			export function App(props: { on: boolean }) @{
+				<ul>
+					@for (const read of readers) {
+						<li>
+							@if (props.on) {
+								const own = read();
+								<b>{String(own)}</b>
+							}
+						</li>
+					}
+				</ul>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('<__TsrxScope ');
+	});
+
 	it("leaves no trace of a branch's @switch lowering that it drops for a <slot>", () => {
 		// The branch element's \`@switch\` lowers first; the \`<slot>\` then keeps
 		// the branch, and its \`@switch\`, as before.

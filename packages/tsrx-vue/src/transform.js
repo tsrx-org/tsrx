@@ -2537,9 +2537,6 @@ function reads_owner(node, parent) {
 		const opening = /** @type {ESTreeJSX.JSXOpeningElement} */ (/** @type {unknown} */ (value));
 		const tag = opening.name.type === 'JSXIdentifier' ? opening.name.name : null;
 		if (tag === 'slot') return true;
-		if (tag !== null && /^[a-z]/.test(tag) && tag !== 'component' && tag !== 'template') {
-			return opening.attributes.some((attribute) => reads_owner(attribute, opening));
-		}
 	}
 	if (value.type === 'JSXAttribute') {
 		const attribute = /** @type {ESTreeJSX.JSXAttribute} */ (/** @type {unknown} */ (value));
