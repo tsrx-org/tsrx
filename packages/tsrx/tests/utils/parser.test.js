@@ -2271,15 +2271,20 @@ abc
 
 	describe('a directive inside elements nested in an expression container (#1548)', () => {
 		// The directive dropped the children contexts of the elements around it
-		// from the tokenizer's stack and put one back, so past the first element
-		// each closing tag popped one context too many: from the container's `{`
-		// down, and the rest of the container read in the host's opening tag.
+		// from the tokenizer's stack and put one back (none outside a container),
+		// so past the first element each closing tag popped one context too many:
+		// from the container's `{` down, and the rest of the container read in the
+		// host's opening tag.
 		const directives = [
 			'@for (const x of xs; key x) {<i />}',
 			'@if (k) {<i />} @else {<u />}',
 			'@switch (k) { @case 1: {<i />} @default: {<u />} }',
 			'@try {<i />} @catch (e) {<u />}',
+			'@for (const x of xs) {<i />} @empty {<u />}',
+			'@try {<i />} @pending {<p />} @catch (e) {<u />}',
 			't1 <s />{y}@if (k) {<i />}@for (const x of xs; key x) {<i />} t2 {y}',
+			'@if (k) {<b><b>@for (const x of xs; key x) {<i />}</b></b>}',
+			'@for (const y of [<b><b>@if (j) {<i />}</b></b>]; key y) {<i />}',
 		];
 		/**
 		 * @param {number} depth
@@ -2347,22 +2352,24 @@ abc
 
 		it('reads what follows the elements in the container as code', () => {
 			const element = nest(3, '@if (k) {<i />}');
-			const values = [
-				`c ? ${element} : null`,
-				`c ? (${element}) : null`,
-				`(c ? ${element} : null)`,
-				`(c ? ${element} : null) as any`,
-				`c ? d ? ${element} : null : null`,
-				`() => c ? ${element} : null`,
-				`{ a: c ? ${element} : null, b: 1 / 2 }`,
-				`f(c ? ${element} : null, 1 / 2)`,
-				`\`\${c ? ${element} : null} / \${1 / 2}\``,
-				`c && ${element}`,
-				element,
+			const attributes = [
+				`p={c ? ${element} : null}`,
+				`p={c ? (${element}) : null}`,
+				`p={(c ? ${element} : null)}`,
+				`p={(c ? ${element} : null) as any}`,
+				`p={c ? d ? ${element} : null : null}`,
+				`p={() => c ? ${element} : null}`,
+				`p={{ a: c ? ${element} : null, b: 1 / 2 }}`,
+				`p={f(c ? ${element} : null, 1 / 2)}`,
+				`p={\`\${c ? ${element} : null} / \${1 / 2}\`}`,
+				`p={c && ${element}}`,
+				`p={${element}}`,
+				`p={@if (k) {${element}}}`,
+				`p=${element}`,
 			];
 			for (const host of ['Foo', 'div']) {
-				for (const value of values) {
-					const source = `function App() @{\n  <${host} p={${value}} q={1}>{c ? ${element} : null}</${host}>\n}`;
+				for (const attribute of attributes) {
+					const source = `function App() @{\n  <${host} ${attribute} q={1}>{c ? ${element} : null}</${host}>\n}`;
 					const parsed = findElement(source, host);
 					const names = parsed.openingElement.attributes.map((attribute) =>
 						attribute.type === 'JSXAttribute' ? attribute.name.name : attribute.type,
