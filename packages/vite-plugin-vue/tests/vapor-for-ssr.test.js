@@ -678,6 +678,19 @@ function IifeBox(props: { children?: any }) @{
 	<Sink>{(() => <p>{props.children}</p>)()}</Sink>
 }
 
+function LogicalBox(props: { children?: any }) @{
+	<Sink>{true && <p>{props.children}</p>}</Sink>
+}
+
+function ArrayBox(props: { children?: any }) @{
+	<Sink>{[<p>{props.children}</p>]}</Sink>
+}
+
+function Shadowed(props: { children?: any }) @{
+	const undefined = 'wrong';
+	<div class="box">{props.children}</div>
+}
+
 export function Nested() @{
 	<Box name={'n' + k.value}>
 		<button class="kid" onClick={() => k.value++}>{'k=' + k.value}</button>
@@ -739,6 +752,30 @@ export function Iife() @{
 
 export function EmptyWithProp() @{
 	<Box name="n" children={'prop'}>{null}</Box>
+}
+
+export function Logical() @{
+	<LogicalBox>
+		<b>{'kid'}</b>
+	</LogicalBox>
+}
+
+export function ArrayChild() @{
+	<ArrayBox>
+		<b>{'kid'}</b>
+	</ArrayBox>
+}
+
+export function ShadowedEmpty() @{
+	<Shadowed>{null}</Shadowed>
+}
+
+export function ArrayText() @{
+	<Box name="n" children={[1, k.value]} />
+}
+
+export function BigText() @{
+	<Box name="n" children={BigInt(7) + BigInt(k.value)} />
 }`,
 };
 
@@ -1155,6 +1192,11 @@ describe('[vue] the children a component renders, on the server', () => {
 			'AroundText',
 			'Iife',
 			'EmptyWithProp',
+			'Logical',
+			'ArrayChild',
+			'ShadowedEmpty',
+			'ArrayText',
+			'BigText',
 		]) {
 			const app = createSSRApp(shapes[shape]);
 			app.config.warnHandler = (message) => {
@@ -1183,6 +1225,16 @@ describe('[vue] the children a component renders, on the server', () => {
 			Iife: '<article><!--[--><p><!--[--><b>kid</b><!--]--></p><!--]--></article>',
 			// Nested children win over the prop even when they render nothing.
 			EmptyWithProp: '<div class="box"><span>head</span><!--(--><!----><!--)-->n</div>',
+			// So does JSX in an expression there, which vue-jsx-vapor renders as
+			// a root of its own.
+			Logical: '<article><!--[--><p><!--[--><b>kid</b><!--]--></p><!--]--></article>',
+			ArrayChild:
+				'<article><!--[--><!--[--><p><!--[--><b>kid</b><!--]--></p><!--]--><!--]--></article>',
+			// The fallback's test can't be shadowed.
+			ShadowedEmpty: '<div class="box"><!--(--><!----><!--)--></div>',
+			// Text, from an array or a bigint too, is one text node.
+			ArrayText: '<div class="box"><span>head</span><!--(-->10<!--)-->n</div>',
+			BigText: '<div class="box"><span>head</span><!--(-->7<!--)-->n</div>',
 		});
 		expect(warnings).toEqual([]);
 	});

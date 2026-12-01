@@ -553,14 +553,12 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 			'const Card = defineVaporComponent(function Card(props: { title: string; children?: JSX.Element }) {\n\tconst _$_Card_slots = _$_useSlots();',
 		);
 		expect(code).toContain(
-			'<slot>{_$_children_prop(_$_Card_slots.default ? undefined : props.children)}</slot>',
+			'<slot>{_$_children_prop(_$_Card_slots.default ? void 0 : props.children)}</slot>',
 		);
-		expect(code).toContain(
-			'<slot>{_$_children_prop(_$_Box_slots.default ? undefined : kids)}</slot>',
-		);
+		expect(code).toContain('<slot>{_$_children_prop(_$_Box_slots.default ? void 0 : kids)}</slot>');
 		expect(code).toContain('const { children } = props;');
 		expect(code).toContain(
-			'<aside><slot>{_$_children_prop(_$_Panel_slots.default ? undefined : children)}</slot></aside>',
+			'<aside><slot>{_$_children_prop(_$_Panel_slots.default ? void 0 : children)}</slot></aside>',
 		);
 		expect(code.match(/_\$_useSlots\(\)/g)).toHaveLength(3);
 	});
@@ -574,7 +572,7 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		);
 
 		expect(code).toContain(
-			'{_$_Maybe_slots.default ?? props.children\n\t\t\t? <p><slot>{_$_children_prop(_$_Maybe_slots.default ? undefined : props.children)}</slot></p>',
+			'{_$_Maybe_slots.default ?? props.children\n\t\t\t? <p><slot>{_$_children_prop(_$_Maybe_slots.default ? void 0 : props.children)}</slot></p>',
 		);
 		expect(code).toContain("{!(_$_Maybe_slots.default ?? props.children) && 'empty'}");
 	});
@@ -593,7 +591,7 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 
 		expect(code).toContain('(_$_Maybe_slots.default ?? props.children) != null');
 		expect(code).toContain(
-			'<p><slot>{_$_children_prop(_$_Maybe_slots.default ? undefined : props.children)}</slot></p>',
+			'<p><slot>{_$_children_prop(_$_Maybe_slots.default ? void 0 : props.children)}</slot></p>',
 		);
 		expect(code).toContain('Boolean(_$_Maybe_slots.default ?? props.children)');
 		expect(code).toContain('undefined === (_$_Maybe_slots.default ?? props.children)');
@@ -608,7 +606,7 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		);
 
 		expect(code).toContain(
-			'<div><slot>{_$_children_prop(_$_Card_slots.default ? undefined : children === void 0 ? <i /> : children)}</slot></div>',
+			'<div><slot>{_$_children_prop(_$_Card_slots.default ? void 0 : children === void 0 ? <i /> : children)}</slot></div>',
 		);
 	});
 
@@ -624,7 +622,7 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		// Like the destructuring default, it replaces only `undefined`, so an
 		// explicit `children={null}` stays `null`.
 		expect(code).toContain(
-			"<p><slot>{_$_children_prop(_$_Card_slots.default ? undefined : children === void 0 ? 'none' : children)}</slot></p>",
+			"<p><slot>{_$_children_prop(_$_Card_slots.default ? void 0 : children === void 0 ? 'none' : children)}</slot></p>",
 		);
 	});
 
@@ -642,7 +640,7 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		// The outer read is in another component's function, which renders as
 		// that component: a slot outlet there would render its slot.
 		expect(code).toContain(
-			'<span><slot>{_$_children_prop(_$_Inner_slots.default ? undefined : p.children)}</slot>{_$_Outer_slots.default?.() ?? props.children}</span>',
+			'<span><slot>{_$_children_prop(_$_Inner_slots.default ? void 0 : p.children)}</slot>{_$_Outer_slots.default?.() ?? props.children}</span>',
 		);
 	});
 
@@ -681,7 +679,7 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 			}`;
 		const { code } = compile(source, 'App.tsrx');
 		const outlet =
-			'<slot>{_$_children_prop(_$_Card_slots.default ? undefined : props.children)}</slot>';
+			'<slot>{_$_children_prop(_$_Card_slots.default ? void 0 : props.children)}</slot>';
 		const read = '{_$_Card_slots.default?.() ?? props.children}';
 
 		// The component's own output, an expression child, an IIFE branch, a
@@ -753,18 +751,42 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 
 		// A case's scope, made by the @switch lowering after the outlet.
 		expect(flat(code)).toContain(
-			flat(`return <p title={label}><slot>{_$_children_prop(_$_CaseBox_slots.default ? undefined : p.children)}</slot></p>;
+			flat(`return <p title={label}><slot>{_$_children_prop(_$_CaseBox_slots.default ? void 0 : p.children)}</slot></p>;
 			})} v-slots={_$_CaseBox_slots} />`),
 		);
 		// The outlet doesn't stop a branch element's @switch from lowering.
 		expect(code).toContain(
-			'<slot>{_$_children_prop(_$_BranchBox_slots.default ? undefined : p.children)}</slot></p><i v-else-if=',
+			'<slot>{_$_children_prop(_$_BranchBox_slots.default ? void 0 : p.children)}</slot></p><i v-else-if=',
 		);
 		expect(code).toContain('} v-slots={_$_BranchBox_slots} />');
 		// A function in another component's children runs, on the server, as
 		// that component.
 		expect(code).toContain(
 			'<Sink>{(() => <p>{_$_IifeBox_slots.default?.() ?? p.children}</p>)()}</Sink>',
+		);
+	});
+
+	it("keeps JSX in an expression in another component's children on the old form", () => {
+		const { code } = compile(
+			`function Sink() @{
+				<article><slot /></article>
+			}
+			function Card(p: { children?: any; on: boolean }) @{
+				<Sink>
+					{p.on && <p>{p.children}</p>}
+					{[<i>{p.children}</i>]}
+					<b>{p.children}</b>
+				</Sink>
+			}`,
+			'App.tsrx',
+		);
+
+		// vue-jsx-vapor renders JSX in an expression as a root of its own,
+		// which on the server reads the slots as Sink.
+		expect(code).toContain('<p>{_$_Card_slots.default?.() ?? p.children}</p>');
+		expect(code).toContain('<i>{_$_Card_slots.default?.() ?? p.children}</i>');
+		expect(code).toContain(
+			'<b><slot>{_$_children_prop(_$_Card_slots.default ? void 0 : p.children)}</slot></b>',
 		);
 	});
 
@@ -795,12 +817,12 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		expect(code).toContain("import type { useSlots } from 'vue';");
 		expect(code).toContain('delete props.children;');
 		expect(code).toContain(
-			'<slot>{_$_children_prop(_$_Card_slots.default ? undefined : props.children)}</slot>{__slots.default()}',
+			'<slot>{_$_children_prop(_$_Card_slots.default ? void 0 : props.children)}</slot>{__slots.default()}',
 		);
 		expect(code).toContain('} catch(children) {\n\t\tconsole.log(children);');
 		expect(code).toContain('for (const children of [1]) console.log(children);');
 		expect(code).toContain(
-			'<i><slot>{_$_children_prop(_$_Other_slots.default ? undefined : children)}</slot></i>',
+			'<i><slot>{_$_children_prop(_$_Other_slots.default ? void 0 : children)}</slot></i>',
 		);
 	});
 

@@ -1720,7 +1720,7 @@ function read_children_from_default_slot(fn, name, ctx) {
 
 /**
  * A child `{props.children}` (or `{children}`) as a slot outlet,
- * `<slot>{_$_children_prop(_$_Card_slots.default ? undefined : props.children)}</slot>`,
+ * `<slot>{_$_children_prop(_$_Card_slots.default ? void 0 : props.children)}</slot>`,
  * or `null` where the read isn't a child of an element or fragment, or where
  * the outlet might not render this component's slot (`renders_own_slot`).
  *
@@ -1781,7 +1781,7 @@ function children_slot_outlet(container, path, state) {
 							CHILDREN_PROP_INTERNAL_NAME,
 							b.conditional(
 								b.member(clone_identifier(state.slots_id), 'default'),
-								b.id('undefined'),
+								b.unary('void', b.literal(0)),
 								prop,
 							),
 						),
@@ -1829,9 +1829,9 @@ function children_outlet_slots(element) {
  * client. That is this component in its own output, in an immediately called
  * function, in a `VaporFor` row (Vue runs a slot as the component that wrote
  * it), and in JSX given to another component as its children, but not in a
- * function inside those children: on the server it runs when that component
- * renders its slot, as that component, whose slot it rendered until the stack
- * overflowed. A `TsrxScope`'s content is this component's too, given its
+ * function or an expression inside those children: on the server it runs when
+ * that component renders its slot, as that component, whose slot it rendered
+ * until the stack overflowed. A `TsrxScope`'s content is this component's too, given its
  * slots (`give_scopes_component_slots`). Inside any other function, or JSX in
  * an attribute, the outlet could render another component's slot: on the
  * server a `@try` body's read another component's slots, and a `v-slots`
@@ -1861,6 +1861,10 @@ function renders_own_slot(path) {
 			in_children = true;
 			continue;
 		}
+		// vue-jsx-vapor renders JSX in an expression as a root of its own,
+		// which reads the slots where it runs: in another component's
+		// children, as that component, on the server.
+		if (in_children && node.type === 'JSXExpressionContainer') return false;
 		if (
 			node.type !== 'ArrowFunctionExpression' &&
 			node.type !== 'FunctionExpression' &&

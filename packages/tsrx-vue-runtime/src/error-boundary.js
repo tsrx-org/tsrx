@@ -1239,21 +1239,55 @@ let children_prop_templates = null;
 /**
  * What the `@tsrx/vue` compiler renders as the fallback of the slot outlet it
  * makes for `props.children`, when the caller passes the `children` prop
- * rather than nested children: `value` itself, except that on the client text
- * and nothing render through Vapor's `template`, which takes the node the
- * server rendered while hydrating. vue-jsx-vapor's `createNodes`, which
- * renders the outlet's fallback, makes new nodes instead, so hydrating the
- * server's text or `<!---->` reported a mismatch and dropped the text.
+ * rather than nested children. vue-jsx-vapor renders the fallback with
+ * `createNodes`, which makes new nodes where it should take the server's, so
+ * hydrating text or nothing there reported a mismatch and dropped the text.
+ * Text (a string, number, bigint or symbol, or an array of those, nested or
+ * with nothing in it, joined as the browser joins the server's adjacent text)
+ * is one text node from Vapor's `template`, and nothing (`null`, `undefined`,
+ * a boolean, an empty string or array) is a comment from it: `template` takes
+ * the server's node while hydrating. On the server the same values render as
+ * that text, or as nothing. Anything else is returned as it is.
  *
  * @param {unknown} value
  * @returns {unknown}
  */
 export function children_prop(value) {
-	if (typeof vapor.template !== 'function' || renders_on_server()) return value;
+	const text = children_text(value);
+	if (typeof vapor.template !== 'function' || renders_on_server()) {
+		return text === undefined ? value : text || null;
+	}
+	if (text === undefined) return value;
 	children_prop_templates ??= { text: vapor.template(' '), empty: vapor.template('<!---->') };
-	if (value == null || typeof value === 'boolean') return children_prop_templates.empty();
-	if (typeof value !== 'string' && typeof value !== 'number') return value;
+	if (!text) return children_prop_templates.empty();
 	const node = /** @type {Text} */ (children_prop_templates.text());
-	node.data = String(value);
+	node.data = text;
 	return node;
+}
+
+/**
+ * The text `value` renders as a child, `''` for nothing, or `undefined` when
+ * it renders anything else (a node, a block, an object).
+ *
+ * @param {unknown} value
+ * @returns {string | undefined}
+ */
+function children_text(value) {
+	if (value == null || typeof value === 'boolean') return '';
+	if (
+		typeof value === 'string' ||
+		typeof value === 'number' ||
+		typeof value === 'bigint' ||
+		typeof value === 'symbol'
+	) {
+		return String(value);
+	}
+	if (!Array.isArray(value)) return undefined;
+	let text = '';
+	for (const item of value) {
+		const part = children_text(item);
+		if (part === undefined) return undefined;
+		text += part;
+	}
+	return text;
 }
