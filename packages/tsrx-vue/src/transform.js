@@ -2471,7 +2471,6 @@ function is_owner_source(source) {
  *   analysis: OwnerAnalysis,
  *   references?: Map<string, Binding | null>,
  *   tainted?: Set<Binding>,
- *   namespaces?: Set<Binding>,
  * }} OwnerResolver
  */
 
@@ -2486,31 +2485,21 @@ let owner_resolver = null;
  * `currentInstance`. In a `TsrxScope` they would resolve against the scope,
  * which has none of these.
  *
- * Names count as before: a call, `new` or tagged template of anything named
- * in `OWNER_CALLS` (`h()` with a local `h`, `factory.h()`,
- * `props.useModel()`), and anything named `currentInstance`. On top of that,
- * a reference to a binding that holds owner code (`find_tainted`), a global
- * named like an owner function (an auto-import fills it in), and an owner
- * member of Vue's namespace (`Vue[key]`, `const { useAttrs: own } = Vue`)
- * count too.
+ * Names count as before (`by_name`). On top of that, a reference to a binding
+ * that holds owner code (`find_tainted`), a global named like an owner
+ * function (an auto-import fills it in), and an owner member of Vue's
+ * namespace (`Vue[key]`) count too.
  *
  * @param {unknown} node
- * @param {AST.Node} [parent]
  * @returns {boolean}
  */
-function reads_owner(node, parent) {
-	if (Array.isArray(node)) return node.some((child) => reads_owner(child, parent));
-	if (!node || typeof node !== 'object') return false;
-	const value = /** @type {AST.Node} */ (node);
-	if (by_name(value)) return true;
-	if (value.type === 'Identifier' && parent && reads_value(value, parent)) {
-		if (holds_owner(value) || is_bare_namespace(value, parent)) return true;
-	}
-	if (value.type === 'MemberExpression' && is_owner_member(value)) return true;
-	if (is_typeof_name(value)) return false;
-	return Object.entries(value).some(
-		([key, child]) => !NOT_OWNER_KEYS.has(key) && reads_owner(child, value),
-	);
+function reads_owner(node) {
+	// The branch's statements run in the scope, so a direct owner call there
+	// counts, as one in a function does.
+	const { bindings, owner } = mentions(/** @type {AST.Node} */ (node), true);
+	if (owner) return true;
+	const tainted = bindings.size ? find_tainted() : null;
+	return [...bindings].some((binding) => tainted?.has(binding));
 }
 
 /**
@@ -2565,52 +2554,6 @@ function renders_owner(node) {
 }
 
 /**
- * Whether `node` is `typeof name`, which reads no more than the binding
- * (`typeof currentInstance` still counts by name).
- *
- * @param {AST.Node} node
- * @returns {node is AST.UnaryExpression & { argument: AST.Identifier }}
- */
-function is_typeof_name(node) {
-	return (
-		node.type === 'UnaryExpression' &&
-		node.operator === 'typeof' &&
-		node.argument.type === 'Identifier' &&
-		node.argument.name !== 'currentInstance'
-	);
-}
-
-/**
- * Whether the binding `identifier` reads holds owner code (`find_tainted`),
- * or it's a global named like an owner function, which an auto-import fills
- * in. An identifier the transform made isn't in the analysis: its name
- * decides, as before.
- *
- * @param {AST.Identifier} identifier
- * @returns {boolean}
- */
-function holds_owner(identifier) {
-	const binding = resolve_reference(identifier);
-	if (binding === null) return is_owner_name(identifier.name);
-	return !!binding && find_tainted().tainted.has(binding);
-}
-
-/**
- * Whether `identifier` reads Vue's namespace other than as the object of a
- * member (`api = { Vue }`, `V = Vue`, `use(Vue)`): what it's handed to holds
- * its owner functions. A binding declared as one (`const V = Vue`) is one.
- *
- * @param {AST.Identifier} identifier
- * @param {AST.Node} parent
- * @returns {boolean}
- */
-function is_bare_namespace(identifier, parent) {
-	if (parent.type === 'MemberExpression' && parent.object === identifier) return false;
-	if (parent.type === 'VariableDeclarator' && parent.init === identifier) return false;
-	return is_namespace(identifier);
-}
-
-/**
  * Whether `member` reads an owner function of Vue's namespace: one on the
  * list, or any member, for a computed key.
  *
@@ -2624,116 +2567,71 @@ function is_owner_member(member) {
 }
 
 /**
- * Whether `node` reads Vue's namespace: a namespace or default import of a
- * module in `OWNER_SOURCES`, `import()` of one, or a binding declared as one.
+ * Whether `node` names a namespace or default import of a module in
+ * `OWNER_SOURCES` (`import * as Vue from 'vue'`).
  *
  * @param {AST.Node} node
  * @returns {boolean}
  */
 function is_namespace(node) {
-	let expression = unwrap_expression(node);
-	if (expression.type === 'AwaitExpression') expression = unwrap_expression(expression.argument);
-	if (expression.type === 'ImportExpression') {
-		return expression.source.type === 'Literal' && is_owner_source(expression.source.value);
-	}
-	if (expression.type !== 'Identifier') return false;
-	const binding = resolve_reference(expression);
-	return !!binding && find_tainted().namespaces.has(binding);
+	const expression = unwrap_expression(node);
+	const binding = expression.type === 'Identifier' ? resolve_reference(expression) : null;
+	return !!binding && import_kind(binding) === 'namespace';
 }
 
 /**
- * The module's bindings that hold owner code, worked out once per compile:
+ * The bindings that hold owner code, worked out once per compile:
  * - an owner function imported from a module in `OWNER_SOURCES` under any
- *   name, or destructured from Vue's namespace (an owner key, a computed
- *   key, or the rest);
- * - a binding something flows into (`flows_into`) that mentions one of
- *   these, a global named like an owner function, or an owner member of
- *   Vue's namespace: a declaration, an assignment, a loop head, a default, a
- *   write to a member of it, a method call on it, `Object.assign` or
- *   `Object.defineProperty` on it;
+ *   name, or taken out of Vue's namespace by an owner key, a computed key or
+ *   the rest (`const { useSlots: slots } = Vue`);
+ * - a binding something flows into (`flows_into`) that mentions one of these,
+ *   a global named like an owner function, an owner member of Vue's
+ *   namespace, or what main counts by name (`mentions`);
  * - a function or class whose code mentions one, except a component
- *   (`is_component`), which runs with an instance of its own;
- * and, both ways, a binding given another by name (`const alias = api`),
- * since they hold the same object. Each taint reaches what it flows into,
- * transitively, so recursion needs nothing special.
+ *   (`is_component`), which runs with an instance of its own.
+ * Each taint reaches what it flows into through a worklist, so recursion
+ * needs nothing special.
  *
- * @returns {{ tainted: Set<Binding>, namespaces: Set<Binding> }}
+ * @returns {Set<Binding>}
  */
 function find_tainted() {
-	const resolver = owner_resolver;
-	if (!resolver) return { tainted: new Set(), namespaces: new Set() };
-	if (resolver.tainted && resolver.namespaces) {
-		return { tainted: resolver.tainted, namespaces: resolver.namespaces };
-	}
+	const resolver = /** @type {OwnerResolver} */ (owner_resolver);
+	if (resolver.tainted) return resolver.tainted;
 	/** @type {Set<Binding>} */
 	const tainted = (resolver.tainted = new Set());
-	/** @type {Set<Binding>} */
-	const namespaces = (resolver.namespaces = new Set());
-	const bindings = [...resolver.analysis.scopes.values()].flatMap((scope) => [
-		...scope.declarations.values(),
-	]);
 	/** @type {Map<Binding, Set<Binding>>} what each binding's taint reaches */
 	const reaches = new Map();
 	/** @type {Binding[]} */
 	const queue = [];
 	/** @param {Binding} binding */
 	const taint = (binding) => {
-		if (tainted.has(binding)) return;
-		// A component runs with an instance of its own; Vue's namespace is only
-		// read from.
+		if (tainted.has(binding) || import_kind(binding) === 'namespace') return;
 		if (binding.initial && is_component(binding.initial, binding.node)) return;
-		if (namespaces.has(binding)) return;
 		tainted.add(binding);
 		queue.push(binding);
 	};
-	/**
-	 * @param {Binding} from
-	 * @param {Binding} to
-	 */
-	const reach = (from, to) => {
-		if (from === to) return;
-		let set = reaches.get(from);
-		if (!set) reaches.set(from, (set = new Set()));
-		set.add(to);
-	};
-	for (const binding of bindings) {
-		const kind = import_kind(binding);
-		if (kind === 'owner') taint(binding);
-		else if (kind === 'namespace') namespaces.add(binding);
-	}
-	// A constant given Vue's namespace is one too (`const V = Vue`).
-	for (let grew = true; grew;) {
-		grew = false;
-		for (const binding of bindings) {
-			if (namespaces.has(binding) || binding.declaration_kind === 'import') continue;
-			if (
-				binding.declaration_kind === 'const' &&
-				binding.initial &&
-				declared_whole(binding) &&
-				is_namespace(binding.initial)
-			) {
-				namespaces.add(binding);
-				grew = true;
+	/** @type {Map<AST.Node, ReturnType<typeof mentions>>} a value each binding of a pattern shares */
+	const found_in = new Map();
+	for (const scope of resolver.analysis.scopes.values()) {
+		for (const binding of scope.declarations.values()) {
+			if (import_kind(binding) === 'owner') taint(binding);
+			for (const { source, owner } of flows_into(binding)) {
+				let found = found_in.get(source);
+				if (!found) found_in.set(source, (found = mentions(source)));
+				if (owner || found.owner) taint(binding);
+				for (const other of found.bindings) {
+					if (other === binding) continue;
+					let set = reaches.get(other);
+					if (!set) reaches.set(other, (set = new Set()));
+					set.add(binding);
+				}
 			}
-		}
-	}
-	for (const binding of bindings) {
-		for (const { source, owner, shares, whole } of flows_into(binding)) {
-			const found = mentions(source);
-			if (owner || found.owner) taint(binding);
-			// Given Vue's namespace other than by a declaration (`V = Vue`).
-			if (whole && !namespaces.has(binding) && is_namespace(source)) taint(binding);
-			for (const other of found.bindings) reach(other, binding);
-			// Given another binding's object, or a part of it, it holds what that
-			// one does.
-			const alias = shares ? named_root(source) : null;
-			if (alias) reach(binding, alias);
 		}
 	}
 	while (queue.length) {
 		for (const next of reaches.get(/** @type {Binding} */ (queue.pop())) ?? []) taint(next);
 	}
-	return { tainted, namespaces };
+	return tainted;
 }
 
 /**
@@ -2765,25 +2663,21 @@ function import_kind(binding) {
 
 /**
  * What can flow into `binding`, from each place it's declared or written:
- * the value a declaration, an assignment or a loop head gives it, with the
- * pattern it's taken apart by (whose defaults and keys run), a function's or
- * class's own code, a parameter's default, what a write to a member of it
- * stores, a method called on it, and `Object.assign`,
- * `Object.defineProperty` and the like given it. `owner` marks an owner
- * function taken out of Vue's namespace; `shares`, a value the binding is
- * given as a whole or a part of (`const alias = api`,
- * `const { inner } = api`), whose object it then shares; `whole`, a value
- * it's given as a whole.
+ * the value a declaration, an assignment or a loop head gives it, the
+ * defaults on the way to it in a pattern, a function's or class's own code,
+ * what a write to a member of it stores, and what a storing method called on
+ * it is given (`list.push(read)`). `owner` marks an owner function taken out
+ * of Vue's namespace.
  *
  * @param {Binding} binding
- * @returns {Array<{ source: AST.Node, owner: boolean, shares: boolean, whole: boolean }>}
+ * @returns {Array<{ source: AST.Node, owner: boolean }>}
  */
 function flows_into(binding) {
-	/** @type {Array<{ source: AST.Node, owner: boolean, shares: boolean, whole: boolean }>} */
+	/** @type {Array<{ source: AST.Node, owner: boolean }>} */
 	const flows = [];
 	const initial = binding.initial;
 	if (initial?.type === 'FunctionDeclaration' || initial?.type === 'ClassDeclaration') {
-		flows.push({ source: initial, owner: false, shares: false, whole: false });
+		flows.push({ source: initial, owner: false });
 	}
 	for (const { node, path } of binding.references) {
 		let child = /** @type {AST.Node} */ (node);
@@ -2803,13 +2697,18 @@ function flows_into(binding) {
 			} else if (parent.type === 'MemberExpression' && parent.object === child) {
 				member = true;
 			} else if (parent.type === 'CallExpression' && parent.callee === child && member) {
-				// A method called on it (`list.push(read)`) can store what it's
-				// given; what it returns can be part of it (`list.at(0).read = …`).
-				flows.push({ source: parent, owner: false, shares: false, whole: false });
+				// A method that stores what it's given (`list.push(read)`) writes to
+				// it; what a method returns can be part of it (`list.at(0).read = …`).
+				const method = unwrap_expression(child);
+				if (method.type === 'MemberExpression' && STORING_METHODS.has(member_name(method) ?? '')) {
+					flows.push({ source: parent, owner: false });
+				}
+			} else if (parent.type === 'AssignmentPattern' && parent.left === child) {
+				// Its default, given when the value has none.
+				flows.push({ source: parent.right, owner: false });
 			} else if (
 				parent.type !== 'ObjectPattern' &&
 				parent.type !== 'ArrayPattern' &&
-				!(parent.type === 'AssignmentPattern' && parent.left === child) &&
 				!wraps(parent, child)
 			) {
 				break;
@@ -2818,163 +2717,116 @@ function flows_into(binding) {
 			index--;
 		}
 		const parent = path[index];
-		if (!parent) continue;
-		const whole = child === node;
 		/** @type {AST.Node | null | undefined} */
 		let value = null;
-		if (parent.type === 'VariableDeclarator' && parent.id === child) {
+		if (parent?.type === 'VariableDeclarator' && parent.id === child) {
 			const loop = /** @type {{ left?: unknown, right?: AST.Node } | undefined} */ (
 				path[index - 2]
 			);
 			value = parent.init ?? (loop?.left === path[index - 1] ? loop?.right : null);
 		} else if (
-			(parent.type === 'AssignmentExpression' ||
-				parent.type === 'ForOfStatement' ||
-				parent.type === 'ForInStatement') &&
+			(parent?.type === 'AssignmentExpression' ||
+				parent?.type === 'ForOfStatement' ||
+				parent?.type === 'ForInStatement') &&
 			parent.left === child
 		) {
 			value = parent.right;
-		} else if (
-			(parent.type === 'CallExpression' || parent.type === 'NewExpression') &&
-			parent.arguments[0] === child &&
-			is_object_method(parent.callee)
-		) {
-			flows.push({ source: parent, owner: false, shares: false, whole: false });
-			continue;
-		} else if (/** @type {{ params?: unknown[] }} */ (parent).params?.includes(child)) {
-			flows.push({ source: child, owner: false, shares: false, whole: false });
-			continue;
-		} else {
-			continue;
-		}
-		// The defaults and computed keys of a pattern run too.
-		for (const part of pattern_parts(child)) {
-			flows.push({ source: part, owner: false, shares: false, whole: false });
 		}
 		if (value) {
+			// Taken out of Vue's namespace by an owner key, a computed key or the rest.
 			const owner =
-				!whole &&
+				child !== node &&
 				is_namespace(value) &&
 				(rest || key === null || (typeof key === 'string' && is_owner_name(key)));
-			flows.push({ source: value, owner, shares: !member, whole });
+			flows.push({ source: value, owner });
 		}
 	}
 	return flows;
 }
 
-/**
- * The defaults and computed keys a destructuring `pattern` runs.
- *
- * @param {AST.Node} pattern
- * @returns {AST.Node[]}
- */
-function pattern_parts(pattern) {
-	switch (pattern.type) {
-		case 'ObjectPattern':
-			return pattern.properties.flatMap((property) =>
-				property.type === 'RestElement'
-					? pattern_parts(property.argument)
-					: [
-							...(property.computed ? [/** @type {AST.Node} */ (property.key)] : []),
-							...pattern_parts(property.value),
-						],
-			);
-		case 'ArrayPattern':
-			return pattern.elements.flatMap((element) => (element ? pattern_parts(element) : []));
-		case 'RestElement':
-			return pattern_parts(pattern.argument);
-		case 'AssignmentPattern':
-			return [pattern.right, ...pattern_parts(pattern.left)];
-		default:
-			return [];
-	}
-}
-
-/**
- * Whether `binding` is declared by a name given a value as a whole
- * (`const V = Vue`), not taken apart from it.
- *
- * @param {Binding} binding
- * @returns {boolean}
- */
-function declared_whole(binding) {
-	const declaration = binding.references.find(({ node }) => node === binding.node);
-	const parent = declaration?.path.at(-1);
-	return parent?.type === 'VariableDeclarator' && parent.id === binding.node;
-}
-
-/**
- * Whether `callee` is a function of `Object` or `Reflect` that writes to its
- * first argument (`Object.assign`, `Object.defineProperty`, `Reflect.set`).
- *
- * @param {AST.Node} callee
- * @returns {boolean}
- */
-function is_object_method(callee) {
-	const member = unwrap_expression(callee);
-	if (member.type !== 'MemberExpression') return false;
-	const object = unwrap_expression(/** @type {AST.Node} */ (member.object));
-	return (
-		object.type === 'Identifier' &&
-		(object.name === 'Object' || object.name === 'Reflect') &&
-		resolve_reference(object) === null
-	);
-}
+/** The methods of arrays, maps and sets that store what they're given. */
+const STORING_METHODS = new Set(['push', 'unshift', 'splice', 'fill', 'set', 'add']);
 
 /**
  * The bindings `node` mentions, and whether it reaches the owner another
  * way: what main counts by name (`by_name`), a global named like an owner
- * function, Vue's namespace handed on as a whole, or an owner member of it.
- * `typeof name` mentions nothing.
+ * function, or an owner member of Vue's namespace. A direct call of Vue's
+ * owner function where `node` runs gets that component, and what it returns
+ * calls no owner function later, so it mentions only its arguments, unless
+ * `node` itself runs later, as a branch does.
  *
  * @param {AST.Node} node
+ * @param {boolean} [runs_later] whether `node` runs later, as a branch does
  * @returns {{ bindings: Set<Binding>, owner: boolean }}
  */
-function mentions(node) {
+function mentions(node, runs_later = false) {
 	/** @type {Set<Binding>} */
 	const bindings = new Set();
 	let owner = false;
 	/**
 	 * @param {unknown} value
 	 * @param {AST.Node | null} parent
+	 * @param {boolean} deferred inside a function or class of `node`
 	 */
-	const visit = (value, parent) => {
+	const visit = (value, parent, deferred) => {
 		if (Array.isArray(value)) {
-			for (const child of value) visit(child, parent);
+			for (const child of value) visit(child, parent, deferred);
 			return;
 		}
 		if (!value || typeof value !== 'object') return;
 		const current = /** @type {AST.Node} */ (value);
-		if (is_typeof_name(current)) return;
+		// Called where the value is worked out, Vue's owner function gets the
+		// component there, and what it returns (its attributes, slots, model or
+		// instance) calls no owner function later. Inside a function or class it
+		// runs when that's called, which may be in a branch.
+		if (!deferred && calls_vue_owner(current)) {
+			visit(/** @type {AST.CallExpression} */ (current).arguments, current, false);
+			return;
+		}
 		if (by_name(current)) owner = true;
 		if (current.type === 'Identifier' && (!parent || reads_value(current, parent))) {
 			const binding = resolve_reference(current);
 			if (binding) bindings.add(binding);
 			else if (binding === null && is_owner_name(current.name)) owner = true;
-			if (parent && is_bare_namespace(current, parent)) owner = true;
 		}
 		if (current.type === 'MemberExpression' && is_owner_member(current)) owner = true;
+		const inner = deferred || DEFERRED_TYPES.has(current.type);
 		for (const [key, child] of Object.entries(current)) {
-			if (!NOT_OWNER_KEYS.has(key)) visit(child, current);
+			if (!NOT_OWNER_KEYS.has(key)) visit(child, current, inner);
 		}
 	};
-	visit(node, null);
+	visit(node, null, runs_later);
 	return { bindings, owner };
 }
 
+/** Nodes whose code runs later, when they're called or constructed. */
+const DEFERRED_TYPES = new Set([
+	'FunctionDeclaration',
+	'FunctionExpression',
+	'ArrowFunctionExpression',
+	'ClassDeclaration',
+	'ClassExpression',
+]);
+
 /**
- * The binding a value names, directly or as the root of a member chain
- * (`api`, `api.nested`): the object it holds is the same one.
+ * Whether `node` calls one of Vue's owner functions itself: an owner import
+ * under any name, a global named like one (an auto-import), or an owner
+ * member of Vue's namespace written out (`Vue.useAttrs()`).
  *
  * @param {AST.Node} node
- * @returns {Binding | null}
+ * @returns {boolean}
  */
-function named_root(node) {
-	let value = unwrap_expression(node);
-	while (value.type === 'MemberExpression') {
-		value = unwrap_expression(/** @type {AST.Node} */ (value.object));
+function calls_vue_owner(node) {
+	if (node.type !== 'CallExpression') return false;
+	const callee = unwrap_expression(node.callee);
+	if (callee.type === 'MemberExpression') {
+		const name = member_name(callee);
+		return name !== null && is_owner_name(name) && is_namespace(callee.object);
 	}
-	return value.type === 'Identifier' ? (resolve_reference(value) ?? null) : null;
+	if (callee.type !== 'Identifier') return false;
+	const binding = resolve_reference(callee);
+	if (binding === null) return is_owner_name(callee.name);
+	return !!binding && import_kind(binding) === 'owner';
 }
 
 /** Keys `reads_owner` doesn't walk: locations, metadata and types. */
@@ -3100,24 +2952,42 @@ function property_key(property) {
 }
 
 /**
- * Whether `fn` is a component Vue renders with an instance of its own: a
- * function named with a capital whose body is a template (`function Card()
- * @{ … }`), which the transform wraps in `defineVaporComponent`. Reading it
- * doesn't read the owner, and it can't be called.
+ * Whether `value`, bound to `id`, is a component Vue renders with an
+ * instance of its own, as the transform tells one
+ * (`wrap_native_function_component`): a function named with a capital whose
+ * body is a template or that returns JSX, or what `defineVaporComponent` or
+ * `defineComponent` made. What it calls runs under that instance.
  *
- * @param {AST.Node} fn
+ * @param {AST.Node} value
  * @param {AST.Node | null | undefined} id
  * @returns {boolean}
  */
-function is_component(fn, id) {
-	return (
-		(fn.type === 'FunctionDeclaration' ||
-			fn.type === 'FunctionExpression' ||
-			fn.type === 'ArrowFunctionExpression') &&
-		/** @type {{ type: string }} */ (fn.body).type === 'JSXCodeBlock' &&
-		id?.type === 'Identifier' &&
-		/^[A-Z]/.test(id.name)
-	);
+function is_component(value, id) {
+	if (id?.type !== 'Identifier' || !/^[A-Z]/.test(id.name)) return false;
+	const node = unwrap_expression(value);
+	if (node.type === 'CallExpression') {
+		const name = callee_name(node.callee);
+		return name === 'defineVaporComponent' || name === 'defineComponent';
+	}
+	if (
+		node.type !== 'FunctionDeclaration' &&
+		node.type !== 'FunctionExpression' &&
+		node.type !== 'ArrowFunctionExpression'
+	) {
+		return false;
+	}
+	if (/** @type {{ type: string }} */ (node.body).type === 'JSXCodeBlock') return true;
+	if (node.body.type !== 'BlockStatement') return contains_jsx(node.body);
+	let returns_jsx = false;
+	walk(/** @type {AST.Node} */ (node.body), null, {
+		FunctionDeclaration() {},
+		FunctionExpression() {},
+		ArrowFunctionExpression() {},
+		ReturnStatement(statement) {
+			if (contains_jsx(statement.argument)) returns_jsx = true;
+		},
+	});
+	return returns_jsx || returns_local_jsx_binding(node);
 }
 
 /**
