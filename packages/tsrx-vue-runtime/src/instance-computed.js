@@ -1,0 +1,87 @@
+/** @import { ComputedRef } from 'vue' */
+/** @import { VaporRuntime } from '../types/vapor-runtime' */
+
+import * as Vue from 'vue';
+import { computed, EffectScope, getCurrentScope, warn } from 'vue';
+
+// Vue's instance internals are read off the namespace by static member access
+// (`Vue.setCurrentInstance`), never through a binding that holds the
+// namespace, so a bundler keeps only what this module uses: this module is
+// imported by every component with a lowered `@switch`.
+
+let warned = false;
+
+/**
+ * @typedef {{ error: unknown, index: number }} SwitchThrow What a lowered
+ * `@switch`'s getter returns for a throw: the error, with the index of the
+ * case it picked before
+ */
+
+/**
+ * The `computed` a lowered `@switch` runs its `switch` in, for the index of
+ * the case it picks. Its getter runs as vue-jsx-vapor's `setNodes` runs an
+ * expression child in its render effect: with the component instance that was
+ * current when the `computed` was made, in an effect scope of its own under
+ * the scope that was current then, which stops before the next run. When
+ * something a `computed` read changes, Vue runs its getter again as an effect
+ * that read it checks whether to run, before that effect makes its instance
+ * current, so a plain `computed`'s getter then runs with no current instance:
+ * `inject()` warns and reads `undefined`, and `useAttrs()` throws.
+ *
+ * A cleanup of the last run that throws (an `onScopeDispose` the discriminant
+ * registered) is returned as the getter returns a throw in the `switch`, a
+ * `SwitchThrow`, so it goes where that would; the `switch` still runs, so the
+ * `computed` keeps following what it reads.
+ *
+ * Where Vue doesn't export its instance setters (its CommonJS build, which has
+ * no Vapor renderer and which a server renders with) or no instance is
+ * current, it is a plain `computed`. With the Vapor renderer present and the
+ * setters missing, it warns once in development.
+ *
+ * @param {(previous: number | SwitchThrow | undefined) => number | SwitchThrow} getter
+ * @returns {ComputedRef<number | SwitchThrow>}
+ */
+export function instance_computed(getter) {
+	const instance = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue)).currentInstance;
+	const set = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue)).setCurrentInstance;
+	const restore = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue)).restoreCurrentInstance;
+	if (!set || !restore || instance === undefined) {
+		if (
+			!warned &&
+			typeof (/** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue)).renderEffect) ===
+				'function'
+		) {
+			warned = true;
+			warn(
+				"@tsrx/vue-runtime: this Vue doesn't export `currentInstance`, `setCurrentInstance` and `restoreCurrentInstance`, so a lowered `@switch` runs without its component after an update, and `inject()` or `useAttrs()` in its discriminant reads nothing or throws.",
+			);
+		}
+		return computed(getter);
+	}
+	if (!instance) return computed(getter);
+	const parent = getCurrentScope();
+	/** @type {EffectScope | undefined} */
+	let scope;
+	return computed((previous) => {
+		const prev = set(instance, parent);
+		try {
+			const last = scope;
+			scope = new EffectScope();
+			/** @type {{ error: unknown } | null} */
+			let cleanup = null;
+			try {
+				last?.stop();
+			} catch (error) {
+				cleanup = { error };
+			}
+			const value = /** @type {number | SwitchThrow} */ (scope.run(() => getter(previous)));
+			if (!cleanup) return value;
+			return {
+				error: cleanup.error,
+				index: typeof previous === 'object' ? previous.index : (previous ?? -1),
+			};
+		} finally {
+			restore(prev);
+		}
+	});
+}

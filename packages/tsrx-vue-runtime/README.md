@@ -23,5 +23,6 @@ declaring this package in `dependencies`.
 Available subpaths:
 
 - `@tsrx/vue-runtime/error-boundary`
+- `@tsrx/vue-runtime/instance-computed`
 - `@tsrx/vue-runtime/ref`
 - `@tsrx/vue-runtime/iterable`

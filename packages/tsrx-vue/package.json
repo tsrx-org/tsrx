@@ -22,6 +22,10 @@
       "types": "./types/error-boundary.d.ts",
       "default": "./src/error-boundary.js"
     },
+    "./instance-computed": {
+      "types": "./types/instance-computed.d.ts",
+      "default": "./src/instance-computed.js"
+    },
     "./dynamic": {
       "types": "./types/dynamic.d.ts"
     },

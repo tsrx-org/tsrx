@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { createSSRApp } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { tsrxVue } from '../src/index.js';
 
 // Pins a limit, not a feature. A keyed `@for` with `@empty` or a body that can
@@ -596,6 +596,104 @@ export function TwoBranches({ state }: { state: State }) @{
 		}
 	</p>
 }`,
+
+	'modes.ts': `export function lookup(token: string) {
+	return token.length;
+}
+export { lookup as inject };`,
+
+	'boundary-switch.tsrx': `import { inject, onMounted, onUnmounted, provide, ref } from 'vue';
+import { defineVaporComponent } from 'vue-jsx-vapor';
+import { inject as lookup } from './modes';
+
+const life = { mounted: 0, unmounted: 0 };
+
+function CaseCounter(props: { label: string }) @{
+	const count = ref(0);
+	onMounted(() => life.mounted++);
+	onUnmounted(() => life.unmounted++);
+	<button class="counter" onClick={() => count.value++}>
+		{props.label + ':' + count.value}
+	</button>
+}
+
+function pick(value: number) {
+	if (value === 9) throw new Error('nine');
+	return value;
+}
+
+export function Tried(props: { n: number }) @{
+	<div>
+		@try {
+			const label = 'try';
+			<p title={label}>
+				@switch (pick(props.n)) {
+					@case 1: {
+						<i>{'one'}</i>
+					}
+					@default: {
+						<CaseCounter label="other" />
+					}
+				}
+			</p>
+		} @catch (e) {
+			<b>{'caught'}</b>
+		}
+	</div>
+}
+
+export const Obj = defineVaporComponent({
+	props: ['n'],
+	setup(props: { n: number }) {
+		return (
+			<p>
+				@switch (props.n) {
+					@case 1: {
+						<i>{'one'}</i>
+					}
+					@default: {
+						<CaseCounter label="other" />
+					}
+				}
+			</p>
+		);
+	},
+});
+
+function Injected(props: { n: number }) @{
+	<p>
+		@switch (inject('mode', 'none') + props.n) {
+			@case 'M1': {
+				<i>{'one'}</i>
+			}
+			@default: {
+				<CaseCounter label="other" />
+			}
+		}
+	</p>
+}
+
+export function InjectedHost(props: { n: number }) @{
+	provide('mode', 'M');
+	<Injected n={props.n} />
+}
+
+function watch(value: number) {
+	return value;
+}
+
+export function Local(props: { n: number }) @{
+	<p>
+		@switch (watch(props.n) + lookup('')) {
+			@case 1: {
+				<i>{'one'}</i>
+			}
+			@default: {
+				<CaseCounter label="other" />
+			}
+		}
+	</p>
+}`,
 };
 
 /** @type {string} */
@@ -603,7 +701,11 @@ let dir;
 /** @type {import('vite').ViteDevServer} */
 let server;
 
+/** @type {import('vitest').MockInstance<typeof console.warn>} */
+let console_warn;
+
 beforeAll(async () => {
+	console_warn = vi.spyOn(console, 'warn');
 	dir = mkdtempSync(join(dirname(fileURLToPath(import.meta.url)), '.tmp-vapor-for-ssr-'));
 	for (const [file, source] of Object.entries(FIXTURES)) writeFileSync(join(dir, file), source);
 	server = await createServer({
@@ -618,6 +720,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+	console_warn.mockRestore();
 	await server?.close();
 	rmSync(dir, { recursive: true, force: true });
 });
@@ -986,5 +1089,41 @@ describe("[vue] a TsrxScope's statements on the server", () => {
 		};
 		expect(await renderToString(app)).toBe('<div><i>boom</i></div>');
 		expect(errors).toEqual([]);
+	});
+});
+
+// A `@switch` in a `@try` body's element or an object-form setup renders
+// as `v-if` / `v-else-if` elements; boundary-switch-hydration.test.tsrx
+// hydrates this markup.
+describe('[vue] a @switch in a @try body or an object-form setup, on the server', () => {
+	it('renders the picked case', async () => {
+		const { Tried, Obj, InjectedHost, Local } = await server.ssrLoadModule('/boundary-switch.tsrx');
+		/** @type {string[]} */
+		const rendered = [];
+		for (const component of [Tried, Obj, InjectedHost, Local]) {
+			for (const n of [1, 2]) {
+				rendered.push(await renderToString(createSSRApp(component, { n })));
+			}
+		}
+		expect(rendered).toEqual([
+			'<div><p title="try"><i>one</i></p></div>',
+			'<div><p title="try"><button class="counter">other:0</button></p></div>',
+			'<p><i>one</i></p>',
+			'<p><button class="counter">other:0</button></p>',
+			'<p><i>one</i></p>',
+			'<p><button class="counter">other:0</button></p>',
+			'<p><i>one</i></p>',
+			'<p><button class="counter">other:0</button></p>',
+		]);
+	});
+});
+
+// Last, after every render above: the server's Vue has no Vapor renderer, so
+// `instance_computed` is a plain `computed` there, without a warning.
+describe("[vue] a lowered @switch's computed on the server", () => {
+	it("doesn't warn about Vue's instance setters", () => {
+		expect(
+			console_warn.mock.calls.filter((call) => String(call[0]).includes('@tsrx/vue-runtime')),
+		).toEqual([]);
 	});
 });

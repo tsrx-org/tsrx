@@ -82,11 +82,28 @@ const SWITCH_PREVIOUS_NAME = IDENTIFIER_OBFUSCATION_PREFIX + 'previous';
  */
 const switch_counts = new WeakMap();
 /**
+ * The local name of the runtime's `instance_computed`, the `computed` a
+ * lowered `@switch` runs in.
+ */
+const INSTANCE_COMPUTED_INTERNAL_NAME = IDENTIFIER_OBFUSCATION_PREFIX + 'instance_computed';
+/**
+ * The compiles that lowered a `@switch`, which import `instance_computed`.
+ * @type {WeakSet<TransformContext>}
+ */
+const instance_computed_contexts = new WeakSet();
+/**
  * The metadata flag on a `@switch`'s shared lowering, which survives the
  * clones a `VaporFor` row goes through.
  */
 const VAPOR_SWITCH_METADATA = 'vapor_switch';
 /** The metadata flag on an `@if`'s shared lowering. */
+/**
+ * @typedef {JsxPlatform & {
+ *   imports: { instanceComputed: string },
+ *   directRuntimeImports: { instanceComputed: string },
+ * }} VuePlatform
+ */
+
 const VAPOR_IF_METADATA = 'vapor_if';
 /** The most cases a lowered `@switch` turns into a chain of `createIf`s. */
 const MAX_SWITCH_ROW_CASES = 64;
@@ -100,7 +117,11 @@ const DEFINE_VAPOR_COMPONENT = 'defineVaporComponent';
  * components in `defineVaporComponent(...)` and handling its extra imports.
  * Async component bodies still stay explicitly unsupported.
  *
- * @type {JsxPlatform}
+ * `instanceComputed` is Vue's own import key: the module of the runtime's
+ * `instance_computed`, kept apart from the boundary runtime so an app with a
+ * lowered `@switch` and no `@try` doesn't bundle that.
+ *
+ * @type {VuePlatform}
  */
 const vue_platform = {
 	name: 'Vue',
@@ -113,12 +134,14 @@ const vue_platform = {
 		// transform keeps the `Dynamic` component shape.
 		dynamicFactory: { renderBlock: true },
 		errorBoundary: '@tsrx/vue/error-boundary',
+		instanceComputed: '@tsrx/vue/instance-computed',
 		mergeRefs: '@tsrx/vue/ref',
 		refProp: '@tsrx/vue/ref',
 		forOfIterableHelper: '@tsrx/vue/runtime/iterable',
 	},
 	directRuntimeImports: {
 		errorBoundary: '@tsrx/vue-runtime/error-boundary',
+		instanceComputed: '@tsrx/vue-runtime/instance-computed',
 		mergeRefs: '@tsrx/vue-runtime/ref',
 		refProp: '@tsrx/vue-runtime/ref',
 		forOfIterableHelper: '@tsrx/vue-runtime/iterable',
@@ -2005,7 +2028,7 @@ function render_for_of_as_vapor_for(
 	if (is_lowered_switch(rendered) && lowered_switch_statement(rendered).cases.length > 0) {
 		// The name `switch_in_fragment` gave the row's `computed`.
 		switch_counts.set(transform_context, (switch_counts.get(transform_context) ?? 0) + 1);
-		transform_context.needs_vapor_computed = true;
+		instance_computed_contexts.add(transform_context);
 	}
 
 	transform_context.needs_vapor_for = true;
@@ -3702,9 +3725,15 @@ function switch_case_test(case_ref, index, throws) {
 /**
  * `const case_ref = computed(…)`, which runs the `switch` of a lowered
  * `@switch` for the index of the case it picks, or `-1` when none matches.
+ * The runtime's `instance_computed` runs the getter with the component that
+ * made it as the current instance, as a render effect runs: Vue runs a
+ * `computed` getter again, when something it read changes, with no current
+ * instance, where `inject()` or `useAttrs()` in the discriminant would read
+ * nothing or throw.
  * Vue stops running an effect that read a `computed` whose getter threw, so
  * the `computed` returns what the `switch` threw, with the index it held
- * before.
+ * before; `instance_computed` returns a throw from the last run's cleanup the
+ * same way.
  *
  * @param {AST.SwitchStatement} statement
  * @param {AST.Identifier} case_ref
@@ -3716,7 +3745,7 @@ function switch_case_computed(statement, case_ref) {
 	return b.const(
 		case_ref,
 		b.call(
-			VUE_COMPUTED_INTERNAL_NAME,
+			INSTANCE_COMPUTED_INTERNAL_NAME,
 			b.arrow(
 				[previous_ref],
 				b.block([
@@ -3787,13 +3816,17 @@ const SETUP_SWITCHES_METADATA = 'vapor_setup_switches';
  * The `computed` lives as long as the component, so only a `@switch` that a
  * component's setup renders once changes: one in the JSX a component returns
  * or a declaration outside a loop in its setup holds, reached through host
- * elements and fragments (and TypeScript's `as` and the like). One in a branch, a loop row, a `@try` or `@pending` body, a
- * component's children (a slot), a keyed element or an element with a `v-`
- * directive other than `v-show` keeps the shared lowering, since that scope
- * can render it again or declare what its discriminant reads. So does one
- * followed by an element with `v-else` or `v-else-if` that would join the
- * chain (`joins_later_else`), a fragment's own child, and a function that
- * isn't a component.
+ * elements and fragments (and TypeScript's `as` and the like). A component
+ * written as an object, `defineVaporComponent({ setup() { … } })`, has its
+ * `setup` lowered the same way. So are a `@try`, `@catch` or `@pending` body,
+ * which the boundary renders as its content (`lower_scope_switches`): the
+ * `computed` is declared in that content and lives as long as one render of
+ * it. One in a branch, a loop row, a component's children (a slot), a keyed
+ * element or an element with a `v-` directive other than `v-show` keeps the
+ * shared lowering, since that scope can render it again or declare what its
+ * discriminant reads. So does one followed by an element with `v-else` or
+ * `v-else-if` that would join the chain (`joins_later_else`), a fragment's own
+ * child, and a function that isn't a component.
  *
  * The `switch` now runs where an `@if` in the same place evaluates its
  * condition: in its `createIf`, after the effects of the attributes before
@@ -3811,12 +3844,15 @@ function render_element_switches_as_directives(program, transform_context) {
 				const fn = call.arguments[0];
 				// vue-jsx-vapor reads any `defineVaporComponent(…)` call as a
 				// component, an authored one too.
-				const lowered =
-					call.callee.type === 'Identifier' &&
-					call.callee.name === DEFINE_VAPOR_COMPONENT &&
-					(fn?.type === 'FunctionExpression' || fn?.type === 'ArrowFunctionExpression')
+				const component =
+					call.callee.type === 'Identifier' && call.callee.name === DEFINE_VAPOR_COMPONENT;
+				const lowered = !component
+					? null
+					: fn?.type === 'FunctionExpression' || fn?.type === 'ArrowFunctionExpression'
 						? lower_setup_switches(fn, transform_context)
-						: null;
+						: fn?.type === 'ObjectExpression'
+							? lower_object_setup_switches(fn, transform_context)
+							: null;
 				if (lowered) {
 					return /** @type {AST.Node} */ ({
 						...call,
@@ -3878,6 +3914,13 @@ function lower_scope_switches(element, transform_context) {
 			? { ...element, openingElement: { ...element.openingElement, attributes } }
 			: element;
 	}
+	if (name.name === ERROR_BOUNDARY_INTERNAL_NAME || name.name === PENDING_BODY_INTERNAL_NAME) {
+		return lower_boundary_switches(
+			element,
+			name.name === ERROR_BOUNDARY_INTERNAL_NAME ? ['content', 'fallback'] : ['content'],
+			transform_context,
+		);
+	}
 	if (name.name === VAPOR_FOR_INTERNAL_NAME) {
 		const slot = element.children[0];
 		if (
@@ -3895,6 +3938,91 @@ function lower_scope_switches(element, transform_context) {
 			: element;
 	}
 	return element;
+}
+
+/**
+ * `element`, a `TsrxErrorBoundary` or `TsrxPendingBody`, with the
+ * `@switch`es that the functions it takes as `attributes` return lowered
+ * (`lower_setup_switches`). The boundary calls `content` each time it renders
+ * its body, and `fallback` each time it renders its `@catch` body, so a
+ * `computed` declared in one lives as long as that render. A body is
+ * `() => (() => { …; return <p /> })()`; the inner function's statements
+ * become the outer's, where the `computed`s are declared.
+ *
+ * @param {ESTreeJSX.JSXElement} element
+ * @param {string[]} names
+ * @param {TransformContext} transform_context
+ * @returns {ESTreeJSX.JSXElement}
+ */
+function lower_boundary_switches(element, names, transform_context) {
+	const attributes = element.openingElement.attributes.map((attribute) => {
+		if (
+			attribute.type !== 'JSXAttribute' ||
+			attribute.name.type !== 'JSXIdentifier' ||
+			!names.includes(attribute.name.name) ||
+			attribute.value?.type !== 'JSXExpressionContainer'
+		) {
+			return attribute;
+		}
+		const fn = /** @type {AST.Expression} */ (attribute.value.expression);
+		if (fn.type !== 'ArrowFunctionExpression' && fn.type !== 'FunctionExpression') {
+			return attribute;
+		}
+		const body = /** @type {AST.Expression | AST.BlockStatement} */ (fn.body);
+		const inner =
+			body.type === 'CallExpression' &&
+			body.arguments.length === 0 &&
+			body.callee.type === 'ArrowFunctionExpression' &&
+			!body.callee.async &&
+			body.callee.params.length === 0 &&
+			body.callee.body.type === 'BlockStatement'
+				? body.callee.body
+				: null;
+		const lowered = lower_setup_switches(
+			inner
+				? /** @type {AST.ArrowFunctionExpression} */ ({ ...fn, expression: false, body: inner })
+				: fn,
+			transform_context,
+		);
+		return lowered
+			? { ...attribute, value: to_jsx_expression_container(lowered, attribute.value) }
+			: attribute;
+	});
+	return attributes.some(
+		(attribute, index) => attribute !== element.openingElement.attributes[index],
+	)
+		? { ...element, openingElement: { ...element.openingElement, attributes } }
+		: element;
+}
+
+/**
+ * A component written as an object, `defineVaporComponent({ setup() { … } })`,
+ * with the `@switch`es its `setup` returns lowered (`lower_setup_switches`),
+ * or `null` when it has none.
+ *
+ * @param {AST.ObjectExpression} object
+ * @param {TransformContext} transform_context
+ * @returns {AST.ObjectExpression | null}
+ */
+function lower_object_setup_switches(object, transform_context) {
+	let changed = false;
+	const properties = object.properties.map((property) => {
+		if (
+			property.type !== 'Property' ||
+			property.kind !== 'init' ||
+			// `setup`, also written `['setup']`.
+			property_key(property) !== 'setup' ||
+			(property.value.type !== 'FunctionExpression' &&
+				property.value.type !== 'ArrowFunctionExpression')
+		) {
+			return property;
+		}
+		const lowered = lower_setup_switches(property.value, transform_context);
+		if (!lowered) return property;
+		changed = true;
+		return { ...property, value: lowered };
+	});
+	return changed ? { ...object, properties } : null;
 }
 
 /**
@@ -3950,14 +4078,11 @@ function lower_setup_switches(fn, transform_context) {
 				if (path.some(is_loop_statement)) return;
 				/** @type {AST.Statement[]} */
 				const declarations = [];
-				const declarators = node.declarations.map((declarator) =>
-					declarator.init
-						? {
-								...declarator,
-								init: lower_output_switches(declarator.init, declarations, transform_context),
-							}
-						: declarator,
-				);
+				const declarators = node.declarations.map((declarator) => {
+					if (!declarator.init) return declarator;
+					const init = lower_output_switches(declarator.init, declarations, transform_context);
+					return init === declarator.init ? declarator : { ...declarator, init };
+				});
 				if (!declarations.length) {
 					return declarators.some((declarator, index) => declarator !== node.declarations[index])
 						? { ...node, declarations: declarators }
@@ -4107,6 +4232,7 @@ function scope_branch_switches(element, transform_context) {
 	const recorded = {
 		needs_scope: transform_context.needs_scope,
 		needs_vapor_computed: transform_context.needs_vapor_computed,
+		instance_computed: instance_computed_contexts.has(transform_context),
 		switches: switch_counts.get(transform_context),
 	};
 	/** @type {AST.Statement[]} */
@@ -4134,6 +4260,7 @@ function scope_branch_switches(element, transform_context) {
 	if (reads_owner(branch)) {
 		transform_context.needs_scope = recorded.needs_scope;
 		transform_context.needs_vapor_computed = recorded.needs_vapor_computed;
+		if (!recorded.instance_computed) instance_computed_contexts.delete(transform_context);
 		if (recorded.switches === undefined) switch_counts.delete(transform_context);
 		else switch_counts.set(transform_context, recorded.switches);
 		return null;
@@ -4293,7 +4420,7 @@ function switch_directive_elements(node, declarations, transform_context) {
 
 	const count = (switch_counts.get(transform_context) ?? 0) + 1;
 	switch_counts.set(transform_context, count);
-	transform_context.needs_vapor_computed = true;
+	instance_computed_contexts.add(transform_context);
 	const case_ref = create_generated_identifier(`${SWITCH_CASE_NAME}_${count}`);
 	declarations.push(switch_case_computed(statement, case_ref));
 
@@ -5639,6 +5766,15 @@ function inject_vue_imports(program, transform_context) {
 		insertAfterDirectives(program, [
 			b.imports([['computed', VUE_COMPUTED_INTERNAL_NAME, 'value']], 'vue'),
 		]);
+	}
+
+	if (instance_computed_contexts.has(transform_context)) {
+		ensure_named_import(
+			program,
+			/** @type {VuePlatform} */ (transform_context.platform).imports.instanceComputed,
+			'instance_computed',
+			INSTANCE_COMPUTED_INTERNAL_NAME,
+		);
 	}
 
 	if (transform_context.needs_use_slots) {

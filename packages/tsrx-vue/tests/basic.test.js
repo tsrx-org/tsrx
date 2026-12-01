@@ -3882,7 +3882,7 @@ describe('@tsrx/vue @switch rows', () => {
 		// the `computed`, and the others keep the case picked before.
 		expect(flat(code)).toContain(
 			flat(`<__VaporFor in={_$_for_items(props.rows)} getKey={(row) => row.id}>{(row) => (() => {
-				const _$_case_1 = _$_vapor_computed((_$_previous) => {
+				const _$_case_1 = _$_instance_computed((_$_previous) => {
 					try {
 						switch (row.value.kind) {
 							case 'a': return 0;
@@ -3907,7 +3907,9 @@ describe('@tsrx/vue @switch rows', () => {
 						: <></>}</>;
 			})()}</__VaporFor>`),
 		);
-		expect(code).toContain("import { computed as _$_vapor_computed } from 'vue';");
+		expect(code).toContain(
+			"import { instance_computed as _$_instance_computed } from '@tsrx/vue/instance-computed';",
+		);
 	});
 
 	it('renders a keyed @switch row without cases as a fragment that runs its discriminant', () => {
@@ -3930,7 +3932,7 @@ describe('@tsrx/vue @switch rows', () => {
 				return null;
 			})()}</>}`),
 		);
-		expect(code).not.toContain('_$_vapor_computed');
+		expect(code).not.toContain('_$_instance_computed');
 	});
 
 	it('takes no computed or name for a @switch row in a loop that keeps the shared lowering', () => {
@@ -3961,7 +3963,7 @@ describe('@tsrx/vue @switch rows', () => {
 		);
 
 		expect(code).toContain('__map_iterable(');
-		expect(code).toContain('const _$_case_1 = _$_vapor_computed((_$_previous) => {');
+		expect(code).toContain('const _$_case_1 = _$_instance_computed((_$_previous) => {');
 		expect(code).not.toContain('_$_case_2');
 
 		const { code: fallback_only } = compile(
@@ -3978,7 +3980,7 @@ describe('@tsrx/vue @switch rows', () => {
 			}`,
 			'List.tsrx',
 		);
-		expect(fallback_only).not.toContain('_$_vapor_computed');
+		expect(fallback_only).not.toContain('_$_instance_computed');
 	});
 
 	it('keeps the shared lowering for a @switch row whose case is a nested @switch, or that has many cases', () => {
@@ -4005,7 +4007,7 @@ describe('@tsrx/vue @switch rows', () => {
 				return <li>{label}</li>;
 			})} />`),
 		);
-		expect(setup).toContain('const _$_case_1 = _$_vapor_computed(');
+		expect(setup).toContain('const _$_case_1 = _$_instance_computed(');
 
 		// A case whose output is a nested `@switch` would run it in an effect.
 		const nested = compile(
@@ -4071,8 +4073,8 @@ describe('@tsrx/vue @switch rows', () => {
 			'List.tsrx',
 		);
 
-		expect(code).toContain('const _$_case_1 = _$_vapor_computed((_$_previous) => {');
-		expect(code).toContain('const _$_case_2 = _$_vapor_computed((_$_previous) => {');
+		expect(code).toContain('const _$_case_1 = _$_instance_computed((_$_previous) => {');
+		expect(code).toContain('const _$_case_2 = _$_instance_computed((_$_previous) => {');
 	});
 
 	it('keeps the shared lowering for a @switch in the type-only output', () => {
@@ -4136,7 +4138,7 @@ describe("@tsrx/vue an element's @switch", () => {
 		expect(errors).toEqual([]);
 		expect(flat(code)).toContain(
 			flat(`const label = 'b';
-			const _$_case_1 = _$_vapor_computed((_$_previous) => {
+			const _$_case_1 = _$_instance_computed((_$_previous) => {
 				try {
 					switch (props.kind) {
 						case 'a': return 0;
@@ -4157,7 +4159,9 @@ describe("@tsrx/vue an element's @switch", () => {
 				})()
 				: _$_case_1.value) === 0}>{'a'}</b><Item v-else-if={(typeof _$_case_1.value === 'object' ? _$_case_1.value.index : _$_case_1.value) === 2} label={label} />{props.kind}</div>;`),
 		);
-		expect(code).toContain("import { computed as _$_vapor_computed } from 'vue';");
+		expect(code).toContain(
+			"import { instance_computed as _$_instance_computed } from '@tsrx/vue/instance-computed';",
+		);
 	});
 
 	it('lowers one reached through host elements, in each kind of component', () => {
@@ -4262,19 +4266,19 @@ describe("@tsrx/vue an element's @switch", () => {
 		// Each \`@switch\` has a \`computed\` of its own, after an early \`return\`.
 		expect(flat(code)).toContain(
 			flat(`if (props.on) return;
-			const _$_case_1 = _$_vapor_computed(`),
+			const _$_case_1 = _$_instance_computed(`),
 		);
-		expect(code).toContain('const _$_case_2 = _$_vapor_computed(');
+		expect(code).toContain('const _$_case_2 = _$_instance_computed(');
 		expect(code).toMatch(/<circle v-if=\{/);
 		// An arrow with an expression body takes a block.
 		expect(flat(code)).toContain(
 			flat(`export const Arrow = defineVaporComponent((props: { kind: string }) => {
-				const _$_case_3 = _$_vapor_computed(`),
+				const _$_case_3 = _$_instance_computed(`),
 		);
-		expect(code).toContain('const _$_case_4 = _$_vapor_computed(');
+		expect(code).toContain('const _$_case_4 = _$_instance_computed(');
 		// JSX a declaration in the body holds is created once too.
 		expect(flat(code)).toMatch(
-			/const _\$_case_5 = _\$_vapor_computed\([^]*\}\); const view = <p><b v-if=/,
+			/const _\$_case_5 = _\$_instance_computed\([^]*\}\); const view = <p><b v-if=/,
 		);
 		// Inside a block or a \`case\` of the setup, the \`computed\` joins the
 		// declaration's scope.
@@ -4286,7 +4290,7 @@ describe("@tsrx/vue an element's @switch", () => {
 			/for \(const kind of props\.kinds\) \{const _\$_case_9 = [^]*return <p><b v-if=/,
 		);
 		// An authored \`defineVaporComponent\` is a component too.
-		expect(code).toContain('const _$_case_10 = _$_vapor_computed(');
+		expect(code).toContain('const _$_case_10 = _$_instance_computed(');
 		expect(code.match(/<b v-if=\{/g)).toHaveLength(9);
 		expect(code.match(/return null;/g)).toBeNull();
 	});
@@ -4331,17 +4335,6 @@ describe("@tsrx/vue an element's @switch", () => {
 				};
 				<div>
 					{later()}
-					@try {
-						<p>
-							@switch (props.kind) {
-								@case 'a': {
-									<b>{'try'}</b>
-								}
-							}
-						</p>
-					} @catch (e) {
-						<i>{'caught'}</i>
-					}
 					<Wrap>
 						@switch (props.kind) {
 							@case 'a': {
@@ -4438,10 +4431,217 @@ describe("@tsrx/vue an element's @switch", () => {
 		);
 
 		expect(errors).toEqual([]);
-		expect(code).not.toContain('_$_vapor_computed');
+		expect(code).not.toContain('_$_instance_computed');
 		expect(code).not.toContain('_$_case');
 		// Each \`@switch\` keeps its IIFE.
-		expect(code.match(/return null;/g)).toHaveLength(17);
+		expect(code.match(/return null;/g)).toHaveLength(16);
+	});
+
+	it('lowers one in a @try, @catch or @pending body, declaring its computed in that body', () => {
+		const source = `export function App(props: { kind: string }) @{
+			<div>
+				@try {
+					const label = props.kind + '!';
+					<p title={label}>
+						@switch (props.kind) {
+							@case 'a': {
+								<b>{'try'}</b>
+							}
+						}
+					</p>
+				} @pending {
+					<p>
+						@switch (props.kind) {
+							@case 'a': {
+								<b>{'pending'}</b>
+							}
+						}
+					</p>
+				} @catch (e) {
+					<p>
+						@switch (props.kind) {
+							@case 'a': {
+								<b>{'caught'}</b>
+							}
+						}
+					</p>
+				}
+				@try {
+					@switch (props.kind) {
+						@case 'a': {
+							<b>{'body root'}</b>
+						}
+					}
+				} @catch (e) {
+					<p>
+						@switch (props.kind) {
+							@case 'a': {
+								<b>{'fallback'}</b>
+							}
+						}
+					</p>
+				}
+			</div>
+		}`;
+		const { code, errors } = compile(source, 'App.tsrx');
+
+		expect(errors).toEqual([]);
+		// The body's function holds the statements and the \`computed\`, which
+		// lives as long as one render of the body; the cases are \`v-if\` /
+		// \`v-else-if\` elements.
+		expect(flat(code)).toContain(
+			flat(`content={() => {
+				const label = props.kind + '!';
+				const _$_case_`),
+		);
+		// With \`@pending\`, the \`@catch\` body is a component of its own,
+		// lowered as one already; without, the boundary's \`fallback\`.
+		expect(code).toMatch(
+			/fallback=\{\(e, _reset\) => \{\n\t+const _\$_case_\d+ = _\$_instance_computed/,
+		);
+		expect(code.match(/_\$_instance_computed\(/g)).toHaveLength(4);
+		for (const text of ['try', 'pending', 'caught', 'fallback']) {
+			expect(code).toMatch(new RegExp(`<b v-if=\\{[^]*?\\}>\\{'${text}'\\}</b>`));
+		}
+		// A body whose output is the \`@switch\` itself keeps its IIFE: a
+		// fragment's own child, as a component's whole output.
+		expect(code.match(/return null;/g)).toHaveLength(1);
+		expect(compile_to_volar_mappings(source, 'App.tsrx').code).not.toContain('_$_case');
+	});
+
+	it('lowers one in an object-form component setup', () => {
+		const { code } = compile(
+			`import { defineVaporComponent } from 'vue-jsx-vapor';
+			export const Method = defineVaporComponent({
+				props: ['kind'],
+				setup(props: { kind: string }) {
+					return <p>
+						@switch (props.kind) {
+							@case 'a': {
+								<b>{'method'}</b>
+							}
+						}
+					</p>;
+				},
+			});
+			export const Arrow = defineVaporComponent({
+				setup: (props: { kind: string }) => <p>
+					@switch (props.kind) {
+						@case 'a': {
+							<b>{'arrow'}</b>
+						}
+					}
+				</p>,
+			});
+			export const Keyed = defineVaporComponent({
+				['setup'](props: { kind: string }) {
+					return <p>
+						@switch (props.kind) {
+							@case 'a': {
+								<b>{'keyed'}</b>
+							}
+						}
+					</p>;
+				},
+			});
+			export const Render = defineVaporComponent({
+				setup(props: { kind: string }) {
+					return () => <p>
+						@switch (props.kind) {
+							@case 'a': {
+								<b>{'render'}</b>
+							}
+						}
+					</p>;
+				},
+			});`,
+			'App.tsrx',
+		);
+
+		expect(code).toMatch(
+			/setup\(props: \{ kind: string \}\) \{\n\t\tconst _\$_case_1 = _\$_instance_computed/,
+		);
+		expect(code).toMatch(
+			/setup: \(props: \{ kind: string \}\) => \{\n\t\tconst _\$_case_2 = _\$_instance_computed/,
+		);
+		expect(code).toMatch(
+			/\['setup'\]\(props: \{ kind: string \}\) \{\n\t\tconst _\$_case_3 = _\$_instance_computed/,
+		);
+		expect(code.match(/_\$_instance_computed\(/g)).toHaveLength(3);
+		// A render function setup returns runs again: its \`@switch\` keeps
+		// its IIFE.
+		expect(code.match(/return null;/g)).toHaveLength(1);
+	});
+
+	it('runs every lowered one in instance_computed, whatever its discriminant calls', () => {
+		// The runtime makes the component current while the getter runs, so a
+		// discriminant or case test that needs it lowers like any other.
+		const source = `import { inject, useAttrs } from 'vue';
+			import { defineVaporComponent } from 'vue-jsx-vapor';
+			import { useMode, inject as lookup } from './modes';
+			function watch(value: number) {
+				return value;
+			}
+			export function Attrs() @{
+				<p>
+					@switch (String(useAttrs().title)) {
+						@case 'T': {
+							<b>{'attrs'}</b>
+						}
+					}
+				</p>
+			}
+			export function Mode() @{
+				<p>
+					@switch (useMode()) {
+						@case 'M': {
+							<b>{'composable'}</b>
+						}
+					}
+				</p>
+			}
+			export function Case(props: { n: number }) @{
+				<p>
+					@switch (props.n) {
+						@case inject('one', 0): {
+							<b>{'case test'}</b>
+						}
+					}
+				</p>
+			}
+			export function Local(props: { n: number }) @{
+				<p>
+					@switch (watch(props.n) + lookup('ab')) {
+						@case 3: {
+							<b>{'local watch, other inject'}</b>
+						}
+					}
+				</p>
+			}
+			export const Obj = defineVaporComponent({
+				setup() {
+					return (
+						<p>
+							@switch (inject('mode', 'none')) {
+								@case 'M': {
+									<b>{'object setup'}</b>
+								}
+							}
+						</p>
+					);
+				},
+			});`;
+		const { code } = compile(source, 'App.tsrx');
+
+		expect(code.match(/_\$_instance_computed\(/g)).toHaveLength(5);
+		expect(code).not.toContain('return null;');
+		expect(code).not.toContain('_$_vapor_computed');
+		expect(code).toContain(
+			"import { instance_computed as _$_instance_computed } from '@tsrx/vue/instance-computed';",
+		);
+		expect(compile(source, 'App.tsrx', { runtimeImports: 'direct' }).code).toContain(
+			"import { instance_computed as _$_instance_computed } from '@tsrx/vue-runtime/instance-computed';",
+		);
 	});
 
 	it('keeps the shared lowering for one a later authored v-else would join', () => {
@@ -4749,7 +4949,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(code).not.toMatch(/\{\(\(\) => \{\s*switch/);
 		// A case's scope declares the \`computed\` of a \`@switch\` it renders.
 		expect(flat(code)).toMatch(
-			/__content=\{_\$_scope_content\(\(\) =>\{const text = 'case statements'; const _\$_case_\d+ = _\$_vapor_computed\(/,
+			/__content=\{_\$_scope_content\(\(\) =>\{const text = 'case statements'; const _\$_case_\d+ = _\$_instance_computed\(/,
 		);
 		// Only the inner branch of two needs a scope.
 		expect(flat(code)).toMatch(
@@ -4757,18 +4957,18 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		);
 		// A branch element becomes a scope that declares the \`computed\`.
 		expect(flat(code)).toMatch(
-			/<__TsrxScope v-if=\{props\.on\} __content=\{_\$_scope_content\(\(\) =>\{const _\$_case_\d+ = _\$_vapor_computed\([^]*\}\); return <section><b v-if=/,
+			/<__TsrxScope v-if=\{props\.on\} __content=\{_\$_scope_content\(\(\) =>\{const _\$_case_\d+ = _\$_instance_computed\([^]*\}\); return <section><b v-if=/,
 		);
 		// So does a scope's content, and a case element.
 		expect(flat(code)).toMatch(
-			/__content=\{_\$_scope_content\(\(\) =>\{const label = 'statements'; const _\$_case_\d+ = _\$_vapor_computed\(/,
+			/__content=\{_\$_scope_content\(\(\) =>\{const label = 'statements'; const _\$_case_\d+ = _\$_instance_computed\(/,
 		);
 		expect(flat(code)).toMatch(
-			/=== 0\} __content=\{_\$_scope_content\(\(\) =>\{const _\$_case_\d+ = _\$_vapor_computed\([^]*\}\); return <section><b v-if=/,
+			/=== 0\} __content=\{_\$_scope_content\(\(\) =>\{const _\$_case_\d+ = _\$_instance_computed\([^]*\}\); return <section><b v-if=/,
 		);
 		// A \`VaporFor\` row's slot runs once per row.
 		expect(flat(code)).toMatch(
-			/\{\(row\) =>\{const _\$_case_\d+ = _\$_vapor_computed\([^]*switch \(row\.value\.kind\)[^]*return <li><b v-if=/,
+			/\{\(row\) =>\{const _\$_case_\d+ = _\$_instance_computed\([^]*switch \(row\.value\.kind\)[^]*return <li><b v-if=/,
 		);
 	});
 
@@ -5978,7 +6178,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			}`,
 			'App.tsrx',
 		).code;
-		expect(alone).not.toContain('_$_vapor_computed');
+		expect(alone).not.toContain('_$_instance_computed');
 		expect(alone).not.toContain('TsrxScope');
 		expect(alone.match(/return null;/g)).toHaveLength(1);
 
@@ -5997,7 +6197,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			}`,
 			'App.tsrx',
 		).code;
-		expect(beside).toContain('const _$_case_1 = _$_vapor_computed(');
+		expect(beside).toContain('const _$_case_1 = _$_instance_computed(');
 		expect(beside).not.toContain('_$_case_2');
 	});
 

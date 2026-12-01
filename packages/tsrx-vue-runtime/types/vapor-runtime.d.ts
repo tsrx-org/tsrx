@@ -16,6 +16,17 @@ export interface VaporRuntime {
 	 * includes Vapor instances.
 	 */
 	currentInstance: ComponentInternalInstance | null;
+	/**
+	 * Makes `instance` current, with `scope` (by default the instance's own) as
+	 * the active effect scope, and returns what was current before. Absent from
+	 * Vue's CommonJS build.
+	 */
+	setCurrentInstance?(
+		instance: ComponentInternalInstance | null,
+		scope?: EffectScope,
+	): CurrentInstanceSnapshot;
+	/** Makes current again what `setCurrentInstance` returned. */
+	restoreCurrentInstance?(snapshot: CurrentInstanceSnapshot): void;
 	/** Groups a block of rendered nodes behind a single anchor. */
 	VaporFragment: new (nodes: VaporBlock) => VaporFragment;
 	isFragment(value: unknown): value is VaporFragment;
@@ -31,6 +42,9 @@ export interface VaporRuntime {
 	 */
 	nextUid?(): number;
 }
+
+/** The instance and the effect scope that were current, in that order. */
+export type CurrentInstanceSnapshot = [ComponentInternalInstance | null, EffectScope | undefined];
 
 /**
  * Anything Vue's Vapor renderer accepts as a renderable block: a DOM node, a
