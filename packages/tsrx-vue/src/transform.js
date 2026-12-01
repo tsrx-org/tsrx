@@ -1865,6 +1865,8 @@ function renders_own_slot(path) {
 		// which reads the slots where it runs: in another component's
 		// children, as that component, on the server.
 		if (in_children && node.type === 'JSXExpressionContainer') return false;
+		// A class's fields and blocks run when it's built, anywhere.
+		if (node.type === 'ClassBody') return false;
 		if (
 			node.type !== 'ArrowFunctionExpression' &&
 			node.type !== 'FunctionExpression' &&
@@ -1895,7 +1897,15 @@ function slot_function_kind(path, index) {
 	const fn = path[index];
 	const parent = path[index - 1];
 	const container = path[index - 2];
-	if (parent?.type === 'CallExpression' && parent.callee === fn && parent.arguments.length === 0) {
+	if (
+		parent?.type === 'CallExpression' &&
+		parent.callee === fn &&
+		parent.arguments.length === 0 &&
+		// A generator's body runs when it's iterated; an async one's, after an
+		// `await`, later.
+		!(/** @type {AST.Function} */ (fn).generator) &&
+		!(/** @type {AST.Function} */ (fn).async)
+	) {
 		return 'call';
 	}
 	if (

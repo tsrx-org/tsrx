@@ -766,6 +766,28 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		);
 	});
 
+	it('keeps a class field, a generator and an async function on the old form', () => {
+		const { code } = compile(
+			`function Card(p: any) @{
+				class Holder {
+					view = <p>{p.children}</p>;
+				}
+				const views = (function* () {
+					yield <i>{p.children}</i>;
+				})();
+				const later = (async () => <u>{p.children}</u>)();
+				<div>{new Holder().view}{views.next().value}{String(!!later)}</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// Each runs its JSX later, wherever it's built or iterated.
+		expect(code).toContain('view = <p>{_$_Card_slots.default?.() ?? p.children}</p>;');
+		expect(code).toContain('yield <i>{_$_Card_slots.default?.() ?? p.children}</i>;');
+		expect(code).toContain('(async () => <u>{_$_Card_slots.default?.() ?? p.children}</u>)()');
+		expect(code).not.toContain('<slot>');
+	});
+
 	it("keeps JSX in an expression in another component's children on the old form", () => {
 		const { code } = compile(
 			`function Sink() @{
