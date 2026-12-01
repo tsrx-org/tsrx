@@ -2,7 +2,7 @@
 /** @import { VaporRuntime } from '../types/vapor-runtime' */
 
 import * as Vue from 'vue';
-import { computed, EffectScope, getCurrentScope, warn } from 'vue';
+import { computed, EffectScope, ErrorCodes, getCurrentScope, handleError, warn } from 'vue';
 
 // Vue's instance internals are read off the namespace by static member access
 // (`Vue.setCurrentInstance`), never through a binding that holds the
@@ -31,7 +31,11 @@ let warned = false;
  * A cleanup of the last run that throws (an `onScopeDispose` the discriminant
  * registered) is returned as the getter returns a throw in the `switch`, a
  * `SwitchThrow`, so it goes where that would; the `switch` still runs, so the
- * `computed` keeps following what it reads.
+ * `computed` keeps following what it reads. When the `switch` throws too, its
+ * throw is returned, and the cleanup's goes first to Vue's error handling from
+ * the instance, as the scheduler sends what an update of that instance throws
+ * (`COMPONENT_UPDATE`): the same place, the `@catch` around a `@try` body or
+ * the app's handler.
  *
  * Where Vue doesn't export its instance setters (its CommonJS build, which has
  * no Vapor renderer and which a server renders with) or no instance is
@@ -46,7 +50,11 @@ export function instance_computed(getter) {
 	const set = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue)).setCurrentInstance;
 	const restore = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue)).restoreCurrentInstance;
 	if (!set || !restore || instance === undefined) {
+		// The bundler drops the check, and the message, from a production
+		// build.
 		if (
+			typeof process !== 'undefined' &&
+			process.env.NODE_ENV !== 'production' &&
 			!warned &&
 			typeof (/** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue)).renderEffect) ===
 				'function'
@@ -76,6 +84,10 @@ export function instance_computed(getter) {
 			}
 			const value = /** @type {number | SwitchThrow} */ (scope.run(() => getter(previous)));
 			if (!cleanup) return value;
+			if (typeof value === 'object') {
+				handleError(cleanup.error, instance, ErrorCodes.COMPONENT_UPDATE);
+				return value;
+			}
 			return {
 				error: cleanup.error,
 				index: typeof previous === 'object' ? previous.index : (previous ?? -1),

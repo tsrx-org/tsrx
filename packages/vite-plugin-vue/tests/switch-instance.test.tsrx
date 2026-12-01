@@ -366,6 +366,48 @@ function TryRisky() @{
 	</div>
 }
 
+// The run for `v = 2` registers a cleanup that throws, and the
+// discriminant throws itself for `v = 9`.
+function both(v: number) {
+	onScopeDispose(() => {
+		if (v === 2) throw new Error('cleanup ' + v);
+	});
+	if (v === 9) throw new Error('disc ' + v);
+	return v;
+}
+
+function Both() @{
+	<p>
+		@switch (both(n.value)) {
+			@case 1: {
+				<i>{'one'}</i>
+			}
+			@default: {
+				<b>{'other ' + n.value}</b>
+			}
+		}
+	</p>
+}
+
+function TryBoth() @{
+	<div>
+		@try {
+			<p>
+				@switch (both(n.value)) {
+					@case 1: {
+						<i>{'one'}</i>
+					}
+					@default: {
+						<b>{'other'}</b>
+					}
+				}
+			</p>
+		} @catch (e) {
+			<b>{'caught ' + (e as Error).message}</b>
+		}
+	</div>
+}
+
 let failing: { value: unknown } | null = null;
 
 function Failing() @{
@@ -501,5 +543,48 @@ describe('tsrx-vue @switch whose discriminant or case test needs the component',
 			await flush();
 		}
 		expect(container.textContent).toBe('caught cleanup 2');
+	});
+
+	it("reports both a throw from the last run's cleanup and one in the switch", async () => {
+		n.value = 1;
+		const errors: string[] = [];
+		const app = createVaporApp(Both);
+		app.config.errorHandler = (error) => {
+			errors.push((error as Error).message);
+		};
+		app.mount(container);
+		const seen: string[] = [];
+		try {
+			for (const value of [2, 9, 1]) {
+				n.value = value;
+				await flush();
+				seen.push(container.textContent ?? '');
+			}
+		} finally {
+			app.unmount();
+		}
+		expect(errors).toEqual(['cleanup 2', 'disc 9']);
+		expect(seen).toEqual(['other 2', 'other 9', 'one']);
+	});
+
+	it("sends a @try body's cleanup throw and switch throw in the same run to its @catch", async () => {
+		n.value = 1;
+		const errors: string[] = [];
+		const app = createVaporApp(TryBoth);
+		app.config.errorHandler = (error) => {
+			errors.push((error as Error).message);
+		};
+		app.mount(container);
+		try {
+			for (const value of [2, 9]) {
+				n.value = value;
+				await flush();
+			}
+			// Both reach the `@catch`, which shows the last.
+			expect(container.textContent).toBe('caught disc 9');
+			expect(errors).toEqual([]);
+		} finally {
+			app.unmount();
+		}
 	});
 });
