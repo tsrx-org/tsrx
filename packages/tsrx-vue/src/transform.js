@@ -4556,11 +4556,13 @@ function calls_instance(callee, seen) {
 	if (!binding) return reads_owner(callee);
 	if (seen.has(binding)) return false;
 	seen.add(binding);
-	// Vue's own function, imported or taken out of its namespace; the
-	// namespace itself (`'*'`) isn't a function.
+	// Vue's own function, imported or taken out of its namespace by name. The
+	// namespace itself (`'*'`) is reached through a take whose name isn't
+	// known (a default, a computed key, an alias of the namespace), which
+	// counts.
 	const imported = owner_import(binding) ?? namespace_member(binding);
 	if (imported !== null) {
-		return is_owner_name(imported) || INSTANCE_CALLS.has(imported);
+		return imported === '*' || is_owner_name(imported) || INSTANCE_CALLS.has(imported);
 	}
 	if (binding.declaration_kind === 'import' || !binding.initial) return reads_owner(callee);
 	const initial = unwrap_expression(/** @type {AST.Node} */ (binding.initial));

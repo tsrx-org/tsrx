@@ -4578,6 +4578,9 @@ describe("@tsrx/vue an element's @switch", () => {
 			import { currentInstance, effectScope, getCurrentScope, inject, useAttrs, useId, inject as read } from 'vue';
 			import { currentInstance as owner } from 'vue';
 			const { unref, inject: grab } = Vue;
+			const { inject: fallback = () => null } = Vue;
+			const Namespace = Vue;
+			const { inject: through } = Namespace;
 			function metadata(value: number) {
 				return { kind: value, later: () => useAttrs() };
 			}
@@ -4733,6 +4736,20 @@ describe("@tsrx/vue an element's @switch", () => {
 						}
 					</p>
 					<p>
+						@switch (fallback('k')) {
+							@case 1: {
+								<b>{'destructured with a default'}</b>
+							}
+						}
+					</p>
+					<p>
+						@switch (through('k')) {
+							@case 1: {
+								<b>{'through a namespace alias'}</b>
+							}
+						}
+					</p>
+					<p>
 						@switch (unref(1)) {
 							@case 1: {
 								<b>{'destructured unref'}</b>
@@ -4794,7 +4811,7 @@ describe("@tsrx/vue an element's @switch", () => {
 		expect(code).toMatch(/_\$_vapor_computed\([^]*?switch \(metadata\(1\)\.kind\)/);
 		expect(code).toMatch(/_\$_vapor_computed\([^]*?switch \(useAttrs\)/);
 		expect(code).toMatch(/_\$_vapor_computed\([^]*?switch \(attrs\.mode\)/);
-		expect(code.match(/return null;/g)).toHaveLength(16);
+		expect(code.match(/return null;/g)).toHaveLength(18);
 	});
 
 	it('keeps the shared lowering for one a later authored v-else would join', () => {
