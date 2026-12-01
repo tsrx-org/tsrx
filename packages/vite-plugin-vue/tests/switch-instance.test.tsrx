@@ -8,6 +8,7 @@ import {
 	provide,
 	ref,
 	useAttrs,
+	watchEffect,
 } from 'vue';
 import { defineVaporComponent } from 'vue-jsx-vapor';
 import { instance_computed } from '@tsrx/vue/error-boundary';
@@ -276,7 +277,8 @@ function disposing(row: string) {
 	return n.value;
 }
 
-// The getter also runs in the effect scope it was made in, a row's here.
+// Each run of the getter has an effect scope of its own, under the one the
+// `computed` was made in (a row's here), stopped when it runs again.
 function Rows() @{
 	<ul>
 		@for (const row of rows.value; key row) {
@@ -292,6 +294,35 @@ function Rows() @{
 			</li>
 		}
 	</ul>
+}
+
+const tick = ref(0);
+const calls: number[] = [];
+
+function watching() {
+	watchEffect(() => calls.push(tick.value));
+	return n.value;
+}
+
+// A watcher the discriminant makes lives until it runs again, as in an
+// expression child.
+function Watching() @{
+	<div>
+		@try {
+			<p>
+				@switch (watching()) {
+					@case 1: {
+						<i>{'one'}</i>
+					}
+					@default: {
+						<b>{'other'}</b>
+					}
+				}
+			</p>
+		} @catch (e) {
+			<b>{'caught'}</b>
+		}
+	</div>
 }
 
 let failing: { value: unknown } | null = null;
@@ -364,7 +395,7 @@ describe('tsrx-vue @switch whose discriminant or case test needs the component',
 		expect(runs).toBe(after_mount + 1);
 	});
 
-	it("runs the getter in its row's effect scope", async () => {
+	it("runs the getter in a scope of its own under its row's", async () => {
 		n.value = 1;
 		rows.value = ['a', 'b'];
 		disposed.length = 0;
@@ -372,14 +403,28 @@ describe('tsrx-vue @switch whose discriminant or case test needs the component',
 		n.value = 2;
 		await flush();
 		expect(container.textContent).toBe('a otherb other');
+		expect(disposed.sort()).toEqual(['a', 'b']);
 		rows.value = ['a'];
 		await flush();
-		expect(disposed.sort()).toEqual(['b', 'b']);
+		expect(disposed.sort()).toEqual(['a', 'b', 'b']);
 	});
 
 	it('restores the instance when the getter throws', async () => {
 		await render(Failing);
 		expect(() => failing?.value).toThrow('getter');
 		expect((Vue as unknown as { currentInstance: unknown }).currentInstance).toBe(null);
+	});
+
+	it('stops what the last run of the getter made', async () => {
+		n.value = 1;
+		await render(Watching);
+		for (const value of [2, 3]) {
+			n.value = value;
+			await flush();
+		}
+		calls.length = 0;
+		tick.value++;
+		await flush();
+		expect(calls).toEqual([1]);
 	});
 });

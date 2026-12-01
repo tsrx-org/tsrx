@@ -1236,13 +1236,15 @@ export function scope_content(content) {
 }
 
 /**
- * A `computed` whose getter runs with the instance and effect scope that were
- * current when it was made, as a Vapor render effect runs its render. The
- * `@tsrx/vue` compiler runs a lowered `@switch` in one. When something a
- * `computed` read changes, Vue runs its getter again as an effect that read it
- * checks whether to run, before that effect makes its instance current, so a
- * plain `computed`'s getter then runs with no current instance: `inject()`
- * warns and reads `undefined`, and `useAttrs()` throws.
+ * A `computed` whose getter runs as vue-jsx-vapor's `setNodes` runs an
+ * expression child in its render effect: with the component instance that
+ * was current when the `computed` was made, in an effect scope of its own
+ * under the scope that was current then, which stops when the getter runs
+ * again. The `@tsrx/vue` compiler runs a lowered `@switch` in one. When
+ * something a `computed` read changes, Vue runs its getter again as an effect
+ * that read it checks whether to run, before that effect makes its instance
+ * current, so a plain `computed`'s getter then runs with no current instance:
+ * `inject()` warns and reads `undefined`, and `useAttrs()` throws.
  *
  * Where Vue doesn't export its instance setters (its CommonJS build, which has
  * no Vapor renderer and which a server renders with) or no instance is
@@ -1256,11 +1258,16 @@ export function instance_computed(getter) {
 	const instance = vapor.currentInstance;
 	const { setCurrentInstance, restoreCurrentInstance } = vapor;
 	if (!instance || !setCurrentInstance || !restoreCurrentInstance) return computed(getter);
-	const scope = getCurrentScope();
+	const parent = getCurrentScope();
+	/** @type {EffectScope | undefined} */
+	let scope;
 	return computed((previous) => {
-		const prev = setCurrentInstance(instance, scope);
+		const prev = setCurrentInstance(instance, parent);
 		try {
-			return getter(previous);
+			// What the last run made, a watcher or an `onScopeDispose`, stops.
+			scope?.stop();
+			scope = new EffectScope();
+			return /** @type {T} */ (scope.run(() => getter(previous)));
 		} finally {
 			restoreCurrentInstance(prev);
 		}
