@@ -1,7 +1,8 @@
+import * as Vue from 'vue';
 import {
 	createVaporApp,
-	getCurrentInstance,
 	inject,
+	onScopeDispose,
 	onMounted,
 	onUnmounted,
 	provide,
@@ -266,6 +267,32 @@ function Provider() @{
 	</div>
 }
 
+const rows = ref(['a', 'b']);
+const disposed: string[] = [];
+
+function disposing(row: string) {
+	onScopeDispose(() => disposed.push(row));
+	return n.value;
+}
+
+// The getter also runs in the effect scope it was made in, a row's here.
+function Rows() @{
+	<ul>
+		@for (const row of rows.value; key row) {
+			<li>
+				@switch (disposing(row)) {
+					@case 1: {
+						<i>{row + ' one'}</i>
+					}
+					@default: {
+						<b>{row + ' other'}</b>
+					}
+				}
+			</li>
+		}
+	</ul>
+}
+
 function CountedProvider() @{
 	provide('mode', 'M');
 	<Counted />
@@ -319,10 +346,24 @@ describe('tsrx-vue @switch whose discriminant or case test needs the component',
 		await flush();
 		expect(container.textContent).toBe('other');
 		expect(runs).toBe(after_mount + 1);
-		expect(getCurrentInstance()).toBe(null);
+		// What was current before the getter ran is current again.
+		expect((Vue as unknown as { currentInstance: unknown }).currentInstance).toBe(null);
 		app.unmount();
 		n.value = 3;
 		await flush();
 		expect(runs).toBe(after_mount + 1);
+	});
+
+	it("runs the getter in its row's effect scope", async () => {
+		n.value = 1;
+		rows.value = ['a', 'b'];
+		disposed.length = 0;
+		await render(Rows);
+		n.value = 2;
+		await flush();
+		expect(container.textContent).toBe('a otherb other');
+		rows.value = ['a'];
+		await flush();
+		expect(disposed.sort()).toEqual(['b', 'b']);
 	});
 });

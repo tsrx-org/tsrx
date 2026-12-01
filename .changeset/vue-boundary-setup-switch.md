@@ -1,5 +1,6 @@
 ---
 '@tsrx/vue': patch
+'@tsrx/vue-runtime': patch
 ---
 
 On the Vue target, a host element's child `@switch` in a `@try` body that has a
@@ -40,23 +41,20 @@ as one render of the body. A `@try` body, and a `@catch` body without
 read changes; a `@pending` body and an object `setup` run once each time they
 mount.
 
-A `@switch` whose discriminant or a case test needs the component as the current
-instance now keeps the shared lowering, in a component function, a `TsrxScope`'s
-content and a `VaporFor` row's element too. That is one that calls an owner
-function (`useAttrs`, `useSlots`, `getCurrentInstance` and the others the
-`TsrxScope` guard lists), `inject`, `hasInjectionContext`, `useId`,
-`getCurrentScope`, `effectScope`, `effect`, a watcher or a lifecycle hook,
-directly, through an alias (an import, a `const`, or one taken out of Vue's
-namespace), through a function of the module whose parameters or body call one
-when it runs, or by passing such a function to a call, or one that reads
-`currentInstance`; a function the expression only holds, without calling it,
-doesn't count. Vue runs a `computed` getter again with no current instance or
-effect scope, so since 0.5.0 such a `switch` in a component function threw
-(`useAttrs()`), or warned and read `undefined` (`inject()`) or `''` (`useId()`),
-after the first update, and showed the wrong case. A `switch` kept this way has
-the shared lowering's limits: it doesn't hydrate, it renders its case again on
-each change it reads, and a case's setup statements run in the component, again
-on each such change, as before 0.5.0. These aren't seen: a composable of another
-module that calls one (`useRoute()`) and a method of an object; call such a
-composable in the component's setup and switch on what it returned. A `@switch`
-that is a whole `VaporFor` row isn't checked, as before.
+Every lowered `@switch` now runs its `computed` through `instance_computed`, new
+in `@tsrx/vue-runtime`, which makes current, while the getter runs, the
+component instance and effect scope that were current when the `computed` was
+made, as a Vapor render effect does for its render. When something the getter
+read changes, Vue runs it again as an effect that read it checks whether to run,
+before that effect makes its instance current, so the getter ran with no current
+instance. Since 0.5.0, a `@switch` in a component function, a `TsrxScope`'s
+content or a `VaporFor` row whose discriminant or a case test called `inject()`,
+also through another module's composable such as vue-router's `useRoute()`, read
+`undefined` after the first update and showed the wrong case, and one that
+called `useAttrs()` threw. Now they follow their value wherever the `@switch`
+lowers, and hydrate. With `runtimeImports: 'direct'`, the compiled output
+imports `instance_computed` from `@tsrx/vue-runtime/error-boundary`, so the app
+needs the `@tsrx/vue-runtime` released with this `@tsrx/vue`. Where Vue's build
+doesn't export its instance setters (its CommonJS build, which a Node server
+renders with), `instance_computed` is a plain `computed`, as before; a server
+runs the `switch` once.
