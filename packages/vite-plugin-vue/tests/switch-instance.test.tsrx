@@ -587,4 +587,30 @@ describe('tsrx-vue @switch whose discriminant or case test needs the component',
 			app.unmount();
 		}
 	});
+
+	it('keeps following its value when nothing handles the two throws', async () => {
+		n.value = 1;
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const thrown: string[] = [];
+		const app = createVaporApp(Both);
+		app.mount(container);
+		try {
+			for (const value of [2, 9, 1]) {
+				n.value = value;
+				await flush().catch((error: Error) => thrown.push(error.message));
+			}
+			// Vue throws the switch's, unhandled, in development, and logs the
+			// cleanup's, which can't leave the getter.
+			expect(thrown).toEqual(['disc 9']);
+			expect(logged.mock.calls.some((call) => (call[0] as Error)?.message === 'cleanup 2')).toBe(
+				true,
+			);
+			expect(container.textContent).toBe('one');
+		} finally {
+			app.unmount();
+			logged.mockRestore();
+			warned.mockRestore();
+		}
+	});
 });

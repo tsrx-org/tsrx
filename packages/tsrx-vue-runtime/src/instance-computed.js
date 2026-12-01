@@ -87,8 +87,17 @@ export function instance_computed(getter) {
 			if (!cleanup) return value;
 			if (typeof value === 'object') {
 				// `ErrorCodes.COMPONENT_UPDATE`, as a number: the enum object would
-				// come into the bundle with its names.
-				handleError(cleanup.error, instance, 15);
+				// come into the bundle with its names. Nothing may leave the getter,
+				// or the `computed` would follow nothing: an unhandled error is
+				// logged in development rather than thrown, and one thrown in
+				// production (`throwUnhandledErrorInProduction`) is thrown after.
+				try {
+					handleError(cleanup.error, instance, 15, false);
+				} catch (error) {
+					queueMicrotask(() => {
+						throw error;
+					});
+				}
 				return value;
 			}
 			return {
