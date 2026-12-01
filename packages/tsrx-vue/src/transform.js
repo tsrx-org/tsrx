@@ -15,7 +15,6 @@ import {
 	create_generated_identifier,
 	createJsxTransform,
 	destructure_for_of_item,
-	DYNAMIC_IMPORT_LOCAL,
 	ERROR_BOUNDARY_INTERNAL_NAME,
 	error,
 	findFirstTopLevelAwait,
@@ -1825,7 +1824,6 @@ function renders_children_as_nodes(name, ancestors) {
 	return (
 		name.name !== 'Fragment' &&
 		name.name !== FRAGMENT_INTERNAL_NAME &&
-		!name.name.startsWith(DYNAMIC_IMPORT_LOCAL) &&
 		names_component(name.name, ancestors)
 	);
 }
