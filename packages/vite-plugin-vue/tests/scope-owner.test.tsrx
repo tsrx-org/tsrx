@@ -23,6 +23,7 @@ import {
 	setTemplateRefBinding,
 } from 'vue';
 import * as Vue from 'vue';
+import { useAttrs as attrsAlias, useModel as modelAlias } from 'vue';
 import { defineVaporComponent, getCurrentInstance, h, useFullProps, useProps } from 'vue-jsx-vapor';
 
 // A branch with setup statements that calls a composable acting on the
@@ -291,6 +292,75 @@ function CapturesSiblings() @{
 	</div>
 }
 
+// The same composables reached another way: under another name, through a
+// destructure of Vue's namespace, or through a function of the module's own.
+
+function AliasedAttrsChild() @{
+	<div class="owner-aliased-attrs">
+		@if (on.value) {
+			const attrs = attrsAlias();
+			<b>{String(attrs.title)}</b>
+		}
+	</div>
+}
+
+function AliasedAttrsHost() @{
+	<AliasedAttrsChild title="hello" />
+}
+
+const { useSlots: slotsFromNamespace } = Vue;
+
+function DestructuredSlotsChild() @{
+	<div class="owner-destructured-slots">
+		@if (on.value) {
+			const slots = slotsFromNamespace();
+			<b>{Object.keys(slots).join(',')}</b>
+		}
+	</div>
+}
+
+function DestructuredSlotsHost() @{
+	<DestructuredSlotsChild>
+		<i>{'given'}</i>
+	</DestructuredSlotsChild>
+}
+
+function useTitle() {
+	return String(useAttrs().title);
+}
+
+function WrappedAttrsChild() @{
+	<div class="owner-wrapped-attrs">
+		@if (on.value) {
+			const title = useTitle();
+			<b>{title}</b>
+		}
+	</div>
+}
+
+function WrappedAttrsHost() @{
+	<WrappedAttrsChild title="hello" />
+}
+
+const AliasedModelChild = defineVaporComponent(
+	(props: { modelValue?: string }) => @{
+		<div class="owner-aliased-model">
+			@if (on.value) {
+				const model = modelAlias(props, 'modelValue');
+				<button onClick={() => (model.value = 'changed')}>{String(model.value)}</button>
+			}
+		</div>
+	},
+	{ props: ['modelValue'], emits: ['update:modelValue'] },
+);
+
+function AliasedModelHost() @{
+	<AliasedModelChild
+		modelValue={model_value.value}
+		onUpdate:modelValue={(value: string) => (model_value.value = value)}
+	/>
+}
+
 async function mount(component: unknown) {
 	const warnings: string[] = [];
 	const app = createVaporApp(component as Parameters<typeof createVaporApp>[0]);
@@ -440,6 +510,38 @@ describe('tsrx-vue a branch that calls a composable acting on its component', ()
 	});
 
 	it.each([
+		['an aliased useAttrs', AliasedAttrsHost, '.owner-aliased-attrs b', 'hello'],
+		[
+			'useSlots destructured from Vue',
+			DestructuredSlotsHost,
+			'.owner-destructured-slots b',
+			'default',
+		],
+		[
+			'a function of its own that calls useAttrs',
+			WrappedAttrsHost,
+			'.owner-wrapped-attrs b',
+			'hello',
+		],
+	] as const)('reads its component through %s', async (_name, host, selector, text) => {
+		const { app, warnings } = await mount(host);
+		expect(container.querySelector(selector)?.textContent).toBe(text);
+		expect(warnings).toEqual([]);
+		app.unmount();
+	});
+
+	it('reads and updates its component’s model with an aliased useModel', async () => {
+		const { app, warnings } = await mount(AliasedModelHost);
+		const button = container.querySelector('.owner-aliased-model button') as HTMLElement;
+		expect(button.textContent).toBe('initial');
+		button.click();
+		await flush();
+		expect(model_value.value).toBe('changed');
+		expect(warnings).toEqual([]);
+		app.unmount();
+	});
+
+	it.each([
 		['useHost', 'x-tsrx-scope-host', HostElement],
 		['useShadowRoot', 'x-tsrx-scope-shadow-root', ShadowRootElement],
 	] as const)('reads its custom element with %s', async (_name, tag, element_class) => {
@@ -450,6 +552,135 @@ describe('tsrx-vue a branch that calls a composable acting on its component', ()
 		expect(element.shadowRoot?.textContent).toBe(tag.toUpperCase());
 		element.remove();
 	});
+});
+
+// A statement branch beside an expression hydrates only through `TsrxScope`
+// (the shared lowering throws "No current hydration node was found" and the
+// component stops updating), so code elsewhere in the component that only
+// uses what an owner call returned, or a list it maps, mustn't keep it there.
+
+const beside = ref({ on: true, name: 'Ann' });
+
+function BesideCounter(props: { label: string }) @{
+	const count = ref(0);
+	<button class="counter" onClick={() => count.value++}>
+		{props.label + ':' + count.value}
+	</button>
+}
+
+function SetupAttrsBeside(props: { on: boolean; name: string }) @{
+	const attrs = useAttrs();
+	<p>
+		@if (props.on) {
+			const label = props.name + String(attrs.title ?? '');
+			<BesideCounter {label} />
+		}
+		{props.name}
+	</p>
+}
+
+function rowLabel(item: string) {
+	return item + String(useAttrs().suffix ?? '');
+}
+
+function MapHelperBeside(props: { items: string[]; on: boolean; name: string }) @{
+	const rows = props.items.map(rowLabel);
+	<div>
+		<span>{rows.join(',')}</span>
+		<p>
+			@if (props.on) {
+				const label = props.name + '!';
+				<BesideCounter {label} />
+			}
+			{props.name}
+		</p>
+	</div>
+}
+
+function FilterAttrsBeside(props: { items: string[]; on: boolean; name: string }) @{
+	const attrs = useAttrs();
+	const shown = props.items.filter((item) => item !== attrs.skip);
+	<div>
+		<span>{shown.join(',')}</span>
+		<p>
+			@if (props.on) {
+				const label = props.name + '!';
+				<BesideCounter {label} />
+			}
+			{props.name}
+		</p>
+	</div>
+}
+
+const besides = [
+	[
+		"what useAttrs() returned in its component's setup",
+		() => <SetupAttrsBeside on={beside.value.on} name={beside.value.name} title="!" />,
+		'<p title="!"><button class="counter">Ann!:0</button>Ann</p>',
+		'<p title="!"><button class="counter">Bo!:0</button>Bo</p>',
+	],
+	[
+		'props beside a list mapped by a helper that calls useAttrs()',
+		() => (
+			<MapHelperBeside
+				items={['a', 'b']}
+				suffix="*"
+				on={beside.value.on}
+				name={beside.value.name}
+			/>
+		),
+		'<div suffix="*"><span>a*,b*</span><p><button class="counter">Ann!:0</button>Ann</p></div>',
+		'<div suffix="*"><span>a*,b*</span><p><button class="counter">Bo!:0</button>Bo</p></div>',
+	],
+	[
+		'props beside a list filtered by what useAttrs() returned',
+		() => (
+			<FilterAttrsBeside
+				items={['a', 'b']}
+				skip="b"
+				on={beside.value.on}
+				name={beside.value.name}
+			/>
+		),
+		'<div skip="b"><span>a</span><p><button class="counter">Ann!:0</button>Ann</p></div>',
+		'<div skip="b"><span>a</span><p><button class="counter">Bo!:0</button>Bo</p></div>',
+	],
+] as const;
+
+describe('tsrx-vue hydrating a statement branch beside an expression', () => {
+	beforeEach(() => {
+		beside.value = { on: true, name: 'Ann' };
+	});
+
+	it.each(besides)(
+		'hydrates a branch that reads %s through TsrxScope, then follows',
+		async (_name, host, markup, renamed) => {
+			container.innerHTML = markup;
+			const server_node = container.querySelector('button');
+			const errors: unknown[] = [];
+			const app = createVaporSSRApp(host);
+			app.config.errorHandler = (error) => {
+				errors.push(error);
+			};
+			try {
+				app.mount(container);
+				await flush();
+				expect(container.querySelector('button')).toBe(server_node);
+				(server_node as HTMLElement).click();
+				await flush();
+				expect(container.querySelector('button')?.textContent).toBe('Ann!:1');
+				beside.value = { on: false, name: 'Bo' };
+				await flush();
+				expect(container.querySelector('button')).toBe(null);
+				beside.value = { on: true, name: 'Bo' };
+				await flush();
+				expect(container.innerHTML.replace(/<!--[^]*?-->/g, '')).toBe(renamed);
+				expect(errors).toEqual([]);
+			} finally {
+				app.unmount();
+			}
+		},
+	);
 });
 
 // `vapor-for-ssr.test.js` renders these on the server, in the IIFE branch's
@@ -472,6 +703,18 @@ const hydrated = [
 		ModelHost,
 		'<div class="owner-model"><!--[--><button>initial</button><!--]--></div>',
 		'initial',
+	],
+	[
+		'an aliased useAttrs',
+		AliasedAttrsHost,
+		'<div class="owner-aliased-attrs" title="hello"><!--[--><b>hello</b><!--]--></div>',
+		'hello',
+	],
+	[
+		'a function of its own that calls useAttrs',
+		WrappedAttrsHost,
+		'<div class="owner-wrapped-attrs" title="hello"><!--[--><b>hello</b><!--]--></div>',
+		'hello',
 	],
 ] as const;
 
