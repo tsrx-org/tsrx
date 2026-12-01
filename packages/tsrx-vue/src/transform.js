@@ -4366,6 +4366,13 @@ function renders_children_once(element) {
 function switch_directive_elements(node, declarations, transform_context) {
 	if (!is_lowered_switch(node)) return null;
 	const statement = lowered_switch_statement(node);
+	if (
+		[statement.discriminant, ...statement.cases.map((switch_case) => switch_case.test)].some(
+			(expression) => expression && needs_instance(expression),
+		)
+	) {
+		return null;
+	}
 	// A case with setup statements renders a `TsrxScope` element, made once
 	// the `@switch` lowers.
 	const outputs = statement.cases.map((switch_case) => {
@@ -4407,6 +4414,32 @@ function switch_directive_elements(node, declarations, transform_context) {
 		);
 	});
 	return elements;
+}
+
+/**
+ * Whether `node`, a `@switch`'s discriminant or a case test, needs the
+ * component as the current instance: it reads owner code (`reads_owner`), or
+ * calls `inject` or `hasInjectionContext`. The lowering runs the `switch` in
+ * a `computed` getter, which Vue runs again, after the first time, with no
+ * current instance (while it checks whether the effect reading it is dirty),
+ * so `useAttrs()` threw and `inject()` returned its default. The shared
+ * lowering runs it in `setNodes`'s effect, which has the instance. A
+ * composable that calls one of them itself (`useRoute()`) isn't seen by name.
+ *
+ * @param {AST.Node} node
+ * @returns {boolean}
+ */
+function needs_instance(node) {
+	if (reads_owner(node)) return true;
+	let found = false;
+	walk(node, null, {
+		CallExpression(call, { next }) {
+			const name = callee_name(call.callee);
+			if (name === 'inject' || name === 'hasInjectionContext') found = true;
+			else next();
+		},
+	});
+	return found;
 }
 
 /**

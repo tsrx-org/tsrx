@@ -4560,13 +4560,86 @@ describe("@tsrx/vue an element's @switch", () => {
 		expect(code).toMatch(
 			/setup: \(props: \{ kind: string \}\) => \{\n\t\tconst _\$_case_2 = _\$_vapor_computed/,
 		);
-		// A render function setup returns runs again: its \`@switch\` keeps
-		// its IIFE.
 		expect(code).toMatch(
 			/\['setup'\]\(props: \{ kind: string \}\) \{\n\t\tconst _\$_case_3 = _\$_vapor_computed/,
 		);
 		expect(code.match(/_\$_vapor_computed\(/g)).toHaveLength(3);
+		// A render function setup returns runs again: its \`@switch\` keeps
+		// its IIFE.
 		expect(code.match(/return null;/g)).toHaveLength(1);
+	});
+
+	it('keeps the shared lowering for one whose discriminant or case test needs the component', () => {
+		// The lowering runs the \`switch\` in a \`computed\` getter, which Vue
+		// runs again with no current instance.
+		const { code } = compile(
+			`import * as Vue from 'vue';
+			import { defineVaporComponent } from 'vue-jsx-vapor';
+			import { inject, useAttrs } from 'vue';
+			function mode() {
+				return useAttrs().mode;
+			}
+			export function Attrs() @{
+				<p>
+					@switch (useAttrs().mode) {
+						@case 'a': {
+							<b>{'attrs'}</b>
+						}
+					}
+				</p>
+			}
+			export function Helper() @{
+				<p>
+					@switch (mode()) {
+						@case 'a': {
+							<b>{'helper'}</b>
+						}
+					}
+				</p>
+			}
+			export function Tried() @{
+				<div>
+					@try {
+						<p>
+							@switch (Vue.inject('mode')) {
+								@case 'a': {
+									<b>{'try'}</b>
+								}
+							}
+						</p>
+					} @catch (e) {
+						<i>{'caught'}</i>
+					}
+				</div>
+			}
+			export const Obj = defineVaporComponent({
+				setup() {
+					return <p>
+						@switch (1) {
+							@case inject('one'): {
+								<b>{'case test'}</b>
+							}
+						}
+					</p>;
+				},
+			});
+			export function FromSetup() @{
+				const attrs = useAttrs();
+				<p>
+					@switch (attrs.mode) {
+						@case 'a': {
+							<b>{'setup'}</b>
+						}
+					}
+				</p>
+			}`,
+			'App.tsrx',
+		);
+
+		// A value read in setup is fine: the getter reads what it returned.
+		expect(code.match(/_\$_vapor_computed\(/g)).toHaveLength(1);
+		expect(code).toMatch(/const _\$_case_1 = _\$_vapor_computed\([^]*?switch \(attrs\.mode\)/);
+		expect(code.match(/return null;/g)).toHaveLength(4);
 	});
 
 	it('keeps the shared lowering for one a later authored v-else would join', () => {
