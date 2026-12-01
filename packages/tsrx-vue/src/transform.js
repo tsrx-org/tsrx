@@ -2643,6 +2643,18 @@ function find_tainted() {
  * @returns {'owner' | 'namespace' | null}
  */
 function import_kind(binding) {
+	const name = owner_import(binding);
+	return name === '*' ? 'namespace' : name !== null && is_owner_name(name) ? 'owner' : null;
+}
+
+/**
+ * The name `binding` imports from a module in `OWNER_SOURCES`, `'*'` for a
+ * namespace or default import, or `null` (also for a type import).
+ *
+ * @param {Binding} binding
+ * @returns {string | null}
+ */
+function owner_import(binding) {
 	if (binding.declaration_kind !== 'import') return null;
 	const declaration = /** @type {AST.ImportDeclaration} */ (binding.initial);
 	if (
@@ -2655,10 +2667,47 @@ function import_kind(binding) {
 	if (!specifier || /** @type {{ importKind?: string }} */ (specifier).importKind === 'type') {
 		return null;
 	}
-	if (specifier.type !== 'ImportSpecifier') return 'namespace';
+	if (specifier.type !== 'ImportSpecifier') return '*';
 	const imported = specifier.imported;
-	const name = imported.type === 'Identifier' ? imported.name : String(imported.value);
-	return is_owner_name(name) ? 'owner' : null;
+	return imported.type === 'Identifier' ? imported.name : String(imported.value);
+}
+
+/**
+ * The name of the owner function of Vue's that `binding` is: an owner
+ * import, or a `const` taken out of a namespace import by its name
+ * (`const { useAttrs } = Vue`, `const read = Vue.useAttrs`); `null` for
+ * anything else.
+ *
+ * @param {Binding} binding
+ * @returns {string | null}
+ */
+function owner_function_name(binding) {
+	if (binding.declaration_kind === 'import') {
+		return import_kind(binding) === 'owner' ? owner_import(binding) : null;
+	}
+	if (binding.declaration_kind !== 'const') return null;
+	const path = binding.references.find(({ node }) => node === binding.node)?.path ?? [];
+	const [declarator, pattern, property] = [path.at(-3), path.at(-2), path.at(-1)];
+	/** @type {string | null} */
+	let name = null;
+	if (
+		property?.type === 'Property' &&
+		pattern?.type === 'ObjectPattern' &&
+		declarator?.type === 'VariableDeclarator' &&
+		declarator.id === pattern &&
+		declarator.init &&
+		is_namespace(declarator.init)
+	) {
+		name = property_key(property);
+	} else if (
+		property?.type === 'VariableDeclarator' &&
+		property.id === binding.node &&
+		property.init
+	) {
+		const init = unwrap_expression(property.init);
+		if (init.type === 'MemberExpression' && is_namespace(init.object)) name = member_name(init);
+	}
+	return name !== null && is_owner_name(name) ? name : null;
 }
 
 /**
@@ -2819,9 +2868,11 @@ const DEFERRED_TYPES = new Set([
 
 /**
  * Whether `node` calls one of Vue's owner functions itself: an owner import
- * under any name, a global named like one (an auto-import), or an owner
- * member of Vue's namespace written out (`Vue.useAttrs()`). Not
- * `resolveDirective`, whose result can be a directive of the module's own.
+ * under any name, one taken out of a namespace import (`owner_function_name`),
+ * a global named like one (an auto-import), or an owner member of Vue's
+ * namespace written out (`Vue.useAttrs()`). Not `resolveDirective`, under any
+ * name: the directive it returns can be the module's own code, which runs
+ * later.
  *
  * @param {AST.Node} node
  * @returns {boolean}
@@ -2829,16 +2880,15 @@ const DEFERRED_TYPES = new Set([
 function calls_vue_owner(node) {
 	if (node.type !== 'CallExpression') return false;
 	const callee = unwrap_expression(node.callee);
-	// A directive it resolves can be the module's own code, which runs later.
-	if (callee_name(callee) === 'resolveDirective') return false;
+	/** @type {string | null} */
+	let name = null;
 	if (callee.type === 'MemberExpression') {
-		const name = member_name(callee);
-		return name !== null && is_owner_name(name) && is_namespace(callee.object);
+		if (is_namespace(callee.object)) name = member_name(callee);
+	} else if (callee.type === 'Identifier') {
+		const binding = resolve_reference(callee);
+		name = binding === null ? callee.name : binding ? owner_function_name(binding) : null;
 	}
-	if (callee.type !== 'Identifier') return false;
-	const binding = resolve_reference(callee);
-	if (binding === null) return is_owner_name(callee.name);
-	return !!binding && import_kind(binding) === 'owner';
+	return name !== null && is_owner_name(name) && name !== 'resolveDirective';
 }
 
 /** Keys `reads_owner` doesn't walk: locations, metadata and types. */

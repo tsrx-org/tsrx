@@ -5607,6 +5607,16 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		["useAttrs() of Vue's namespace", 'const own = Vue.useAttrs();', 'own.title'],
 		['an aliased useAttrs()', 'const own = attrsAlias();', 'own.title'],
 		[
+			"useAttrs() destructured from Vue's namespace",
+			'const { useAttrs: fromVue } = Vue;\nconst own = fromVue();',
+			'own.title',
+		],
+		[
+			"useAttrs() taken from Vue's namespace",
+			'const read = Vue.useAttrs;\nconst own = read();',
+			'own.title',
+		],
+		[
 			'a global useSlots(), as an auto-import fills in',
 			'const own = (useSlots as any)();',
 			'Object.keys(own).join()',
@@ -5679,13 +5689,19 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		},
 	);
 
-	it('keeps the shared lowering for a branch that applies a directive resolveDirective returned', () => {
-		// The directive can be the module's own code, which runs where it's applied.
-		const { code } = compile(
-			`import { useAttrs, resolveDirective, withVaporDirectives } from 'vue';
+	it.each([
+		['resolveDirective', 'resolveDirective'],
+		['resolveDirective imported under another name', 'resolveDirective as findDirective'],
+	])(
+		'keeps the shared lowering for a branch that applies a directive %s returned',
+		(_name, specifier) => {
+			// The directive can be the module's own code, which runs where it's applied.
+			const call = specifier.includes(' as ') ? 'findDirective' : 'resolveDirective';
+			const { code } = compile(
+				`import { useAttrs, ${specifier}, withVaporDirectives } from 'vue';
 			function paint(el: HTMLElement) { el.textContent = String(useAttrs().title ?? 'missing'); }
 			export function App(props: { on: boolean }) @{
-				const paintTitle = resolveDirective('paint');
+				const paintTitle = ${call}('paint');
 				<div>
 					@if (props.on) {
 						const el = <b />;
@@ -5694,11 +5710,12 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 					}
 				</div>
 			}`,
-			'App.tsrx',
-		);
+				'App.tsrx',
+			);
 
-		expect(code).not.toContain('<__TsrxScope ');
-	});
+			expect(code).not.toContain('<__TsrxScope ');
+		},
+	);
 
 	it.each([
 		[
