@@ -4427,6 +4427,8 @@ const INSTANCE_CALLS = new Set([
 	'hasInjectionContext',
 	'useId',
 	'getCurrentScope',
+	'effectScope',
+	'effect',
 	'onScopeDispose',
 	'watch',
 	'watchEffect',
@@ -4476,7 +4478,8 @@ function needs_instance(node, seen = new Set()) {
 	const visit_call = (call, { visit }) => {
 		const callee = call.type === 'TaggedTemplateExpression' ? call.tag : call.callee;
 		const args = call.type === 'TaggedTemplateExpression' ? [call.quasi] : call.arguments;
-		if (calls_instance(callee, seen) || args.some((argument) => reads_owner(argument))) {
+		// A function passed in can be called now, as a callback is.
+		if (calls_instance(callee, seen) || args.some((argument) => calls_instance(argument, seen))) {
 			found = true;
 			return;
 		}
@@ -4509,6 +4512,8 @@ function needs_instance(node, seen = new Set()) {
 		ClassBody: skip,
 		Identifier(identifier) {
 			if (identifier.name === 'currentInstance') found = true;
+			const binding = resolve_reference(identifier);
+			if (binding && owner_import(binding) === 'currentInstance') found = true;
 		},
 		MemberExpression(member, { next }) {
 			if (member_name(member) === 'currentInstance') found = true;
@@ -4528,26 +4533,35 @@ function needs_instance(node, seen = new Set()) {
 function calls_instance(callee, seen) {
 	const name = callee_name(callee);
 	if (name !== null && (OWNER_CALLS.has(name) || INSTANCE_CALLS.has(name))) return true;
-	if (reads_owner(callee)) return true;
 	const target = unwrap_expression(callee);
-	if (target.type !== 'Identifier') return false;
-	const binding = resolve_reference(/** @type {AST.Identifier} */ (target));
-	if (!binding || seen.has(binding)) return false;
+	const binding =
+		target.type === 'Identifier' ? resolve_reference(/** @type {AST.Identifier} */ (target)) : null;
+	if (!binding) return reads_owner(callee);
+	if (seen.has(binding)) return false;
 	seen.add(binding);
-	const imported = owner_import(binding);
-	if (imported !== null && INSTANCE_CALLS.has(imported)) return true;
-	if (binding.declaration_kind === 'import' || !binding.initial) return false;
+	const imported = owner_import(binding) ?? owner_function_name(binding);
+	if (imported !== null) {
+		return imported === '*' || is_owner_name(imported) || INSTANCE_CALLS.has(imported);
+	}
+	if (binding.declaration_kind === 'import' || !binding.initial) return reads_owner(callee);
 	const initial = unwrap_expression(/** @type {AST.Node} */ (binding.initial));
 	// `const read = inject` and the like.
-	if (initial.type === 'Identifier' || initial.type === 'MemberExpression') {
-		return binding.declaration_kind === 'const' && calls_instance(initial, seen);
+	if (
+		binding.declaration_kind === 'const' &&
+		(initial.type === 'Identifier' || initial.type === 'MemberExpression')
+	) {
+		return calls_instance(initial, seen);
 	}
-	return (
-		(initial.type === 'FunctionDeclaration' ||
-			initial.type === 'FunctionExpression' ||
-			initial.type === 'ArrowFunctionExpression') &&
-		needs_instance(initial, seen)
-	);
+	// A function of the module's own: what it runs when called, which also
+	// leaves out what its closures run later.
+	if (
+		initial.type === 'FunctionDeclaration' ||
+		initial.type === 'FunctionExpression' ||
+		initial.type === 'ArrowFunctionExpression'
+	) {
+		return needs_instance(initial, seen);
+	}
+	return reads_owner(callee);
 }
 
 /**
