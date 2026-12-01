@@ -816,6 +816,18 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 			}
 			export function Given({ As, children }: any) @{
 				<As>{children}</As>
+			}
+			const Tags = { Text: 'textarea' };
+			export function More(p: { children?: string }) @{
+				<div>
+					<Tags.Text>{p.children}</Tags.Text>
+					<Unknown>{p.children}</Unknown>
+					{(() => {
+						for (const Looped of ['textarea'] as const) {
+							return <Looped>{p.children}</Looped>;
+						}
+					})()}
+				</div>
 			}`,
 			'App.tsrx',
 		);
@@ -826,6 +838,10 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		expect(code).toContain('<Tag>{_$_App_slots.default?.() ?? p.children}</Tag>');
 		expect(code).toContain('<ModuleTag>{_$_App_slots.default?.() ?? p.children}</ModuleTag>');
 		expect(code).toContain('<As>{_$_Given_slots.default?.() ?? children}</As>');
+		// So could a member tag, a loop binding or a name declared nowhere here.
+		expect(code).toContain('<Tags.Text>{_$_More_slots.default?.() ?? p.children}</Tags.Text>');
+		expect(code).toContain('<Unknown>{_$_More_slots.default?.() ?? p.children}</Unknown>');
+		expect(code).toContain('<Looped>{_$_More_slots.default?.() ?? p.children}</Looped>');
 		// A function, a component or an import is a component.
 		expect(code).toContain(`<Local>${outlet}</Local>`);
 		expect(code).toContain(`<Imported>${outlet}</Imported>`);

@@ -1808,17 +1808,17 @@ function children_slot_outlet(container, path, state) {
  * Whether an element of this name renders a slot outlet among its children
  * as nodes: not one whose content HTML parses as text
  * (`TEXT_CONTENT_ELEMENTS`), where the outlet's comment markers would show
- * as text (`<textarea>`'s value, the page's `<title>`); not a tag held in a
- * binding (`<{tag}>`, or `const Tag = 'textarea'` then `<Tag>`), which could
- * be one of those (`names_component`); and not Vue's `Fragment`, whose server
- * markers don't hydrate an outlet, as a fragment's don't.
+ * as text (`<textarea>`'s value, the page's `<title>`); not a tag that could
+ * hold such a name (`names_component`), such as `<{tag}>`, `<Tag>` after
+ * `const Tag = 'textarea'`, or a member tag (`<Tags.Text>`); and not Vue's
+ * `Fragment`, whose server markers don't hydrate an outlet, as a fragment's
+ * don't.
  *
  * @param {ESTreeJSX.JSXOpeningElement['name']} name
  * @param {AST.Node[]} ancestors the element's ancestors, outermost first
  * @returns {boolean}
  */
 function renders_children_as_nodes(name, ancestors) {
-	if (name.type === 'JSXMemberExpression') return name.property.name !== 'Fragment';
 	if (name.type !== 'JSXIdentifier') return false;
 	if (!/^[A-Z_$]/.test(name.name)) return !TEXT_CONTENT_ELEMENTS.has(name.name);
 	return (
@@ -1829,13 +1829,13 @@ function renders_children_as_nodes(name, ancestors) {
 }
 
 /**
- * Whether `name`, used as a JSX tag, is a component rather than a tag name
- * held in a binding: vue-jsx-vapor renders a capitalised tag through
+ * Whether `name`, used as a JSX tag, is surely a component rather than a tag
+ * name held in a binding: vue-jsx-vapor renders a capitalised tag through
  * `resolveDynamicComponent`, which renders a string as that element. The
  * nearest declaration of `name` around the element decides: a function, a
  * class, an import, or a `define…Component(…)` call is a component; a
- * parameter or any other value could be a string. A name declared nowhere
- * (a global, such as an auto-imported component) counts as a component.
+ * parameter, a loop or `catch` binding, or any other value could be a
+ * string, and so could a name declared nowhere seen here.
  *
  * @param {string} name
  * @param {AST.Node[]} ancestors outermost first
@@ -1845,20 +1845,37 @@ function names_component(name, ancestors) {
 	for (let index = ancestors.length - 1; index >= 0; index -= 1) {
 		const node = ancestors[index];
 		if (
-			(node.type === 'ArrowFunctionExpression' ||
-				node.type === 'FunctionExpression' ||
-				node.type === 'FunctionDeclaration') &&
-			node.params.some((param) => pattern_declares(param, name))
+			node.type === 'ArrowFunctionExpression' ||
+			node.type === 'FunctionExpression' ||
+			node.type === 'FunctionDeclaration'
+		) {
+			if (node.params.some((param) => pattern_declares(param, name))) return false;
+			if (node.type === 'FunctionExpression' && node.id?.name === name) return true;
+		}
+		if (node.type === 'CatchClause' && pattern_declares(node.param, name)) return false;
+		if (
+			(node.type === 'ForStatement' ||
+				node.type === 'ForInStatement' ||
+				node.type === 'ForOfStatement') &&
+			[node.type === 'ForStatement' ? node.init : node.left].some(
+				(head) =>
+					head?.type === 'VariableDeclaration' &&
+					head.declarations.some((declarator) => pattern_declares(declarator.id, name)),
+			)
 		) {
 			return false;
 		}
 		const body =
 			node.type === 'Program' || node.type === 'BlockStatement' || node.type === 'StaticBlock'
 				? /** @type {AST.Node[]} */ (/** @type {{ body: unknown }} */ (node).body)
-				: null;
+				: node.type === 'SwitchCase'
+					? node.consequent
+					: null;
 		for (const statement of body ?? []) {
 			const declaration =
-				statement.type === 'ExportNamedDeclaration' && statement.declaration
+				(statement.type === 'ExportNamedDeclaration' ||
+					statement.type === 'ExportDefaultDeclaration') &&
+				statement.declaration
 					? statement.declaration
 					: statement;
 			if (
@@ -1889,7 +1906,7 @@ function names_component(name, ancestors) {
 			}
 		}
 	}
-	return true;
+	return false;
 }
 
 /**
