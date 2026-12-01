@@ -1,5 +1,6 @@
-import { createVaporSSRApp, onMounted, onUnmounted, ref } from 'vue';
+import { createVaporSSRApp, inject, onMounted, onUnmounted, provide, ref } from 'vue';
 import { defineVaporComponent } from 'vue-jsx-vapor';
+import { inject as lookup } from './switch-instance-modes.ts';
 
 // In its own file, as element-switch-hydration.test.tsrx is. The components
 // are the ones `vapor-for-ssr.test.js` renders on the server, and
@@ -60,6 +61,49 @@ const Obj = defineVaporComponent({
 	},
 });
 
+// `inject()` in the discriminant of a component function's `@switch`: the
+// getter runs with the component current, also after an update.
+function Injected(props: { n: number }) @{
+	<p>
+		@switch (inject('mode', 'none') + props.n) {
+			@case 'M1': {
+				<i>{'one'}</i>
+			}
+			@default: {
+				<CaseCounter label="other" />
+			}
+		}
+	</p>
+}
+
+// A local function named `watch` and an `inject` that isn't Vue's lower as
+// any other call does.
+function watch(value: number) {
+	return value;
+}
+
+function Local(props: { n: number }) @{
+	<p>
+		@switch (watch(props.n) + lookup('')) {
+			@case 1: {
+				<i>{'one'}</i>
+			}
+			@default: {
+				<CaseCounter label="other" />
+			}
+		}
+	</p>
+}
+
+function InjectedHost() @{
+	provide('mode', 'M');
+	<Injected n={n.value} />
+}
+
+function LocalHost() @{
+	<Local n={n.value} />
+}
+
 function TriedHost() @{
 	<Tried n={n.value} />
 }
@@ -68,7 +112,12 @@ function ObjHost() @{
 	<Obj n={n.value} />
 }
 
-const hosts = { Tried: TriedHost, Obj: ObjHost } as const;
+const hosts = {
+	Tried: TriedHost,
+	Obj: ObjHost,
+	Injected: InjectedHost,
+	Local: LocalHost,
+} as const;
 
 type Shape = keyof typeof hosts;
 
@@ -78,18 +127,22 @@ const server_markup = {
 		2: '<div><p title="try"><button class="counter">other:0</button></p></div>',
 	},
 	Obj: { 1: '<p><i>one</i></p>', 2: '<p><button class="counter">other:0</button></p>' },
+	Injected: { 1: '<p><i>one</i></p>', 2: '<p><button class="counter">other:0</button></p>' },
+	Local: { 1: '<p><i>one</i></p>', 2: '<p><button class="counter">other:0</button></p>' },
 } as const;
 
 const shown = {
 	Tried: { 1: 'one', 2: 'other:0', 3: 'other:0' },
 	Obj: { 1: 'one', 2: 'other:0', 3: 'other:0' },
+	Injected: { 1: 'one', 2: 'other:0', 3: 'other:0' },
+	Local: { 1: 'one', 2: 'other:0', 3: 'other:0' },
 } as const;
 
 const cases = (Object.keys(hosts) as Shape[]).flatMap((shape) =>
 	([1, 2] as const).map((start) => [shape, start] as const),
 );
 
-describe('tsrx-vue hydrating a @switch in a @try body or an object-form setup', () => {
+describe('tsrx-vue hydrating a lowered @switch', () => {
 	beforeEach(() => {
 		life.mounted = 0;
 		life.unmounted = 0;

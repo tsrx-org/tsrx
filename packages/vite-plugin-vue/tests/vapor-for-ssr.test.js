@@ -597,8 +597,14 @@ export function TwoBranches({ state }: { state: State }) @{
 	</p>
 }`,
 
-	'boundary-switch.tsrx': `import { onMounted, onUnmounted, ref } from 'vue';
+	'modes.ts': `export function lookup(token: string) {
+	return token.length;
+}
+export { lookup as inject };`,
+
+	'boundary-switch.tsrx': `import { inject, onMounted, onUnmounted, provide, ref } from 'vue';
 import { defineVaporComponent } from 'vue-jsx-vapor';
+import { inject as lookup } from './modes';
 
 const life = { mounted: 0, unmounted: 0 };
 
@@ -652,7 +658,42 @@ export const Obj = defineVaporComponent({
 			</p>
 		);
 	},
-});`,
+});
+
+function Injected(props: { n: number }) @{
+	<p>
+		@switch (inject('mode', 'none') + props.n) {
+			@case 'M1': {
+				<i>{'one'}</i>
+			}
+			@default: {
+				<CaseCounter label="other" />
+			}
+		}
+	</p>
+}
+
+export function InjectedHost(props: { n: number }) @{
+	provide('mode', 'M');
+	<Injected n={props.n} />
+}
+
+function watch(value: number) {
+	return value;
+}
+
+export function Local(props: { n: number }) @{
+	<p>
+		@switch (watch(props.n) + lookup('')) {
+			@case 1: {
+				<i>{'one'}</i>
+			}
+			@default: {
+				<CaseCounter label="other" />
+			}
+		}
+	</p>
+}`,
 };
 
 /** @type {string} */
@@ -1051,10 +1092,10 @@ describe("[vue] a TsrxScope's statements on the server", () => {
 // hydrates this markup.
 describe('[vue] a @switch in a @try body or an object-form setup, on the server', () => {
 	it('renders the picked case', async () => {
-		const { Tried, Obj } = await server.ssrLoadModule('/boundary-switch.tsrx');
+		const { Tried, Obj, InjectedHost, Local } = await server.ssrLoadModule('/boundary-switch.tsrx');
 		/** @type {string[]} */
 		const rendered = [];
-		for (const component of [Tried, Obj]) {
+		for (const component of [Tried, Obj, InjectedHost, Local]) {
 			for (const n of [1, 2]) {
 				rendered.push(await renderToString(createSSRApp(component, { n })));
 			}
@@ -1062,6 +1103,10 @@ describe('[vue] a @switch in a @try body or an object-form setup, on the server'
 		expect(rendered).toEqual([
 			'<div><p title="try"><i>one</i></p></div>',
 			'<div><p title="try"><button class="counter">other:0</button></p></div>',
+			'<p><i>one</i></p>',
+			'<p><button class="counter">other:0</button></p>',
+			'<p><i>one</i></p>',
+			'<p><button class="counter">other:0</button></p>',
 			'<p><i>one</i></p>',
 			'<p><button class="counter">other:0</button></p>',
 		]);

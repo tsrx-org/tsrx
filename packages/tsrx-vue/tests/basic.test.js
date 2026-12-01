@@ -4573,6 +4573,77 @@ describe("@tsrx/vue an element's @switch", () => {
 		expect(code.match(/return null;/g)).toHaveLength(1);
 	});
 
+	it('runs every lowered one in instance_computed, whatever its discriminant calls', () => {
+		// The runtime makes the component current while the getter runs, so a
+		// discriminant or case test that needs it lowers like any other.
+		const source = `import { inject, useAttrs } from 'vue';
+			import { defineVaporComponent } from 'vue-jsx-vapor';
+			import { useMode, inject as lookup } from './modes';
+			function watch(value: number) {
+				return value;
+			}
+			export function Attrs() @{
+				<p>
+					@switch (String(useAttrs().title)) {
+						@case 'T': {
+							<b>{'attrs'}</b>
+						}
+					}
+				</p>
+			}
+			export function Mode() @{
+				<p>
+					@switch (useMode()) {
+						@case 'M': {
+							<b>{'composable'}</b>
+						}
+					}
+				</p>
+			}
+			export function Case(props: { n: number }) @{
+				<p>
+					@switch (props.n) {
+						@case inject('one', 0): {
+							<b>{'case test'}</b>
+						}
+					}
+				</p>
+			}
+			export function Local(props: { n: number }) @{
+				<p>
+					@switch (watch(props.n) + lookup('ab')) {
+						@case 3: {
+							<b>{'local watch, other inject'}</b>
+						}
+					}
+				</p>
+			}
+			export const Obj = defineVaporComponent({
+				setup() {
+					return (
+						<p>
+							@switch (inject('mode', 'none')) {
+								@case 'M': {
+									<b>{'object setup'}</b>
+								}
+							}
+						</p>
+					);
+				},
+			});`;
+		const { code } = compile(source, 'App.tsrx');
+
+		expect(code.match(/_\$_instance_computed\(/g)).toHaveLength(5);
+		expect(code).not.toContain('return null;');
+		expect(code).not.toContain('_$_vapor_computed');
+		expect(code).toContain(
+			"import { instance_computed as _$_instance_computed } from '@tsrx/vue/error-boundary';",
+		);
+		expect(compile(source, 'App.tsrx', { runtimeImports: 'direct' }).code).toContain(
+			"import { instance_computed as _$_instance_computed } from '@tsrx/vue-runtime/error-boundary';",
+		);
+	});
+
 	it('keeps the shared lowering for one a later authored v-else would join', () => {
 		// vue-jsx-vapor joins a \`v-else\` to the \`v-if\` before it past other
 		// elements, text and expressions, so it would join the cases.
