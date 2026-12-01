@@ -2605,7 +2605,7 @@ function find_tainted() {
 	const queue = [];
 	/** @param {Binding} binding */
 	const taint = (binding) => {
-		if (tainted.has(binding) || import_kind(binding) === 'namespace') return;
+		if (tainted.has(binding)) return;
 		if (binding.initial && is_component(binding.initial, binding.node.name)) return;
 		tainted.add(binding);
 		queue.push(binding);

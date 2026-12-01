@@ -4928,6 +4928,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		class Context { static get title() { return attrs().title; } }
 		const configured = { get title() { return attrs().title; } };
 		const titlesIter = { *[Symbol.iterator]() { yield attrs().title; } };
+		const handedOn = attrs(useField as any);
 		const titleComputed = Vue.computed(() => attrs().title);
 		const { ref: refBesideRest, ...vueRest } = Vue;
 		const namespaceBox = { Vue };
@@ -5086,6 +5087,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		],
 		// What holds owner code counts wherever it's read, even only as a value.
 		['a function that calls one, read as a value', 'useField'],
+		['what an owner call returned, given one as an argument', 'handedOn'],
 		['currentInstance read by a computed key', "(namespaceBox.Vue as any)['currentInstance']"],
 		['an owner function pushed by a method', 'pushedFns[0]()'],
 		["a pattern's default", 'defaultRead()'],
