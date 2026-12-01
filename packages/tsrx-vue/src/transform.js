@@ -82,6 +82,16 @@ const SWITCH_PREVIOUS_NAME = IDENTIFIER_OBFUSCATION_PREFIX + 'previous';
  */
 const switch_counts = new WeakMap();
 /**
+ * The local name of the runtime's `instance_computed`, the `computed` a
+ * lowered `@switch` runs in.
+ */
+const INSTANCE_COMPUTED_INTERNAL_NAME = IDENTIFIER_OBFUSCATION_PREFIX + 'instance_computed';
+/**
+ * The compiles that lowered a `@switch`, which import `instance_computed`.
+ * @type {WeakSet<TransformContext>}
+ */
+const instance_computed_contexts = new WeakSet();
+/**
  * The metadata flag on a `@switch`'s shared lowering, which survives the
  * clones a `VaporFor` row goes through.
  */
@@ -2005,7 +2015,7 @@ function render_for_of_as_vapor_for(
 	if (is_lowered_switch(rendered) && lowered_switch_statement(rendered).cases.length > 0) {
 		// The name `switch_in_fragment` gave the row's `computed`.
 		switch_counts.set(transform_context, (switch_counts.get(transform_context) ?? 0) + 1);
-		transform_context.needs_vapor_computed = true;
+		instance_computed_contexts.add(transform_context);
 	}
 
 	transform_context.needs_vapor_for = true;
@@ -2684,18 +2694,6 @@ function owner_function_name(binding) {
 	if (binding.declaration_kind === 'import') {
 		return import_kind(binding) === 'owner' ? owner_import(binding) : null;
 	}
-	const name = namespace_member(binding);
-	return name !== null && is_owner_name(name) ? name : null;
-}
-
-/**
- * The name of the member of a Vue namespace import that a `const` takes out
- * of it (`const { unref } = Vue`, `const read = Vue.inject`), or `null`.
- *
- * @param {Binding} binding
- * @returns {string | null}
- */
-function namespace_member(binding) {
 	if (binding.declaration_kind !== 'const') return null;
 	const path = binding.references.find(({ node }) => node === binding.node)?.path ?? [];
 	const [declarator, pattern, property] = [path.at(-3), path.at(-2), path.at(-1)];
@@ -2718,7 +2716,7 @@ function namespace_member(binding) {
 		const init = unwrap_expression(property.init);
 		if (init.type === 'MemberExpression' && is_namespace(init.object)) name = member_name(init);
 	}
-	return name;
+	return name !== null && is_owner_name(name) ? name : null;
 }
 
 /**
@@ -3714,6 +3712,11 @@ function switch_case_test(case_ref, index, throws) {
 /**
  * `const case_ref = computed(…)`, which runs the `switch` of a lowered
  * `@switch` for the index of the case it picks, or `-1` when none matches.
+ * The runtime's `instance_computed` runs the getter with the component that
+ * made it as the current instance, as a render effect runs: Vue runs a
+ * `computed` getter again, when something it read changes, with no current
+ * instance, where `inject()` or `useAttrs()` in the discriminant would read
+ * nothing or throw.
  * Vue stops running an effect that read a `computed` whose getter threw, so
  * the `computed` returns what the `switch` threw, with the index it held
  * before.
@@ -3728,7 +3731,7 @@ function switch_case_computed(statement, case_ref) {
 	return b.const(
 		case_ref,
 		b.call(
-			VUE_COMPUTED_INTERNAL_NAME,
+			INSTANCE_COMPUTED_INTERNAL_NAME,
 			b.arrow(
 				[previous_ref],
 				b.block([
@@ -4215,6 +4218,7 @@ function scope_branch_switches(element, transform_context) {
 	const recorded = {
 		needs_scope: transform_context.needs_scope,
 		needs_vapor_computed: transform_context.needs_vapor_computed,
+		instance_computed: instance_computed_contexts.has(transform_context),
 		switches: switch_counts.get(transform_context),
 	};
 	/** @type {AST.Statement[]} */
@@ -4242,6 +4246,7 @@ function scope_branch_switches(element, transform_context) {
 	if (reads_owner(branch)) {
 		transform_context.needs_scope = recorded.needs_scope;
 		transform_context.needs_vapor_computed = recorded.needs_vapor_computed;
+		if (!recorded.instance_computed) instance_computed_contexts.delete(transform_context);
 		if (recorded.switches === undefined) switch_counts.delete(transform_context);
 		else switch_counts.set(transform_context, recorded.switches);
 		return null;
@@ -4378,13 +4383,6 @@ function renders_children_once(element) {
 function switch_directive_elements(node, declarations, transform_context) {
 	if (!is_lowered_switch(node)) return null;
 	const statement = lowered_switch_statement(node);
-	if (
-		[statement.discriminant, ...statement.cases.map((switch_case) => switch_case.test)].some(
-			(expression) => expression && needs_instance(expression),
-		)
-	) {
-		return null;
-	}
 	// A case with setup statements renders a `TsrxScope` element, made once
 	// the `@switch` lowers.
 	const outputs = statement.cases.map((switch_case) => {
@@ -4408,7 +4406,7 @@ function switch_directive_elements(node, declarations, transform_context) {
 
 	const count = (switch_counts.get(transform_context) ?? 0) + 1;
 	switch_counts.set(transform_context, count);
-	transform_context.needs_vapor_computed = true;
+	instance_computed_contexts.add(transform_context);
 	const case_ref = create_generated_identifier(`${SWITCH_CASE_NAME}_${count}`);
 	declarations.push(switch_case_computed(statement, case_ref));
 
@@ -4426,163 +4424,6 @@ function switch_directive_elements(node, declarations, transform_context) {
 		);
 	});
 	return elements;
-}
-
-/** Vue functions that need a current instance besides `OWNER_CALLS`. */
-/**
- * Vue functions besides `OWNER_CALLS` that need a current instance or its
- * effect scope: injection, ids, the effect scope, watchers and lifecycle
- * hooks.
- */
-const INSTANCE_CALLS = new Set([
-	'inject',
-	'hasInjectionContext',
-	'useId',
-	'getCurrentScope',
-	'effectScope',
-	'effect',
-	'onScopeDispose',
-	'watch',
-	'watchEffect',
-	'watchPostEffect',
-	'watchSyncEffect',
-	'onBeforeMount',
-	'onMounted',
-	'onBeforeUpdate',
-	'onUpdated',
-	'onBeforeUnmount',
-	'onUnmounted',
-	'onActivated',
-	'onDeactivated',
-	'onRenderTracked',
-	'onRenderTriggered',
-]);
-
-/**
- * Whether evaluating `node`, a `@switch`'s discriminant or a case test, needs
- * the component as the current instance. The lowering runs the `switch` in a
- * `computed` getter, which Vue runs again, after the first time, with no
- * current instance and no effect scope (while it checks whether the effect
- * reading it is dirty), so `useAttrs()` threw and `inject()` read `undefined`
- * after the first update; the shared lowering runs it in `setNodes`'s effect,
- * which has both.
- *
- * It counts a call it makes of one of `OWNER_CALLS` or `INSTANCE_CALLS` by
- * name, of a binding that holds owner code (`reads_owner`), of an alias of
- * one of them (an import from Vue, or a `const` set to one), or of a function
- * of the module's own whose parameters or body need it; an argument that
- * holds owner code, since the call could invoke it; and a read of
- * `currentInstance`. A function in the expression counts only where it's
- * called: as a call's callee or argument. A composable of another module
- * (`useRoute()`), a method of an object, or a function taken out of Vue's
- * namespace by destructuring isn't seen.
- *
- * @param {AST.Node} node
- * @param {Set<Binding>} [seen] the module functions already looked into
- * @returns {boolean}
- */
-function needs_instance(node, seen = new Set()) {
-	let found = false;
-	/**
-	 * @param {AST.CallExpression | AST.NewExpression | AST.TaggedTemplateExpression} call
-	 * @param {{ visit: (node: AST.Node) => void }} context
-	 */
-	const visit_call = (call, { visit }) => {
-		const callee = call.type === 'TaggedTemplateExpression' ? call.tag : call.callee;
-		const args = call.type === 'TaggedTemplateExpression' ? [call.quasi] : call.arguments;
-		// A function passed in can be called now, as a callback is.
-		if (calls_instance(callee, seen) || args.some((argument) => calls_instance(argument, seen))) {
-			found = true;
-			return;
-		}
-		// What the call runs now: its callee and its arguments, functions
-		// included (an immediately called function, a callback).
-		for (const part of [callee, ...args]) {
-			const fn = unwrap_expression(/** @type {AST.Node} */ (part));
-			if (fn.type === 'ArrowFunctionExpression' || fn.type === 'FunctionExpression') {
-				if (needs_instance(/** @type {AST.Node} */ (fn), seen)) found = true;
-			} else {
-				visit(/** @type {AST.Node} */ (part));
-			}
-		}
-	};
-	/** A function not called here runs later, if at all. */
-	const skip = () => {};
-	walk(node, null, {
-		CallExpression: visit_call,
-		NewExpression: visit_call,
-		TaggedTemplateExpression: visit_call,
-		ArrowFunctionExpression(fn, { path, next }) {
-			if (path.length === 0) next();
-		},
-		FunctionExpression(fn, { path, next }) {
-			if (path.length === 0) next();
-		},
-		FunctionDeclaration(fn, { path, next }) {
-			if (path.length === 0) next();
-		},
-		ClassBody: skip,
-		Identifier(identifier) {
-			if (identifier.name === 'currentInstance') found = true;
-			const binding = resolve_reference(identifier);
-			if (binding && owner_import(binding) === 'currentInstance') found = true;
-		},
-		MemberExpression(member, { next }) {
-			if (member_name(member) === 'currentInstance') found = true;
-			else next();
-		},
-	});
-	return found;
-}
-
-/**
- * Whether calling `callee` needs the current instance (`needs_instance`).
- *
- * @param {AST.Node} callee
- * @param {Set<Binding>} seen
- * @returns {boolean}
- */
-function calls_instance(callee, seen) {
-	const name = callee_name(callee);
-	if (name !== null && (OWNER_CALLS.has(name) || INSTANCE_CALLS.has(name))) return true;
-	const target = unwrap_expression(callee);
-	// A method: what its receiver holds isn't called (`tabs.find(…)`), only
-	// an owner member of Vue's namespace counts.
-	if (target.type === 'MemberExpression') {
-		return is_owner_member(/** @type {AST.MemberExpression} */ (target));
-	}
-	const binding =
-		target.type === 'Identifier' ? resolve_reference(/** @type {AST.Identifier} */ (target)) : null;
-	if (!binding) return reads_owner(callee);
-	if (seen.has(binding)) return false;
-	seen.add(binding);
-	// Vue's own function, imported or taken out of its namespace by name. The
-	// namespace itself (`'*'`) is reached through a take whose name isn't
-	// known (a default, a computed key, an alias of the namespace), which
-	// counts.
-	const imported = owner_import(binding) ?? namespace_member(binding);
-	if (imported !== null) {
-		return imported === '*' || is_owner_name(imported) || INSTANCE_CALLS.has(imported);
-	}
-	if (binding.declaration_kind === 'import' || !binding.initial) return reads_owner(callee);
-	const initial = unwrap_expression(/** @type {AST.Node} */ (binding.initial));
-	// `const read = inject` and the like.
-	if (
-		binding.declaration_kind === 'const' &&
-		(initial.type === 'Identifier' || initial.type === 'MemberExpression')
-	) {
-		return calls_instance(initial, seen);
-	}
-	// A function of the module's own: what it runs when called, which also
-	// leaves out what its closures run later.
-	if (
-		initial.type === 'FunctionDeclaration' ||
-		initial.type === 'FunctionExpression' ||
-		initial.type === 'ArrowFunctionExpression'
-	) {
-		return needs_instance(initial, seen);
-	}
-	return reads_owner(callee);
 }
 
 /**
@@ -5911,6 +5752,15 @@ function inject_vue_imports(program, transform_context) {
 		insertAfterDirectives(program, [
 			b.imports([['computed', VUE_COMPUTED_INTERNAL_NAME, 'value']], 'vue'),
 		]);
+	}
+
+	if (instance_computed_contexts.has(transform_context)) {
+		ensure_named_import(
+			program,
+			transform_context.platform.imports.errorBoundary,
+			'instance_computed',
+			INSTANCE_COMPUTED_INTERNAL_NAME,
+		);
 	}
 
 	if (transform_context.needs_use_slots) {
