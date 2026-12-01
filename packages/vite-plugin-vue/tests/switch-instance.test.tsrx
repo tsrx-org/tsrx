@@ -10,6 +10,7 @@ import {
 	useAttrs,
 } from 'vue';
 import { defineVaporComponent } from 'vue-jsx-vapor';
+import { instance_computed } from '@tsrx/vue/error-boundary';
 import { useMode } from './switch-instance-modes.ts';
 
 // A lowered `@switch` runs in a `computed` whose getter Vue runs again, when
@@ -293,6 +294,15 @@ function Rows() @{
 	</ul>
 }
 
+let failing: { value: unknown } | null = null;
+
+function Failing() @{
+	failing = instance_computed(() => {
+		throw new Error('getter');
+	});
+	<i>{'failing'}</i>
+}
+
 function CountedProvider() @{
 	provide('mode', 'M');
 	<Counted />
@@ -365,5 +375,11 @@ describe('tsrx-vue @switch whose discriminant or case test needs the component',
 		rows.value = ['a'];
 		await flush();
 		expect(disposed.sort()).toEqual(['b', 'b']);
+	});
+
+	it('restores the instance when the getter throws', async () => {
+		await render(Failing);
+		expect(() => failing?.value).toThrow('getter');
+		expect((Vue as unknown as { currentInstance: unknown }).currentInstance).toBe(null);
 	});
 });
