@@ -1714,19 +1714,22 @@ and the like), `setCurrentInstance`, or vue-jsx-vapor's `h`, `useProps`,
 or has a string literal `ref` keeps rendering as before, in its component. The
 compiler also follows the module's imports and bindings: a branch that reads an
 owner function imported from Vue under another name or taken out of Vue's
-namespace, anything given or holding one (a stored function, an object, a
-`computed`), or a function or class of the module's own that calls one, or what
-such a function returned, keeps rendering in its component, even where it only
-reads the value, such as a handler. What an owner call returns in the
-component's setup (`const attrs = useAttrs()`) belongs to the component, so
-reading it in a branch keeps the scope. Anything named like one of these still
-counts by name, even a binding of your own (`const h = (n) => n * 2`), a prop
-(`props.useModel()`, `props.currentInstance`) or a member (`factory.h()`). A
-branch kept in its component hydrates as before 0.5.0, which fails beside an
-expression in the same element. A composable of another module that calls one of
-these gets the scope, since the compiler can't see into it, so call it in the
-component's own setup. A string `ref` passed through a binding or a spread in a
-scope registers with the scope.
+namespace, anything given or holding one through a declaration, an assignment, a
+write to a member or a storing method such as `push` or `set` (a stored
+function, an object, a `computed`), or a function or class of the module's own
+that calls one, or what such a function returned, keeps rendering in its
+component, even where it only reads the value, such as a handler. What an owner
+call other than `resolveDirective()` returns in the component's setup
+(`const attrs = useAttrs()`) belongs to the component, so reading it in a branch
+keeps the scope. Anything named like one of these still counts by name, even a
+binding of your own (`const h = (n) => n * 2`), a prop (`props.useModel()`,
+`props.currentInstance`) or a member (`factory.h()`), and so does a value worked
+out with one in setup (what a local `h(2)` returned). A branch kept in its
+component hydrates as before 0.5.0, which fails beside an expression in the same
+element. A composable of another module that calls one of these gets the scope,
+since the compiler can't see into it, so call it in the component's own setup. A
+string `ref` passed through a binding or a spread in a scope registers with the
+scope.
 
 ### Octane
 
