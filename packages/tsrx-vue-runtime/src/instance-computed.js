@@ -2,7 +2,7 @@
 /** @import { VaporRuntime } from '../types/vapor-runtime' */
 
 import * as Vue from 'vue';
-import { computed, EffectScope, ErrorCodes, getCurrentScope, handleError, warn } from 'vue';
+import { computed, EffectScope, getCurrentScope, handleError, warn } from 'vue';
 
 // Vue's instance internals are read off the namespace by static member access
 // (`Vue.setCurrentInstance`), never through a binding that holds the
@@ -85,7 +85,9 @@ export function instance_computed(getter) {
 			const value = /** @type {number | SwitchThrow} */ (scope.run(() => getter(previous)));
 			if (!cleanup) return value;
 			if (typeof value === 'object') {
-				handleError(cleanup.error, instance, ErrorCodes.COMPONENT_UPDATE);
+				// `ErrorCodes.COMPONENT_UPDATE`, as a number: the enum object would
+				// come into the bundle with its names.
+				handleError(cleanup.error, instance, 15);
 				return value;
 			}
 			return {
