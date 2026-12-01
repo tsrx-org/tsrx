@@ -4534,6 +4534,11 @@ function calls_instance(callee, seen) {
 	const name = callee_name(callee);
 	if (name !== null && (OWNER_CALLS.has(name) || INSTANCE_CALLS.has(name))) return true;
 	const target = unwrap_expression(callee);
+	// A method: what its receiver holds isn't called (`tabs.find(…)`), only
+	// an owner member of Vue's namespace counts.
+	if (target.type === 'MemberExpression') {
+		return is_owner_member(/** @type {AST.MemberExpression} */ (target));
+	}
 	const binding =
 		target.type === 'Identifier' ? resolve_reference(/** @type {AST.Identifier} */ (target)) : null;
 	if (!binding) return reads_owner(callee);

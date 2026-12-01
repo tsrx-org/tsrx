@@ -4580,6 +4580,7 @@ describe("@tsrx/vue an element's @switch", () => {
 			function metadata(value: number) {
 				return { kind: value, later: () => useAttrs() };
 			}
+			const tabs = [{ id: 'home', render: () => useAttrs() }];
 			function scoped() {
 				return effectScope().run(() => 1);
 			}
@@ -4724,6 +4725,13 @@ describe("@tsrx/vue an element's @switch", () => {
 						}
 					</p>
 					<p>
+						@switch (tabs.find((tab) => tab.id === 'home')?.id) {
+							@case 'home': {
+								<b>{'method on a receiver'}</b>
+							}
+						}
+					</p>
+					<p>
 						@switch (metadata(1).kind) {
 							@case 1: {
 								<b>{'held in a helper'}</b>
@@ -4764,8 +4772,9 @@ describe("@tsrx/vue an element's @switch", () => {
 		// A value read in setup is fine: the getter reads what it returned. So
 		// is an owner function the getter doesn't call, and a function it
 		// holds but doesn't call.
-		expect(code.match(/_\$_vapor_computed\(/g)).toHaveLength(4);
+		expect(code.match(/_\$_vapor_computed\(/g)).toHaveLength(5);
 		expect(code).toMatch(/_\$_vapor_computed\([^]*?later: \(\) => inject/);
+		expect(code).toMatch(/_\$_vapor_computed\([^]*?switch \(tabs\.find/);
 		expect(code).toMatch(/_\$_vapor_computed\([^]*?switch \(metadata\(1\)\.kind\)/);
 		expect(code).toMatch(/_\$_vapor_computed\([^]*?switch \(useAttrs\)/);
 		expect(code).toMatch(/_\$_vapor_computed\([^]*?switch \(attrs\.mode\)/);
