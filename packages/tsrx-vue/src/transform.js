@@ -2846,19 +2846,21 @@ function mentions(node, runs_later = false) {
 			return;
 		}
 		if (current.type === 'CallExpression' && is_component_factory(current)) {
-			// Every function it's given, also behind a cast or nested in its
-			// options (`setup`, `computed`, `methods`), is the component's own.
-			/** @param {unknown} part */
+			// A function it's given as a value, also behind a cast or nested in
+			// its options (`setup`, `computed.title`, `methods`), is the
+			// component's own; one called while the options are built isn't.
+			/** @param {AST.Node | null} part */
 			const collect = (part) => {
-				if (Array.isArray(part)) return part.forEach(collect);
-				if (!part || typeof part !== 'object') return;
-				const node = /** @type {AST.Node} */ (part);
-				if (DEFERRED_TYPES.has(node.type)) return void component_code.add(node);
-				for (const [key, child] of Object.entries(node)) {
-					if (!NOT_OWNER_KEYS.has(key)) collect(child);
-				}
+				const node = part && unwrap_expression(part);
+				if (!node) return;
+				if (DEFERRED_TYPES.has(node.type)) component_code.add(node);
+				else if (node.type === 'ObjectExpression') {
+					for (const property of node.properties) {
+						if (property.type === 'Property') collect(/** @type {AST.Node} */ (property.value));
+					}
+				} else if (node.type === 'ArrayExpression') node.elements.forEach(collect);
 			};
-			collect(current.arguments);
+			current.arguments.forEach(collect);
 		}
 		// Called where the value is worked out, Vue's owner function gets the
 		// component there, and what it returns (its attributes, slots, model or

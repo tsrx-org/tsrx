@@ -5842,6 +5842,11 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'const read = defineComponent(() => useAttrs());\nconst value = read().title;',
 		],
 		[
+			"Vue's defineComponent, given options built by a function called on the spot",
+			"import { defineComponent } from 'vue';",
+			"const View = defineComponent({ name: (() => String(useAttrs().title))(), props: ['a'].map((key) => key + String(useAttrs().title)) });\nconst value = View.name;",
+		],
+		[
 			'a member named defineComponent of an object of the module',
 			'const kit = { defineComponent: <T,>(make: T) => make };',
 			'const read = kit.defineComponent(() => useAttrs());\nconst value = read().title;',
