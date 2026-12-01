@@ -51,17 +51,18 @@ element, and a capitalised tag can hold such a name (`<{tag}>`, or `<Tag>` after
 `const Tag = 'textarea'`), which vue-jsx-vapor renders as that element. Children
 forwarded that way still don't hydrate. Nested children that render nothing on
 the server, such as a false condition, now hydrate with a
-`Hydration node mismatch` warning and then follow their condition, where they hydrated without
-one but never showed when it turned true: vue-jsx-vapor's server build renders
-the outlet's fallback for them and its client build doesn't.
+`Hydration node mismatch` warning and then follow their condition, where they
+hydrated without one but never showed when it turned true: vue-jsx-vapor's
+server build renders the outlet's fallback for them and its client build
+doesn't.
 
 The server markup changes when the caller passes no nested children: the prop,
 or nothing, is wrapped in the outlet's fallback markers (`<!--(-->…<!--)-->`),
 and an array of text renders as one text node. A new client hydrates the old
 markup too, except a text `children` prop next to other text, which the old
-server rendered as one text node, and an array with nothing in it (`[null, 1]`),
-which hydrates the right text with a `Hydration children mismatch` warning.
-While servers and clients from before and after this change are both deployed, a
-client from before it hydrating a page a new server rendered shows a `children`
-prop's text twice, and its nested children stay without their handlers, as
-before.
+server rendered as one text node, and an array holding nothing or another array
+(`[null, 1]`, `[1, [2]]`), which hydrates the right text with a
+`Hydration children mismatch` warning. While servers and clients from before and
+after this change are both deployed, a client from before it hydrating a page a
+new server rendered shows a `children` prop's text twice, and its nested
+children stay without their handlers, as before.

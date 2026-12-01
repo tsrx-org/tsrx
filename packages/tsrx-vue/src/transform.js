@@ -1819,7 +1819,8 @@ function renders_children_as_nodes(name) {
 	return (
 		name.type === 'JSXIdentifier' &&
 		/^[a-z]/.test(name.name) &&
-		!TEXT_CONTENT_ELEMENTS.has(name.name) &&
+		// HTML reads tag names in any case (`<textArea>`).
+		!TEXT_CONTENT_ELEMENTS.has(name.name.toLowerCase()) &&
 		name.name !== 'slot' &&
 		name.name !== 'template' &&
 		name.name !== 'component'
@@ -1980,17 +1981,16 @@ function slot_function_kind(path, index) {
 }
 
 /**
- * Whether vue-jsx-vapor renders an element of this name as a component, whose
- * children are its slots.
+ * Whether vue-jsx-vapor could render an element of this name as a component,
+ * whose children are its slots: anything but a name that starts with a
+ * lowercase ASCII letter, a host element's (`<组件>` and `<Foo.Bar>` are
+ * components).
  *
  * @param {ESTreeJSX.JSXOpeningElement['name']} name
  * @returns {boolean}
  */
 function is_component_name(name) {
-	return (
-		name.type === 'JSXMemberExpression' ||
-		(name.type === 'JSXIdentifier' && /^[A-Z_$]/.test(name.name))
-	);
+	return name.type !== 'JSXIdentifier' || !/^[a-z]/.test(name.name);
 }
 
 /**

@@ -777,6 +777,9 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 			function Head(p: any) @{
 				<title>{p.children}</title>
 			}
+			function Mixed(p: any) @{
+				<textArea>{p.children}</textArea>
+			}
 			function Dyn(p: any) @{
 				const tag = 'textarea';
 				<{tag}>{p.children}</{tag}>
@@ -792,6 +795,7 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		expect(code).toContain('<>{_$_Pass_slots.default?.() ?? p.children}</>');
 		expect(code).toContain('<textarea>{_$_Field_slots.default?.() ?? p.children}</textarea>');
 		expect(code).toContain('<title>{_$_Head_slots.default?.() ?? p.children}</title>');
+		expect(code).toContain('<textArea>{_$_Mixed_slots.default?.() ?? p.children}</textArea>');
 		// A dynamic tag could be one of those; Vue's \`Fragment\` is a fragment.
 		expect(code).toContain('{_$_Dyn_slots.default?.() ?? p.children}</TsrxDynamic_1>');
 		expect(code).toContain('<Fragment>{_$_Frag_slots.default?.() ?? p.children}</Fragment>');
@@ -873,6 +877,10 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 			`function Sink() @{
 				<article><slot /></article>
 			}
+			const 组件 = Sink;
+			function Wide(p: { children?: any; on: boolean }) @{
+				<组件>{p.on && <p>{p.children}</p>}</组件>
+			}
 			function Card(p: { children?: any; on: boolean }) @{
 				<Sink>
 					{p.on && <p>{p.children}</p>}
@@ -887,6 +895,8 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		// which on the server reads the slots as Sink.
 		expect(code).toContain('<p>{_$_Card_slots.default?.() ?? p.children}</p>');
 		expect(code).toContain('<i>{_$_Card_slots.default?.() ?? p.children}</i>');
+		// vue-jsx-vapor renders any tag but a lowercase one as a component.
+		expect(code).toContain('<p>{_$_Wide_slots.default?.() ?? p.children}</p>');
 		expect(code).toContain(
 			'<b><slot>{_$_children_prop(_$_Card_slots.default ? void 0 : p.children)}</slot></b>',
 		);
