@@ -50,15 +50,18 @@ export function instance_computed(getter) {
 	const set = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue)).setCurrentInstance;
 	const restore = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue)).restoreCurrentInstance;
 	if (!set || !restore || instance === undefined) {
-		// As in Vue's own build for bundlers, which replace
-		// `process.env.NODE_ENV`: a production build drops the check and the
-		// message. A `typeof process` guard would stay, and hide the warning
-		// in a browser in development.
+		// `process.env.NODE_ENV` as in Vue's own build for bundlers, which
+		// replace it: a production build drops the check and the message. A
+		// `typeof process` guard would stay, and hide the warning in a browser
+		// in development. It's read last, after the Vapor check, so a `vue`
+		// without Vapor where nothing replaced it and there's no `process` (a
+		// raw browser import map, a build without a define) still gets its
+		// plain `computed`.
 		if (
-			process.env.NODE_ENV !== 'production' &&
 			!warned &&
 			typeof (/** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue)).renderEffect) ===
-				'function'
+				'function' &&
+			process.env.NODE_ENV !== 'production'
 		) {
 			warned = true;
 			warn(

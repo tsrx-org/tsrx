@@ -2,8 +2,10 @@
 '@tsrx/vue-runtime': patch
 ---
 
-On the Vue target, when the last run's cleanup and the `@switch`'s discriminant
-both throw in the same run of a lowered `@switch`, both errors are reported now,
-in that order, to the `@catch` around it or the app's error handler; only the
-cleanup's was. The warning `instance_computed` gives when Vue lacks its instance
-setters is now dropped from production builds, with its message.
+On the Vue target, when the last run's cleanup and the discriminant of a lowered
+`@switch` both throw in the same run, the discriminant's error is no longer
+lost. The app's error handler gets both, the cleanup's first; a `@catch` around
+a `@try` body shows the `switch`'s, the later one, where it showed the
+cleanup's. The warning `instance_computed` gives when Vue lacks its instance
+setters is now dropped, with its message, from production builds that define
+`process.env.NODE_ENV`.
