@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { createSSRApp } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { tsrxVue } from '../src/index.js';
 
 // Pins a limit, not a feature. A keyed `@for` with `@empty` or a body that can
@@ -1095,10 +1095,20 @@ describe('[vue] a @switch in a @try body or an object-form setup, on the server'
 		const { Tried, Obj, InjectedHost, Local } = await server.ssrLoadModule('/boundary-switch.tsrx');
 		/** @type {string[]} */
 		const rendered = [];
-		for (const component of [Tried, Obj, InjectedHost, Local]) {
-			for (const n of [1, 2]) {
-				rendered.push(await renderToString(createSSRApp(component, { n })));
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			for (const component of [Tried, Obj, InjectedHost, Local]) {
+				for (const n of [1, 2]) {
+					rendered.push(await renderToString(createSSRApp(component, { n })));
+				}
 			}
+			// The server's Vue has no Vapor renderer, so `instance_computed`
+			// is a plain `computed` without a warning.
+			expect(
+				warn.mock.calls.filter((call) => String(call[0]).includes('@tsrx/vue-runtime')),
+			).toEqual([]);
+		} finally {
+			warn.mockRestore();
 		}
 		expect(rendered).toEqual([
 			'<div><p title="try"><i>one</i></p></div>',

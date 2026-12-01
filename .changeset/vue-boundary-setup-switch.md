@@ -42,13 +42,16 @@ read changes; a `@pending` body and an object `setup` run once each time they
 mount.
 
 Every lowered `@switch` now runs its `computed` through `instance_computed`, new
-in `@tsrx/vue-runtime`, which runs the getter as vue-jsx-vapor runs an
-expression child: with the component instance that was current when the
+in `@tsrx/vue-runtime` (`@tsrx/vue-runtime/instance-computed`, re-exported as
+`@tsrx/vue/instance-computed`, a module of its own so that an app without `@try`
+doesn't bundle the boundary runtime), which runs the getter as vue-jsx-vapor
+runs an expression child: with the component instance that was current when the
 `computed` was made, and in an effect scope of its own under the one that was
 current then, which stops when the getter runs again, so a watcher the
-discriminant makes lives until the next run, as it did in the shared lowering.
-When something the getter read changes, Vue runs it again as an effect that read
-it checks whether to run, before that effect makes its instance current, so the
+discriminant makes lives until the next run, as it did in the shared lowering,
+and a throw from its cleanup goes where a throw in the discriminant goes. When
+something the getter read changes, Vue runs it again as an effect that read it
+checks whether to run, before that effect makes its instance current, so the
 getter ran with no current instance. Since 0.5.0, a `@switch` in a component
 function, a `TsrxScope`'s content or a `VaporFor` row whose discriminant or a
 case test called `inject()`, also through another module's composable such as
@@ -56,8 +59,9 @@ vue-router's `useRoute()`, read `undefined` after the first update and showed
 the wrong case, and one that called `useAttrs()` threw. Now they follow their
 value wherever the `@switch` lowers, and hydrate. With
 `runtimeImports: 'direct'`, the compiled output imports `instance_computed` from
-`@tsrx/vue-runtime/error-boundary`, so the app needs the `@tsrx/vue-runtime`
+`@tsrx/vue-runtime/instance-computed`, so the app needs the `@tsrx/vue-runtime`
 released with this `@tsrx/vue`. Where Vue's build doesn't export its instance
 setters (its CommonJS build, which a Node server renders with),
 `instance_computed` is a plain `computed`, as before; a server runs the `switch`
-once.
+once. A Vue with the Vapor renderer but without those setters gets a warning in
+development.
