@@ -4575,7 +4575,11 @@ describe("@tsrx/vue an element's @switch", () => {
 		const { code } = compile(
 			`import * as Vue from 'vue';
 			import { defineVaporComponent } from 'vue-jsx-vapor';
-			import { inject, useAttrs, useId, inject as read } from 'vue';
+			import { currentInstance, getCurrentScope, inject, useAttrs, useId, inject as read } from 'vue';
+			const local = inject;
+			function withDefault(value = inject('mode')) {
+				return value;
+			}
 			function mode() {
 				return useAttrs().mode;
 			}
@@ -4654,6 +4658,52 @@ describe("@tsrx/vue an element's @switch", () => {
 					}
 				</p>
 			}
+			export function Others() @{
+				<div>
+					<p>
+						@switch (local('mode')) {
+							@case 'a': {
+								<b>{'const alias'}</b>
+							}
+						}
+					</p>
+					<p>
+						@switch (withDefault()) {
+							@case 'a': {
+								<b>{'parameter'}</b>
+							}
+						}
+					</p>
+					<p>
+						@switch (getCurrentScope() ? 1 : 2) {
+							@case 1: {
+								<b>{'scope'}</b>
+							}
+						}
+					</p>
+					<p>
+						@switch (currentInstance ? 1 : 2) {
+							@case 1: {
+								<b>{'instance'}</b>
+							}
+						}
+					</p>
+					<p>
+						@switch ([1].find((i) => inject('k') === i)) {
+							@case 1: {
+								<b>{'callback'}</b>
+							}
+						}
+					</p>
+					<p>
+						@switch (({ kind: 1, later: () => inject('k') }).kind) {
+							@case 1: {
+								<b>{'closure'}</b>
+							}
+						}
+					</p>
+				</div>
+			}
 			export function Reference() @{
 				<p>
 					@switch (useAttrs) {
@@ -4677,11 +4727,13 @@ describe("@tsrx/vue an element's @switch", () => {
 		);
 
 		// A value read in setup is fine: the getter reads what it returned. So
-		// is an owner function the getter doesn't call.
-		expect(code.match(/_\$_vapor_computed\(/g)).toHaveLength(2);
+		// is an owner function the getter doesn't call, and a function it
+		// holds but doesn't call.
+		expect(code.match(/_\$_vapor_computed\(/g)).toHaveLength(3);
+		expect(code).toMatch(/_\$_vapor_computed\([^]*?later: \(\) => inject/);
 		expect(code).toMatch(/_\$_vapor_computed\([^]*?switch \(useAttrs\)/);
 		expect(code).toMatch(/_\$_vapor_computed\([^]*?switch \(attrs\.mode\)/);
-		expect(code.match(/return null;/g)).toHaveLength(7);
+		expect(code.match(/return null;/g)).toHaveLength(12);
 	});
 
 	it('keeps the shared lowering for one a later authored v-else would join', () => {

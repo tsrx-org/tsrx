@@ -4417,22 +4417,51 @@ function switch_directive_elements(node, declarations, transform_context) {
 }
 
 /** Vue functions that need a current instance besides `OWNER_CALLS`. */
-const INSTANCE_CALLS = new Set(['inject', 'hasInjectionContext', 'useId']);
+/**
+ * Vue functions besides `OWNER_CALLS` that need a current instance or its
+ * effect scope: injection, ids, the effect scope, watchers and lifecycle
+ * hooks.
+ */
+const INSTANCE_CALLS = new Set([
+	'inject',
+	'hasInjectionContext',
+	'useId',
+	'getCurrentScope',
+	'onScopeDispose',
+	'watch',
+	'watchEffect',
+	'watchPostEffect',
+	'watchSyncEffect',
+	'onBeforeMount',
+	'onMounted',
+	'onBeforeUpdate',
+	'onUpdated',
+	'onBeforeUnmount',
+	'onUnmounted',
+	'onActivated',
+	'onDeactivated',
+	'onRenderTracked',
+	'onRenderTriggered',
+]);
 
 /**
- * Whether evaluating `node`, a `@switch`'s discriminant or a case test, calls
- * something that needs the component as the current instance: one of
- * `OWNER_CALLS` or `INSTANCE_CALLS` by name, a binding that holds owner code
- * (`reads_owner`, which follows aliases and the module's own wrappers), an
- * alias of `inject`, `hasInjectionContext` or `useId` imported from Vue, or a
- * function of the module's own whose body calls one of these. An argument
- * that holds owner code counts too, as the call could invoke it. The
- * lowering runs the `switch` in a `computed` getter, which Vue runs again,
- * after the first time, with no current instance (while it checks whether the
- * effect reading it is dirty), so `useAttrs()` threw, and `inject()` and
- * `useId()` warned and returned nothing. The shared lowering runs it in
- * `setNodes`'s effect, which has the instance. A bare reference doesn't
- * count, and a composable of another module (`useRoute()`) isn't seen.
+ * Whether evaluating `node`, a `@switch`'s discriminant or a case test, needs
+ * the component as the current instance. The lowering runs the `switch` in a
+ * `computed` getter, which Vue runs again, after the first time, with no
+ * current instance and no effect scope (while it checks whether the effect
+ * reading it is dirty), so `useAttrs()` threw and `inject()` read `undefined`
+ * after the first update; the shared lowering runs it in `setNodes`'s effect,
+ * which has both.
+ *
+ * It counts a call it makes of one of `OWNER_CALLS` or `INSTANCE_CALLS` by
+ * name, of a binding that holds owner code (`reads_owner`), of an alias of
+ * one of them (an import from Vue, or a `const` set to one), or of a function
+ * of the module's own whose parameters or body need it; an argument that
+ * holds owner code, since the call could invoke it; and a read of
+ * `currentInstance`. A function in the expression counts only where it's
+ * called: as a call's callee or argument. A composable of another module
+ * (`useRoute()`), a method of an object, or a function taken out of Vue's
+ * namespace by destructuring isn't seen.
  *
  * @param {AST.Node} node
  * @param {Set<Binding>} [seen] the module functions already looked into
@@ -4442,21 +4471,49 @@ function needs_instance(node, seen = new Set()) {
 	let found = false;
 	/**
 	 * @param {AST.CallExpression | AST.NewExpression | AST.TaggedTemplateExpression} call
-	 * @param {{ next: () => void }} context
+	 * @param {{ visit: (node: AST.Node) => void }} context
 	 */
-	const visit = (call, { next }) => {
+	const visit_call = (call, { visit }) => {
 		const callee = call.type === 'TaggedTemplateExpression' ? call.tag : call.callee;
-		const args = call.type === 'TaggedTemplateExpression' ? [] : call.arguments;
+		const args = call.type === 'TaggedTemplateExpression' ? [call.quasi] : call.arguments;
 		if (calls_instance(callee, seen) || args.some((argument) => reads_owner(argument))) {
 			found = true;
-		} else {
-			next();
+			return;
+		}
+		// What the call runs now: its callee and its arguments, functions
+		// included (an immediately called function, a callback).
+		for (const part of [callee, ...args]) {
+			const fn = unwrap_expression(/** @type {AST.Node} */ (part));
+			if (fn.type === 'ArrowFunctionExpression' || fn.type === 'FunctionExpression') {
+				if (needs_instance(/** @type {AST.Node} */ (fn), seen)) found = true;
+			} else {
+				visit(/** @type {AST.Node} */ (part));
+			}
 		}
 	};
+	/** A function not called here runs later, if at all. */
+	const skip = () => {};
 	walk(node, null, {
-		CallExpression: visit,
-		NewExpression: visit,
-		TaggedTemplateExpression: visit,
+		CallExpression: visit_call,
+		NewExpression: visit_call,
+		TaggedTemplateExpression: visit_call,
+		ArrowFunctionExpression(fn, { path, next }) {
+			if (path.length === 0) next();
+		},
+		FunctionExpression(fn, { path, next }) {
+			if (path.length === 0) next();
+		},
+		FunctionDeclaration(fn, { path, next }) {
+			if (path.length === 0) next();
+		},
+		ClassBody: skip,
+		Identifier(identifier) {
+			if (identifier.name === 'currentInstance') found = true;
+		},
+		MemberExpression(member, { next }) {
+			if (member_name(member) === 'currentInstance') found = true;
+			else next();
+		},
 	});
 	return found;
 }
@@ -4479,15 +4536,17 @@ function calls_instance(callee, seen) {
 	seen.add(binding);
 	const imported = owner_import(binding);
 	if (imported !== null && INSTANCE_CALLS.has(imported)) return true;
-	const initial =
-		binding.declaration_kind === 'import' || !binding.initial
-			? null
-			: unwrap_expression(/** @type {AST.Node} */ (binding.initial));
+	if (binding.declaration_kind === 'import' || !binding.initial) return false;
+	const initial = unwrap_expression(/** @type {AST.Node} */ (binding.initial));
+	// `const read = inject` and the like.
+	if (initial.type === 'Identifier' || initial.type === 'MemberExpression') {
+		return binding.declaration_kind === 'const' && calls_instance(initial, seen);
+	}
 	return (
-		(initial?.type === 'FunctionDeclaration' ||
-			initial?.type === 'FunctionExpression' ||
-			initial?.type === 'ArrowFunctionExpression') &&
-		needs_instance(/** @type {AST.Node} */ (initial.body), seen)
+		(initial.type === 'FunctionDeclaration' ||
+			initial.type === 'FunctionExpression' ||
+			initial.type === 'ArrowFunctionExpression') &&
+		needs_instance(initial, seen)
 	);
 }
 
