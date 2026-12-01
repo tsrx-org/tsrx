@@ -14,6 +14,6 @@ What the check can't follow still gets the scope, as before:
 
 - a composable imported from another module that calls an owner function: call it in the component's own setup statements and read the result in the branch (the result of a composable of the module's own still counts, since it can hold owner code);
 - a value a parent passes in (a prop, or an attribute or slot read through `useAttrs()` or `useSlots()`), and a helper's parameter given an owner function by its caller;
-- an owner function stored by a call other than a storing method (`register(api, useAttrs)`, `Object.assign(api, { read: useAttrs })`, `Object.defineProperty`), or through an alias or another object that holds the one the branch reads;
+- an owner function stored by a call other than a storing method (`register(api, useAttrs)`, `Object.assign(api, { read: useAttrs })`, `Object.defineProperty`), through an alias or another object that holds the one the branch reads, or into what a method or an assignment returned (`list.at(0).read = useAttrs`, `(api.list ??= []).push(useAttrs)`);
 - Vue's namespace handed on whole (`use(Vue)`, `{ Vue }`), given to another binding, or loaded with `import('vue')`;
 - a getter on a built-in prototype, TypeScript namespaces and `import read = Vue.useAttrs`.

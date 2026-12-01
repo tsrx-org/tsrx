@@ -2606,7 +2606,7 @@ function find_tainted() {
 	/** @param {Binding} binding */
 	const taint = (binding) => {
 		if (tainted.has(binding) || import_kind(binding) === 'namespace') return;
-		if (binding.initial && is_component(binding.initial, binding.node)) return;
+		if (binding.initial && is_component(binding.initial, binding.node.name)) return;
 		tainted.add(binding);
 		queue.push(binding);
 	};
@@ -2698,11 +2698,12 @@ function flows_into(binding) {
 				member = true;
 			} else if (parent.type === 'CallExpression' && parent.callee === child && member) {
 				// A method that stores what it's given (`list.push(read)`) writes to
-				// it; what a method returns can be part of it (`list.at(0).read = …`).
+				// it; what a method returns is another value (`items.map(…)`).
 				const method = unwrap_expression(child);
 				if (method.type === 'MemberExpression' && STORING_METHODS.has(member_name(method) ?? '')) {
 					flows.push({ source: parent, owner: false });
 				}
+				break;
 			} else if (parent.type === 'AssignmentPattern' && parent.left === child) {
 				// Its default, given when the value has none.
 				flows.push({ source: parent.right, owner: false });
@@ -2775,6 +2776,14 @@ function mentions(node, runs_later = false) {
 		}
 		if (!value || typeof value !== 'object') return;
 		const current = /** @type {AST.Node} */ (value);
+		// A component's code runs under an instance of its own.
+		if (
+			(current.type === 'CallExpression' && is_component(current, null)) ||
+			((current.type === 'FunctionExpression' || current.type === 'ArrowFunctionExpression') &&
+				is_component(current, get_function_component_name(current, parent ?? undefined)))
+		) {
+			return;
+		}
 		// Called where the value is worked out, Vue's owner function gets the
 		// component there, and what it returns (its attributes, slots, model or
 		// instance) calls no owner function later. Inside a function or class it
@@ -2811,7 +2820,8 @@ const DEFERRED_TYPES = new Set([
 /**
  * Whether `node` calls one of Vue's owner functions itself: an owner import
  * under any name, a global named like one (an auto-import), or an owner
- * member of Vue's namespace written out (`Vue.useAttrs()`).
+ * member of Vue's namespace written out (`Vue.useAttrs()`). Not
+ * `resolveDirective`, whose result can be a directive of the module's own.
  *
  * @param {AST.Node} node
  * @returns {boolean}
@@ -2819,6 +2829,8 @@ const DEFERRED_TYPES = new Set([
 function calls_vue_owner(node) {
 	if (node.type !== 'CallExpression') return false;
 	const callee = unwrap_expression(node.callee);
+	// A directive it resolves can be the module's own code, which runs later.
+	if (callee_name(callee) === 'resolveDirective') return false;
 	if (callee.type === 'MemberExpression') {
 		const name = member_name(callee);
 		return name !== null && is_owner_name(name) && is_namespace(callee.object);
@@ -2952,23 +2964,23 @@ function property_key(property) {
 }
 
 /**
- * Whether `value`, bound to `id`, is a component Vue renders with an
- * instance of its own, as the transform tells one
- * (`wrap_native_function_component`): a function named with a capital whose
- * body is a template or that returns JSX, or what `defineVaporComponent` or
- * `defineComponent` made. What it calls runs under that instance.
+ * Whether `value`, named `name`, is a component Vue renders with an instance
+ * of its own, as the transform tells one (`wrap_native_function_component`):
+ * a function named with a capital whose body is a template or that returns
+ * JSX, or, under any name, what `defineVaporComponent` or `defineComponent`
+ * made. What it calls runs under that instance.
  *
  * @param {AST.Node} value
- * @param {AST.Node | null | undefined} id
+ * @param {string | null} name
  * @returns {boolean}
  */
-function is_component(value, id) {
-	if (id?.type !== 'Identifier' || !/^[A-Z]/.test(id.name)) return false;
+function is_component(value, name) {
 	const node = unwrap_expression(value);
 	if (node.type === 'CallExpression') {
-		const name = callee_name(node.callee);
-		return name === 'defineVaporComponent' || name === 'defineComponent';
+		const callee = callee_name(node.callee);
+		return callee === 'defineVaporComponent' || callee === 'defineComponent';
 	}
+	if (!name || !/^[A-Z]/.test(name)) return false;
 	if (
 		node.type !== 'FunctionDeclaration' &&
 		node.type !== 'FunctionExpression' &&

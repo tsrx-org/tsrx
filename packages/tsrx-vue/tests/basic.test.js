@@ -4939,8 +4939,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		pushedFns.push(attrs);
 		const { read: defaultRead = attrs } = (globalThis as any).options ?? {};
 		const VueAlias = Vue;
-		const firstOf: any[] = [{}];
-		firstOf.at(0).read = attrs;
 		let LaterContext: any;
 		LaterContext = class { static get title() { return attrs().title; } };
 		const doubleHeight = (h: number) => h * 2;
@@ -5093,7 +5091,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		["a pattern's default", 'defaultRead()'],
 		['a function calling an owner member of a global namespace', 'readGlobal()'],
 		["a let given Vue's namespace, then an object holding one", 'reassignedVue.read()'],
-		['an owner function written to what a method returned', 'firstOf[0].read()'],
 		["the rest of Vue's namespace", '(vueRest as any)[(props as any).key]()'],
 		['a computed whose getter calls one', 'titleComputed.value'],
 		['a class assigned after its declaration', 'LaterContext.title'],
@@ -5655,6 +5652,53 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 	});
 
 	it.each([
+		['a lowercase binding', 'const card = defineVaporComponent', 'card'],
+		['an object', 'const views = { card: defineVaporComponent', 'views.card'],
+	])(
+		'renders a branch through TsrxScope that reads a component made by defineVaporComponent in %s',
+		(_name, declare, read) => {
+			const { code } = compile(
+				`import { useAttrs } from 'vue';
+			import { defineVaporComponent } from 'vue-jsx-vapor';
+			${declare}(() => { const attrs = useAttrs(); return <b>{String(attrs.title)}</b>; })${declare.includes('{ card') ? ' }' : ''};
+			export function App(props: { on: boolean; name: string }) @{
+				<p>
+					@if (props.on) {
+						const Card = ${read};
+						<Card title="child" />
+					}
+					{props.name}
+				</p>
+			}`,
+				'App.tsrx',
+			);
+
+			expect(code).toContain('<__TsrxScope v-if={props.on} ');
+		},
+	);
+
+	it('keeps the shared lowering for a branch that applies a directive resolveDirective returned', () => {
+		// The directive can be the module's own code, which runs where it's applied.
+		const { code } = compile(
+			`import { useAttrs, resolveDirective, withVaporDirectives } from 'vue';
+			function paint(el: HTMLElement) { el.textContent = String(useAttrs().title ?? 'missing'); }
+			export function App(props: { on: boolean }) @{
+				const paintTitle = resolveDirective('paint');
+				<div>
+					@if (props.on) {
+						const el = <b />;
+						withVaporDirectives(el as any, [[paintTitle as any]]);
+						<span>{el}</span>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('<__TsrxScope ');
+	});
+
+	it.each([
 		[
 			'maps them with a helper that calls an owner function',
 			'const rows = props.items.map(rowLabel);',
@@ -5666,6 +5710,11 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'shown.join()',
 		],
 		['renders them with a string ref', '', 'props.items.map((item) => <li ref="rows">{item}</li>)'],
+		[
+			'stores what it maps into the new array',
+			"const labels = props.items.map((item) => item + String(useAttrs().suffix ?? '')).splice(0, 3);",
+			'labels.join()',
+		],
 	])(
 		'renders a branch that reads props through TsrxScope beside a component that %s',
 		(_name, setup, list) => {
