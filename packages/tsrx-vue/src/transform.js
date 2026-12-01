@@ -2846,19 +2846,28 @@ function mentions(node, runs_later = false) {
 			return;
 		}
 		if (current.type === 'CallExpression' && is_component_factory(current)) {
-			// A function it's given as a value, also behind a cast or nested in
-			// its options (`setup`, `computed.title`, `methods`), is the
-			// component's own; one called while the options are built isn't.
+			// A function it's given as a value, also behind a cast, a choice or
+			// nested in its options (`setup`, `computed.title`, `methods`), is
+			// the component's own; one called while the options are built isn't.
 			/** @param {AST.Node | null} part */
 			const collect = (part) => {
 				const node = part && unwrap_expression(part);
 				if (!node) return;
-				if (DEFERRED_TYPES.has(node.type)) component_code.add(node);
-				else if (node.type === 'ObjectExpression') {
-					for (const property of node.properties) {
-						if (property.type === 'Property') collect(/** @type {AST.Node} */ (property.value));
-					}
-				} else if (node.type === 'ArrayExpression') node.elements.forEach(collect);
+				if (DEFERRED_TYPES.has(node.type)) return void component_code.add(node);
+				/** @type {Array<AST.Node | null>} */
+				const values =
+					node.type === 'ObjectExpression'
+						? node.properties.map((property) =>
+								property.type === 'Property' ? /** @type {AST.Node} */ (property.value) : null,
+							)
+						: node.type === 'ArrayExpression'
+							? node.elements
+							: node.type === 'ConditionalExpression'
+								? [node.consequent, node.alternate]
+								: node.type === 'LogicalExpression'
+									? [node.left, node.right]
+									: [];
+				values.forEach(collect);
 			};
 			current.arguments.forEach(collect);
 		}

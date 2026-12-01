@@ -5794,6 +5794,8 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			const views = {
 				card: defineComponent({
 					setup: (() => { const attrs = useAttrs(); return () => null; }) as any,
+					render: (globalThis as any).flag ? () => useAttrs().title : null,
+					mounted: (globalThis as any).hook ?? (() => useAttrs()),
 					computed: { title() { return String(useAttrs().title); } },
 				}),
 			};
