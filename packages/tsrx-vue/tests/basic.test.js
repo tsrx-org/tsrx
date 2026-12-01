@@ -5275,15 +5275,20 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(code).not.toContain('<__TsrxScope ');
 	});
 
-	it("keeps the shared lowering for a branch that calls a function taken from an owner call's result", () => {
-		// The attributes are the parent's: one of them can be Vue's \`useAttrs\`.
+	it.each([
+		['h', false],
+		['reader', true],
+	])('calls a function named %s taken from what useAttrs() returned in setup', (name, scoped) => {
+		// What \`useAttrs()\` returned belongs to the component, so only the name
+		// counts: \`h()\` does, as on main. A function the parent passes through
+		// the attributes can't be followed (a documented limit).
 		const { code } = compile(
 			`import { useAttrs } from 'vue';
 			export function App(props: { on: boolean }) @{
-				const h = useAttrs().reader as () => { title?: string };
+				const ${name} = useAttrs().reader as () => { title?: string };
 				<div>
 					@if (props.on) {
-						const value = h().title;
+						const value = ${name}().title;
 						<b>{value}</b>
 					}
 				</div>
@@ -5291,12 +5296,13 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'App.tsrx',
 		);
 
-		expect(code).not.toContain('<__TsrxScope ');
+		if (scoped) expect(code).toContain('<__TsrxScope v-if={props.on} ');
+		else expect(code).not.toContain('<__TsrxScope ');
 	});
 
 	it('keeps the shared lowering, without a stack overflow, for a long chain of plain bindings', () => {
-		// Calling each binding first caches its kind; the local \`h\` then follows
-		// the whole chain to see that it is plain, and gives up instead.
+		// A local \`h\` counts by name, as on main; the 2,000 plain bindings it's
+		// given through compile without a stack overflow.
 		const names = Array.from({ length: 2001 }, (_, index) => `f${index}`);
 		const { code } = compile(
 			`const f0 = (n: number) => n * 2;
@@ -5342,7 +5348,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 
 	it('compiles a branch whose functions nest too deep for the stack', () => {
 		// A hundred functions, each returning the next one's result plus three
-		// hundred ones: the guard gives up and keeps the old lowering.
+		// hundred ones: the pass walks each once, without overflowing the stack.
 		const functions = Array.from(
 			{ length: 100 },
 			(_, index) =>
@@ -5761,6 +5767,120 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			expect(code).toContain('<__TsrxScope v-if={props.on} ');
 		},
 	);
+
+	it('renders a branch through TsrxScope that reads an arrow-function component as a value', () => {
+		const { code } = compile(
+			`import { useAttrs } from 'vue';
+			const Card = () => { const attrs = useAttrs(); return <i title={attrs.title as string} />; };
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const Shown = props.on ? Card : null;
+						<b>{Shown ? 'card' : ''}</b>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<__TsrxScope v-if={props.on} ');
+	});
+
+	it('renders a branch through TsrxScope that reads a component held as a function in an object', () => {
+		// The component's own code runs under its instance, wherever it sits.
+		const { code } = compile(
+			`import { useAttrs } from 'vue';
+			const api = { Read: () => { const attrs = useAttrs(); return <i title={attrs.title as string} />; } };
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const Shown = api.Read;
+						<Shown />
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<__TsrxScope v-if={props.on} ');
+	});
+
+	it.each([
+		[
+			"Vue's defineComponent, given options built with useAttrs()",
+			"import { defineComponent } from 'vue';",
+			'const View = defineComponent({ name: String(useAttrs().title), setup: () => () => null });\nconst value = View.name;',
+		],
+		[
+			'a function of the module named defineComponent',
+			'function defineComponent<T>(make: T) { return make; }',
+			'const read = defineComponent(() => useAttrs());\nconst value = read().title;',
+		],
+		[
+			'a member named defineComponent of an object of the module',
+			'const kit = { defineComponent: <T,>(make: T) => make };',
+			'const read = kit.defineComponent(() => useAttrs());\nconst value = read().title;',
+		],
+		[
+			'a function named like a component, behind a cast',
+			'const Read = (() => { const attrs = useAttrs(); return <b>{String(attrs.title)}</b>; }) as () => any;',
+			'const value = Read();',
+		],
+		[
+			'a function named like a component, whose own name is not',
+			'const Read = function read() { const attrs = useAttrs(); return <b>{String(attrs.title)}</b>; };',
+			'const value = Read();',
+		],
+		[
+			'a component binding given an owner function later',
+			"import { defineComponent } from 'vue';\nlet Read: any = defineComponent(() => () => null);\nRead = useAttrs;",
+			'const value = Read();',
+		],
+	])(
+		'keeps the shared lowering for a branch that reaches an owner call through %s',
+		(_name, module, statements) => {
+			const { code } = compile(
+				`import { useAttrs } from 'vue';
+			${module}
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						${statements}
+						<b>{String(value)}</b>
+					}
+				</div>
+			}`,
+				'App.tsrx',
+			);
+
+			expect(code).not.toContain('<__TsrxScope ');
+		},
+	);
+
+	it('checks a component once, whatever reaches it', () => {
+		// Eight thousand owner functions read in one plain-function component.
+		const count = 8000;
+		const declarations = Array.from({ length: count }, (_, index) => `const t${index} = useAttrs;`);
+		const reads = Array.from({ length: count }, (_, index) => `t${index};`);
+		const started = performance.now();
+		const { code } = compile(
+			`import { useAttrs } from 'vue';
+			${declarations.join('\n')}
+			function Card() { ${reads.join(' ')} return <b />; }
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const value = 1;
+						<b>{value}</b>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<__TsrxScope v-if={props.on} ');
+		expect(performance.now() - started).toBeLessThan(5000);
+	});
 
 	it("keeps the shared lowering for a branch that calls one imported from a file of Vue's package", () => {
 		const { code } = compile(

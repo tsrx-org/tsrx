@@ -2606,7 +2606,6 @@ function find_tainted() {
 	/** @param {Binding} binding */
 	const taint = (binding) => {
 		if (tainted.has(binding)) return;
-		if (binding.initial && is_component(binding.initial, binding.node.name)) return;
 		tainted.add(binding);
 		queue.push(binding);
 	};
@@ -2725,7 +2724,10 @@ function flows_into(binding) {
 	/** @type {Array<{ source: AST.Node, owner: boolean }>} */
 	const flows = [];
 	const initial = binding.initial;
-	if (initial?.type === 'FunctionDeclaration' || initial?.type === 'ClassDeclaration') {
+	if (
+		(initial?.type === 'FunctionDeclaration' && !is_component(initial, initial.id?.name ?? null)) ||
+		initial?.type === 'ClassDeclaration'
+	) {
 		flows.push({ source: initial, owner: false });
 	}
 	for (const { node, path } of binding.references) {
@@ -2782,7 +2784,14 @@ function flows_into(binding) {
 		) {
 			value = parent.right;
 		}
-		if (value) {
+		// A component's own code runs under its instance (named as the
+		// transform names it, from the declarator).
+		const component =
+			!!value &&
+			parent?.type === 'VariableDeclarator' &&
+			value === parent.init &&
+			is_component(value, get_function_component_name(/** @type {any} */ (value), parent));
+		if (value && !component) {
 			// Taken out of Vue's namespace by an owner key, a computed key or the rest.
 			const owner =
 				child !== node &&
@@ -2812,6 +2821,8 @@ const STORING_METHODS = new Set(['push', 'unshift', 'splice', 'fill', 'set', 'ad
 function mentions(node, runs_later = false) {
 	/** @type {Set<Binding>} */
 	const bindings = new Set();
+	/** @type {Set<AST.Node>} the functions a component factory is given */
+	const component_code = new Set();
 	let owner = false;
 	/**
 	 * @param {unknown} value
@@ -2825,13 +2836,24 @@ function mentions(node, runs_later = false) {
 		}
 		if (!value || typeof value !== 'object') return;
 		const current = /** @type {AST.Node} */ (value);
-		// A component's code runs under an instance of its own.
+		// A component's code runs under an instance of its own; what builds it
+		// (a factory's other arguments, an options object's values) runs here.
 		if (
-			(current.type === 'CallExpression' && is_component(current, null)) ||
+			component_code.has(current) ||
 			((current.type === 'FunctionExpression' || current.type === 'ArrowFunctionExpression') &&
 				is_component(current, get_function_component_name(current, parent ?? undefined)))
 		) {
 			return;
+		}
+		if (current.type === 'CallExpression' && is_component_factory(current)) {
+			for (const argument of current.arguments) {
+				const options = unwrap_expression(argument);
+				for (const part of options.type === 'ObjectExpression'
+					? options.properties.map((property) => property.type === 'Property' && property.value)
+					: [options]) {
+					if (part && /Function/.test(part.type)) component_code.add(part);
+				}
+			}
 		}
 		// Called where the value is worked out, Vue's owner function gets the
 		// component there, and what it returns (its attributes, slots, model or
@@ -3014,6 +3036,24 @@ function property_key(property) {
 }
 
 /**
+ * Whether `call` is Vue's or vue-jsx-vapor's `defineComponent` or
+ * `defineVaporComponent`, imported, auto-imported, made by the transform, or
+ * a member of Vue's namespace.
+ *
+ * @param {AST.CallExpression} call
+ * @returns {boolean}
+ */
+function is_component_factory(call) {
+	const callee = unwrap_expression(call.callee);
+	const name = callee_name(callee);
+	if (name !== 'defineVaporComponent' && name !== 'defineComponent') return false;
+	if (callee.type === 'MemberExpression') return is_namespace(callee.object);
+	if (callee.type !== 'Identifier') return false;
+	const binding = resolve_reference(callee);
+	return !binding || owner_import(binding) === name;
+}
+
+/**
  * Whether `value`, named `name`, is a component Vue renders with an instance
  * of its own, as the transform tells one (`wrap_native_function_component`):
  * a function named with a capital whose body is a template or that returns
@@ -3025,11 +3065,9 @@ function property_key(property) {
  * @returns {boolean}
  */
 function is_component(value, name) {
-	const node = unwrap_expression(value);
-	if (node.type === 'CallExpression') {
-		const callee = callee_name(node.callee);
-		return callee === 'defineVaporComponent' || callee === 'defineComponent';
-	}
+	const call = unwrap_expression(value);
+	if (call.type === 'CallExpression') return is_component_factory(call);
+	const node = value;
 	if (!name || !/^[A-Z]/.test(name)) return false;
 	if (
 		node.type !== 'FunctionDeclaration' &&
