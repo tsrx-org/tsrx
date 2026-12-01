@@ -776,6 +776,10 @@ export function ArrayText() @{
 
 export function BigText() @{
 	<Box name="n" children={BigInt(7) + BigInt(k.value)} />
+}
+
+export function ObjectText() @{
+	<Box name="n" children={new String('obj ' + k.value)} />
 }`,
 };
 
@@ -1197,6 +1201,7 @@ describe('[vue] the children a component renders, on the server', () => {
 			'ShadowedEmpty',
 			'ArrayText',
 			'BigText',
+			'ObjectText',
 		]) {
 			const app = createSSRApp(shapes[shape]);
 			app.config.warnHandler = (message) => {
@@ -1232,9 +1237,10 @@ describe('[vue] the children a component renders, on the server', () => {
 				'<article><!--[--><!--[--><p><!--[--><b>kid</b><!--]--></p><!--]--><!--]--></article>',
 			// The fallback's test can't be shadowed.
 			ShadowedEmpty: '<div class="box"><!--(--><!----><!--)--></div>',
-			// Text, from an array or a bigint too, is one text node.
+			// Text, from an array, a bigint or an object too, is one text node.
 			ArrayText: '<div class="box"><span>head</span><!--(-->10<!--)-->n</div>',
 			BigText: '<div class="box"><span>head</span><!--(-->7<!--)-->n</div>',
+			ObjectText: '<div class="box"><span>head</span><!--(-->obj 0<!--)-->n</div>',
 		});
 		expect(warnings).toEqual([]);
 	});

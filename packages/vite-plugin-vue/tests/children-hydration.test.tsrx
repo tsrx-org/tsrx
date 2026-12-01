@@ -175,6 +175,10 @@ function BigText() @{
 	<Box name="n" children={BigInt(7) + BigInt(k.value)} />
 }
 
+function ObjectText() @{
+	<Box name="n" children={new String('obj ' + k.value)} />
+}
+
 function EmptyWithProp() @{
 	<Box name="n" children={'prop'}>
 		{null}
@@ -194,6 +198,7 @@ const hosts = {
 	AroundText,
 	ArrayText,
 	BigText,
+	ObjectText,
 } as const;
 
 type Shape = keyof typeof hosts;
@@ -215,6 +220,7 @@ const server_markup: Record<Shape, string> = {
 	AroundText: '<div class="box">head<!--(-->text 0<!--)-->tail</div>',
 	ArrayText: '<div class="box"><span>head</span><!--(-->10<!--)-->n</div>',
 	BigText: '<div class="box"><span>head</span><!--(-->7<!--)-->n</div>',
+	ObjectText: '<div class="box"><span>head</span><!--(-->obj 0<!--)-->n</div>',
 };
 
 /** The text after a click on the nested children's button, then `k = 5`. */
@@ -231,6 +237,7 @@ const shown: Record<Shape, [string, string, string]> = {
 	AroundText: ['headtext 0tail', 'headtext 0tail', 'headtext 5tail'],
 	ArrayText: ['head10n', 'head10n', 'head15n'],
 	BigText: ['head7n', 'head7n', 'head12n'],
+	ObjectText: ['headobj 0n', 'headobj 0n', 'headobj 5n'],
 };
 
 function comments_removed(html: string) {

@@ -766,6 +766,28 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		);
 	});
 
+	it("keeps a fragment's or a text element's children read on the old form", () => {
+		const { code } = compile(
+			`function Pass(p: any) @{
+				<>{p.children}</>
+			}
+			function Field(p: any) @{
+				<textarea>{p.children}</textarea>
+			}
+			function Head(p: any) @{
+				<title>{p.children}</title>
+			}`,
+			'App.tsrx',
+		);
+
+		// A fragment's markers don't hydrate an outlet either; a text element
+		// would show the outlet's comments as text.
+		expect(code).toContain('<>{_$_Pass_slots.default?.() ?? p.children}</>');
+		expect(code).toContain('<textarea>{_$_Field_slots.default?.() ?? p.children}</textarea>');
+		expect(code).toContain('<title>{_$_Head_slots.default?.() ?? p.children}</title>');
+		expect(code).not.toContain('<slot>');
+	});
+
 	it('keeps a class field, a generator and an async function on the old form', () => {
 		const { code } = compile(
 			`function Card(p: any) @{

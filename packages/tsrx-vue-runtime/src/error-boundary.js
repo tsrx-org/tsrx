@@ -1242,9 +1242,10 @@ let children_prop_templates = null;
  * rather than nested children. vue-jsx-vapor renders the fallback with
  * `createNodes`, which makes new nodes where it should take the server's, so
  * hydrating text or nothing there reported a mismatch and dropped the text.
- * Text (a string, number, bigint or symbol, or an array of those, nested or
- * with nothing in it, joined as the browser joins the server's adjacent text)
- * is one text node from Vapor's `template`, and nothing (`null`, `undefined`,
+ * Text (a string, number, bigint, symbol or other object that isn't a node
+ * or a component, or an array of those, nested or with nothing in it, joined
+ * as the browser joins the server's adjacent text) is one text node from
+ * Vapor's `template`, and nothing (`null`, `undefined`,
  * a boolean, an empty string or array) is a comment from it: `template` takes
  * the server's node while hydrating. On the server the same values render as
  * that text, or as nothing. Anything else is returned as it is.
@@ -1267,27 +1268,33 @@ export function children_prop(value) {
 
 /**
  * The text `value` renders as a child, `''` for nothing, or `undefined` when
- * it renders anything else (a node, a block, an object).
+ * it renders anything else: a node, a fragment or a component instance on the
+ * client, a vnode, or a function. Any other object renders as what `String`
+ * makes of it, as vue-jsx-vapor's `setNodes` and the server do.
  *
  * @param {unknown} value
  * @returns {string | undefined}
  */
 function children_text(value) {
 	if (value == null || typeof value === 'boolean') return '';
+	if (typeof value === 'function') return undefined;
+	if (typeof value !== 'object') return String(value);
+	if (Array.isArray(value)) {
+		let text = '';
+		for (const item of value) {
+			const part = children_text(item);
+			if (part === undefined) return undefined;
+			text += part;
+		}
+		return text;
+	}
 	if (
-		typeof value === 'string' ||
-		typeof value === 'number' ||
-		typeof value === 'bigint' ||
-		typeof value === 'symbol'
+		(typeof Node !== 'undefined' && value instanceof Node) ||
+		Vue.isVNode(value) ||
+		(typeof vapor.isFragment === 'function' && vapor.isFragment(value)) ||
+		(typeof vapor.isVaporComponent === 'function' && vapor.isVaporComponent(value))
 	) {
-		return String(value);
+		return undefined;
 	}
-	if (!Array.isArray(value)) return undefined;
-	let text = '';
-	for (const item of value) {
-		const part = children_text(item);
-		if (part === undefined) return undefined;
-		text += part;
-	}
-	return text;
+	return String(value);
 }

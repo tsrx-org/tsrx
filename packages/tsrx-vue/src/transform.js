@@ -1719,10 +1719,14 @@ function read_children_from_default_slot(fn, name, ctx) {
  */
 
 /**
- * A child `{props.children}` (or `{children}`) as a slot outlet,
+ * An element's child `{props.children}` (or `{children}`) as a slot outlet,
  * `<slot>{_$_children_prop(_$_Card_slots.default ? void 0 : props.children)}</slot>`,
- * or `null` where the read isn't a child of an element or fragment, or where
- * the outlet might not render this component's slot (`renders_own_slot`).
+ * or `null` where the read isn't an element's child, where it is the child of
+ * an element whose content is text (`TEXT_CONTENT_ELEMENTS`), or where the
+ * outlet might not render this component's slot (`renders_own_slot`). A
+ * fragment's child, such as a component's whole output `<>{props.children}</>`,
+ * keeps the old form: the server renders the fragment's markers, which the
+ * outlet's don't hydrate either, and a text `children` prop hydrates there.
  *
  * vue-jsx-vapor renders an expression child with `setNodes`, which doesn't
  * hydrate an element: the nested children the server rendered were left
@@ -1743,10 +1747,14 @@ function read_children_from_default_slot(fn, name, ctx) {
  * @returns {AST.Node | null}
  */
 function children_slot_outlet(container, path, state) {
-	const parent = /** @type {AST.Node | undefined} */ (path.at(-1));
+	const parent = /** @type {ESTreeJSX.JSXElement | undefined} */ (
+		/** @type {unknown} */ (path.at(-1))
+	);
 	if (
-		(parent?.type !== 'JSXElement' && parent?.type !== 'JSXFragment') ||
-		!(/** @type {unknown[]} */ (parent.children).includes(container))
+		parent?.type !== 'JSXElement' ||
+		!parent.children.includes(container) ||
+		(parent.openingElement.name.type === 'JSXIdentifier' &&
+			TEXT_CONTENT_ELEMENTS.has(parent.openingElement.name.name))
 	) {
 		return null;
 	}
@@ -1793,6 +1801,23 @@ function children_slot_outlet(container, path, state) {
 		)
 	);
 }
+
+/**
+ * Elements whose content HTML parses as text, where the outlet's comment
+ * markers would show as text: `<textarea>`'s value or the page's `<title>`.
+ */
+const TEXT_CONTENT_ELEMENTS = new Set([
+	'textarea',
+	'title',
+	'script',
+	'style',
+	'xmp',
+	'iframe',
+	'noembed',
+	'noframes',
+	'noscript',
+	'plaintext',
+]);
 
 /**
  * The slots identifier of `element` when it is a slot outlet that
