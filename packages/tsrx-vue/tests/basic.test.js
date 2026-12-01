@@ -549,11 +549,20 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		);
 		// Each render site is a slot outlet, which renders the slot, or the
 		// prop when the caller passes no nested children.
-		expect(code).toContain('<slot>{_$_children_prop(props.children)}</slot>');
-		expect(code).toContain('<slot>{_$_children_prop(kids)}</slot>');
+		expect(code).toContain(
+			'const Card = defineVaporComponent(function Card(props: { title: string; children?: JSX.Element }) {\n\tconst _$_Card_slots = _$_useSlots();',
+		);
+		expect(code).toContain(
+			'<slot>{_$_children_prop(_$_Card_slots.default ? undefined : props.children)}</slot>',
+		);
+		expect(code).toContain(
+			'<slot>{_$_children_prop(_$_Box_slots.default ? undefined : kids)}</slot>',
+		);
 		expect(code).toContain('const { children } = props;');
-		expect(code).toContain('<aside><slot>{_$_children_prop(children)}</slot></aside>');
-		expect(code).not.toContain('useSlots');
+		expect(code).toContain(
+			'<aside><slot>{_$_children_prop(_$_Panel_slots.default ? undefined : children)}</slot></aside>',
+		);
+		expect(code.match(/_\$_useSlots\(\)/g)).toHaveLength(3);
 	});
 
 	it('tests whether the slot exists where a read only tests the children', () => {
@@ -565,7 +574,7 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		);
 
 		expect(code).toContain(
-			'{_$_Maybe_slots.default ?? props.children\n\t\t\t? <p><slot>{_$_children_prop(props.children)}</slot></p>',
+			'{_$_Maybe_slots.default ?? props.children\n\t\t\t? <p><slot>{_$_children_prop(_$_Maybe_slots.default ? undefined : props.children)}</slot></p>',
 		);
 		expect(code).toContain("{!(_$_Maybe_slots.default ?? props.children) && 'empty'}");
 	});
@@ -583,7 +592,9 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		);
 
 		expect(code).toContain('(_$_Maybe_slots.default ?? props.children) != null');
-		expect(code).toContain('<p><slot>{_$_children_prop(props.children)}</slot></p>');
+		expect(code).toContain(
+			'<p><slot>{_$_children_prop(_$_Maybe_slots.default ? undefined : props.children)}</slot></p>',
+		);
 		expect(code).toContain('Boolean(_$_Maybe_slots.default ?? props.children)');
 		expect(code).toContain('undefined === (_$_Maybe_slots.default ?? props.children)');
 	});
@@ -597,7 +608,7 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		);
 
 		expect(code).toContain(
-			'<div><slot>{_$_children_prop(children === void 0 ? <i /> : children)}</slot></div>',
+			'<div><slot>{_$_children_prop(_$_Card_slots.default ? undefined : children === void 0 ? <i /> : children)}</slot></div>',
 		);
 	});
 
@@ -613,7 +624,7 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		// Like the destructuring default, it replaces only `undefined`, so an
 		// explicit `children={null}` stays `null`.
 		expect(code).toContain(
-			"<p><slot>{_$_children_prop(children === void 0 ? 'none' : children)}</slot></p>",
+			"<p><slot>{_$_children_prop(_$_Card_slots.default ? undefined : children === void 0 ? 'none' : children)}</slot></p>",
 		);
 	});
 
@@ -631,7 +642,7 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		// The outer read is in another component's function, which renders as
 		// that component: a slot outlet there would render its slot.
 		expect(code).toContain(
-			'<span><slot>{_$_children_prop(p.children)}</slot>{_$_Outer_slots.default?.() ?? props.children}</span>',
+			'<span><slot>{_$_children_prop(_$_Inner_slots.default ? undefined : p.children)}</slot>{_$_Outer_slots.default?.() ?? props.children}</span>',
 		);
 	});
 
@@ -669,7 +680,8 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 				</div>
 			}`;
 		const { code } = compile(source, 'App.tsrx');
-		const outlet = '<slot>{_$_children_prop(props.children)}</slot>';
+		const outlet =
+			'<slot>{_$_children_prop(_$_Card_slots.default ? undefined : props.children)}</slot>';
 		const read = '{_$_Card_slots.default?.() ?? props.children}';
 
 		// The component's own output, an expression child, an IIFE branch, a
@@ -702,6 +714,60 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		expect(volar).not.toContain('children_prop');
 	});
 
+	it("gives every scope that renders a children outlet the component's slots", () => {
+		const { code } = compile(
+			`function CaseBox(p: { children?: any }) @{
+				<div>
+					@switch ('a') {
+						@case 'a': {
+							const label = 'a';
+							<p title={label}>{p.children}</p>
+						}
+					}
+				</div>
+			}
+			function BranchBox(p: { children?: any; n: number }) @{
+				<div>
+					@if (true) {
+						<section>
+							@switch (p.n % 2) {
+								@case 0: {
+									<p>{p.children}</p>
+								}
+								@default: {
+									<i>{'odd'}</i>
+								}
+							}
+						</section>
+					}
+				</div>
+			}
+			function Sink() @{
+				<article><slot /></article>
+			}
+			function IifeBox(p: { children?: any }) @{
+				<Sink>{(() => <p>{p.children}</p>)()}</Sink>
+			}`,
+			'App.tsrx',
+		);
+
+		// A case's scope, made by the @switch lowering after the outlet.
+		expect(flat(code)).toContain(
+			flat(`return <p title={label}><slot>{_$_children_prop(_$_CaseBox_slots.default ? undefined : p.children)}</slot></p>;
+			})} v-slots={_$_CaseBox_slots} />`),
+		);
+		// The outlet doesn't stop a branch element's @switch from lowering.
+		expect(code).toContain(
+			'<slot>{_$_children_prop(_$_BranchBox_slots.default ? undefined : p.children)}</slot></p><i v-else-if=',
+		);
+		expect(code).toContain('} v-slots={_$_BranchBox_slots} />');
+		// A function in another component's children runs, on the server, as
+		// that component.
+		expect(code).toContain(
+			'<Sink>{(() => <p>{_$_IifeBox_slots.default?.() ?? p.children}</p>)()}</Sink>',
+		);
+	});
+
 	it('keeps authored slot names, type-only imports, catch parameters and deletes intact', () => {
 		const { code } = compile(
 			`import type { useSlots } from 'vue';
@@ -725,12 +791,17 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 			'App.tsrx',
 		);
 
+		expect(code).toContain("import { useSlots as _$_useSlots } from 'vue';");
 		expect(code).toContain("import type { useSlots } from 'vue';");
 		expect(code).toContain('delete props.children;');
-		expect(code).toContain('<slot>{_$_children_prop(props.children)}</slot>{__slots.default()}');
+		expect(code).toContain(
+			'<slot>{_$_children_prop(_$_Card_slots.default ? undefined : props.children)}</slot>{__slots.default()}',
+		);
 		expect(code).toContain('} catch(children) {\n\t\tconsole.log(children);');
 		expect(code).toContain('for (const children of [1]) console.log(children);');
-		expect(code).toContain('<i><slot>{_$_children_prop(children)}</slot></i>');
+		expect(code).toContain(
+			'<i><slot>{_$_children_prop(_$_Other_slots.default ? undefined : children)}</slot></i>',
+		);
 	});
 
 	it('leaves children reads alone when props is shadowed', () => {

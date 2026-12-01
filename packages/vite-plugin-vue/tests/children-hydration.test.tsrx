@@ -1,10 +1,12 @@
-import { createVaporSSRApp, ref } from 'vue';
+import { createVaporSSRApp, onMounted, onUnmounted, ref } from 'vue';
 
 // In its own file, as element-switch-hydration.test.tsrx is. The components
 // are the ones `vapor-for-ssr.test.js` renders on the server, and
 // `server_markup` is what it renders for each of them.
 
 const k = ref(0);
+const n = ref(0);
+const life = { mounted: 0, unmounted: 0 };
 
 function Box(props: { name?: string; children?: any }) @{
 	<div class="box">
@@ -34,6 +36,50 @@ function ScopeBox(props: { children?: any }) @{
 			</p>
 		}
 	</div>
+}
+
+function CaseBox(props: { children?: any }) @{
+	<div class="box">
+		@switch ('a') {
+			@case 'a': {
+				const label = 'case';
+				<p title={label}>{props.children}</p>
+			}
+		}
+	</div>
+}
+
+function BranchBox(props: { children?: any }) @{
+	<div class="box">
+		@if (true) {
+			<section>
+				@switch (n.value % 2) {
+					@case 0: {
+						<p>{props.children}</p>
+					}
+					@default: {
+						<i>{'odd'}</i>
+					}
+				}
+			</section>
+		}
+	</div>
+}
+
+function Around(props: { children?: any }) @{
+	<div class="box">
+		{'head'}
+		{props.children}
+		{'tail'}
+	</div>
+}
+
+function Kid() @{
+	onMounted(() => life.mounted++);
+	onUnmounted(() => life.unmounted++);
+	<button class="kid" onClick={() => k.value++}>
+		{'k=' + k.value}
+	</button>
 }
 
 function Nested() @{
@@ -103,7 +149,42 @@ function Rows() @{
 	</RowsBox>
 }
 
-const hosts = { Nested, None, Text, Default, DefaultNested, Forwarded, Scope } as const;
+function Case() @{
+	<CaseBox>
+		<button class="kid" onClick={() => k.value++}>
+			{'k=' + k.value}
+		</button>
+	</CaseBox>
+}
+
+function Branch() @{
+	<BranchBox>
+		<Kid />
+	</BranchBox>
+}
+
+function AroundText() @{
+	<Around children={'text ' + k.value} />
+}
+
+function EmptyWithProp() @{
+	<Box name="n" children={'prop'}>
+		{null}
+	</Box>
+}
+
+const hosts = {
+	Nested,
+	None,
+	Text,
+	Default,
+	DefaultNested,
+	Forwarded,
+	Scope,
+	Case,
+	Branch,
+	AroundText,
+} as const;
 
 type Shape = keyof typeof hosts;
 
@@ -118,6 +199,10 @@ const server_markup: Record<Shape, string> = {
 		'<section><div class="box"><span>head</span><!--[--><!--[--><button class="kid">k=0</button><!--]--><!--]-->inner</div></section>',
 	Scope:
 		'<div class="box"><p><span>head</span><!--[--><button class="kid">k=0</button><!--]--></p></div>',
+	Case: '<div class="box"><p title="case"><!--[--><button class="kid">k=0</button><!--]--></p></div>',
+	Branch:
+		'<div class="box"><section><p><!--[--><button class="kid">k=0</button><!--]--></p></section></div>',
+	AroundText: '<div class="box">head<!--(-->text 0<!--)-->tail</div>',
 };
 
 /** The text after a click on the nested children's button, then `k = 5`. */
@@ -129,6 +214,9 @@ const shown: Record<Shape, [string, string, string]> = {
 	DefaultNested: ['k=0', 'k=1', 'k=5'],
 	Forwarded: ['headk=0inner', 'headk=1inner', 'headk=5inner'],
 	Scope: ['headk=0', 'headk=1', 'headk=5'],
+	Case: ['k=0', 'k=1', 'k=5'],
+	Branch: ['k=0', 'k=1', 'k=5'],
+	AroundText: ['headtext 0tail', 'headtext 0tail', 'headtext 5tail'],
 };
 
 function comments_removed(html: string) {
@@ -138,6 +226,9 @@ function comments_removed(html: string) {
 describe('tsrx-vue hydrating the children a component renders', () => {
 	beforeEach(() => {
 		k.value = 0;
+		n.value = 0;
+		life.mounted = 0;
+		life.unmounted = 0;
 	});
 
 	it.each(Object.keys(hosts) as Shape[])(
@@ -190,5 +281,35 @@ describe('tsrx-vue hydrating the children a component renders', () => {
 		rows.value = [{ id: 'b' }, { id: 'c' }, { id: 'a' }];
 		await flush();
 		expect(container.textContent).toBe('b:k=1c:k=1a:k=1');
+	});
+
+	it("keeps a branch's @switch case, and the children in it, while the case stays picked", async () => {
+		container.innerHTML = server_markup.Branch;
+		const app = createVaporSSRApp(Branch);
+		const warnings: string[] = [];
+		app.config.warnHandler = (message) => {
+			warnings.push(message);
+		};
+		try {
+			app.mount(container);
+			await flush();
+			const button = container.querySelector('.kid');
+			n.value = 2;
+			await flush();
+			expect(container.querySelector('.kid')).toBe(button);
+			expect(life).toEqual({ mounted: 1, unmounted: 0 });
+			n.value = 1;
+			await flush();
+			expect(container.textContent).toBe('odd');
+			expect(life).toEqual({ mounted: 1, unmounted: 1 });
+			expect(warnings).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it('renders nothing for nested children that render nothing, though a children prop is passed', async () => {
+		await render(EmptyWithProp);
+		expect(container.textContent).toBe('headn');
 	});
 });

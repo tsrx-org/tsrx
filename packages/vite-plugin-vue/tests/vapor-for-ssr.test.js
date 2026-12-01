@@ -599,6 +599,7 @@ export function TwoBranches({ state }: { state: State }) @{
 	'children.tsrx': `import { ref } from 'vue';
 
 export const k = ref(0);
+export const n = ref(0);
 
 function Box(props: { name?: string; children?: any }) @{
 	<div class="box">
@@ -629,6 +630,52 @@ function ScopeBox(props: { children?: any }) @{
 			</p>
 		}
 	</div>
+}
+
+function CaseBox(props: { children?: any }) @{
+	<div class="box">
+		@switch ('a') {
+			@case 'a': {
+				const label = 'case';
+				<p title={label}>{props.children}</p>
+			}
+		}
+	</div>
+}
+
+function BranchBox(props: { children?: any }) @{
+	<div class="box">
+		@if (true) {
+			<section>
+				@switch (n.value % 2) {
+					@case 0: {
+						<p>{props.children}</p>
+					}
+					@default: {
+						<i>{'odd'}</i>
+					}
+				}
+			</section>
+		}
+	</div>
+}
+
+function Around(props: { children?: any }) @{
+	<div class="box">
+		{'head'}
+		{props.children}
+		{'tail'}
+	</div>
+}
+
+function Sink() @{
+	<article>
+		<slot />
+	</article>
+}
+
+function IifeBox(props: { children?: any }) @{
+	<Sink>{(() => <p>{props.children}</p>)()}</Sink>
 }
 
 export function Nested() @{
@@ -666,6 +713,32 @@ export function Scope() @{
 	<ScopeBox>
 		<button class="kid" onClick={() => k.value++}>{'k=' + k.value}</button>
 	</ScopeBox>
+}
+
+export function Case() @{
+	<CaseBox>
+		<button class="kid" onClick={() => k.value++}>{'k=' + k.value}</button>
+	</CaseBox>
+}
+
+export function Branch() @{
+	<BranchBox>
+		<button class="kid" onClick={() => k.value++}>{'k=' + k.value}</button>
+	</BranchBox>
+}
+
+export function AroundText() @{
+	<Around children={'text ' + k.value} />
+}
+
+export function Iife() @{
+	<IifeBox>
+		<b>{'kid'}</b>
+	</IifeBox>
+}
+
+export function EmptyWithProp() @{
+	<Box name="n" children={'prop'}>{null}</Box>
 }`,
 };
 
@@ -1077,6 +1150,11 @@ describe('[vue] the children a component renders, on the server', () => {
 			'DefaultNested',
 			'Forwarded',
 			'Scope',
+			'Case',
+			'Branch',
+			'AroundText',
+			'Iife',
+			'EmptyWithProp',
 		]) {
 			const app = createSSRApp(shapes[shape]);
 			app.config.warnHandler = (message) => {
@@ -1095,6 +1173,16 @@ describe('[vue] the children a component renders, on the server', () => {
 				'<section><div class="box"><span>head</span><!--[--><!--[--><button class="kid">k=0</button><!--]--><!--]-->inner</div></section>',
 			Scope:
 				'<div class="box"><p><span>head</span><!--[--><button class="kid">k=0</button><!--]--></p></div>',
+			Case: '<div class="box"><p title="case"><!--[--><button class="kid">k=0</button><!--]--></p></div>',
+			Branch:
+				'<div class="box"><section><p><!--[--><button class="kid">k=0</button><!--]--></p></section></div>',
+			AroundText: '<div class="box">head<!--(-->text 0<!--)-->tail</div>',
+			// A function in another component's children keeps the old form:
+			// an outlet there rendered that component's slot until the stack
+			// overflowed.
+			Iife: '<article><!--[--><p><!--[--><b>kid</b><!--]--></p><!--]--></article>',
+			// Nested children win over the prop even when they render nothing.
+			EmptyWithProp: '<div class="box"><span>head</span><!--(--><!----><!--)-->n</div>',
 		});
 		expect(warnings).toEqual([]);
 	});

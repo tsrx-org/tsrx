@@ -243,6 +243,7 @@ const vue_platform = {
 			wrap_native_function_components(program, ctx);
 			if (!ctx.typeOnly) {
 				render_element_switches_as_directives(program, ctx);
+				give_scopes_component_slots(program);
 			}
 			inject_vue_imports(program, ctx);
 		},
@@ -1569,7 +1570,7 @@ function read_children_from_default_slot(fn, name, ctx) {
 			`${IDENTIFIER_OBFUSCATION_PREFIX}${name.replace(/[^\w$]/g, '_')}_slots`,
 		),
 		// Shared by reference: the scope visitors copy the state for each scope.
-		rewrites: { count: 0, outlets: 0, slot_hosts: new Set() },
+		rewrites: { count: 0, outlets: 0 },
 	};
 	let params = fn.params;
 	if (param?.type === 'ObjectPattern') {
@@ -1598,18 +1599,6 @@ function read_children_from_default_slot(fn, name, ctx) {
 		walk(/** @type {AST.Node} */ (fn.body), state, {
 			JSXExpressionContainer(node, { path, state, next }) {
 				return children_slot_outlet(node, path, state) ?? next();
-			},
-			JSXElement(node, { state, next }) {
-				const element = /** @type {ESTreeJSX.JSXElement} */ (
-					/** @type {unknown} */ (next() ?? node)
-				);
-				return /** @type {AST.Node} */ (
-					/** @type {unknown} */ (
-						state.rewrites.slot_hosts.has(/** @type {AST.Node} */ (node))
-							? with_component_slots(element, state)
-							: element
-					)
-				);
 			},
 			ChainExpression(node, { path, state, next }) {
 				if (
@@ -1674,14 +1663,11 @@ function read_children_from_default_slot(fn, name, ctx) {
 			},
 		})
 	);
-	if (state.rewrites.outlets > 0) ctx.needs_children_prop = true;
 	if (state.rewrites.count === 0) {
-		// Only slot outlets (`children_slot_outlet`), which need no `useSlots`.
-		return state.rewrites.outlets === 0
-			? fn
-			: /** @type {AST.Function} */ ({ ...fn, params, body });
+		return fn;
 	}
 
+	if (state.rewrites.outlets > 0) ctx.needs_children_prop = true;
 	ctx.needs_use_slots = true;
 	// `const _$_Card_slots = _$_useSlots();`
 	const slot_declaration = b.const(state.slots_id, b.call(USE_SLOTS_INTERNAL_NAME));
@@ -1705,26 +1691,28 @@ function read_children_from_default_slot(fn, name, ctx) {
  *   children_defaults: Map<string, AST.Expression>,
  *   shadowed_names: Set<string>,
  *   slots_id: AST.Identifier,
- *   rewrites: { count: number, outlets: number, slot_hosts: Set<AST.Node> },
+ *   rewrites: { count: number, outlets: number },
  * }} ChildrenReadState
  */
 
 /**
  * A child `{props.children}` (or `{children}`) as a slot outlet,
- * `<slot>{children_prop(props.children)}</slot>`, or `null` where the read
- * isn't a child of an element or fragment, or where the outlet wouldn't render
- * this component's slot (`slot_outlet_host`).
+ * `<slot>{_$_children_prop(_$_Card_slots.default ? undefined : props.children)}</slot>`,
+ * or `null` where the read isn't a child of an element or fragment, or where
+ * the outlet might not render this component's slot (`renders_own_slot`).
  *
  * vue-jsx-vapor renders an expression child with `setNodes`, which doesn't
  * hydrate an element: the nested children the server rendered were left
  * without their event handlers and effects, and `Cannot read properties of
  * null (reading 'nodeType')` was logged. A `<slot>` is Vue's own `createSlot`,
  * which hydrates them. It renders the default slot where the caller passes
- * nested children, and its fallback, the `children` prop, otherwise, as
- * `_$_Card_slots.default?.() ?? props.children` did, and sets the children up
- * where it renders them. vue-jsx-vapor renders the fallback with `createNodes`,
- * which doesn't hydrate either: `children_prop` renders text and nothing
- * through Vapor's `template`, which does.
+ * nested children, and its fallback otherwise: the `children` prop, as
+ * `_$_Card_slots.default?.() ?? props.children` did. Nested children that
+ * render nothing still win over the prop, as they did, though Vue renders a
+ * slot's fallback for empty content too. vue-jsx-vapor renders the fallback
+ * with `createNodes`, which doesn't hydrate either: `children_prop` renders
+ * text and nothing through Vapor's `template`, which does. A `TsrxScope`
+ * around the outlet gets this component's slots (`give_scopes_component_slots`).
  *
  * @param {ESTreeJSX.JSXExpressionContainer} container
  * @param {AST.Node[]} path
@@ -1746,10 +1734,8 @@ function children_slot_outlet(container, path, state) {
 			read.expression.type === 'MemberExpression' &&
 			is_props_children_read(read.expression, container, state)) ||
 		(read.type === 'Identifier' && is_children_binding(read, state));
-	if (!is_read) return null;
-	const host = slot_outlet_host(path);
-	if (host === undefined) return null;
-	if (host) state.rewrites.slot_hosts.add(host);
+	if (!is_read || !renders_own_slot(path)) return null;
+	state.rewrites.count += 1;
 	state.rewrites.outlets += 1;
 	const fallback = read.type === 'Identifier' ? state.children_defaults.get(read.name) : undefined;
 	const prop =
@@ -1760,12 +1746,25 @@ function children_slot_outlet(container, path, state) {
 					clone_identifier(read),
 				)
 			: read;
+	const opening = b.jsx_opening_element(b.jsx_id('slot'), [], false);
 	return /** @type {AST.Node} */ (
 		/** @type {unknown} */ (
 			b.jsx_element_fresh(
-				b.jsx_opening_element(b.jsx_id('slot'), [], false),
+				opening,
 				b.jsx_closing_element(b.jsx_id('slot')),
-				[to_jsx_expression_container(b.call(CHILDREN_PROP_INTERNAL_NAME, prop), container)],
+				[
+					to_jsx_expression_container(
+						b.call(
+							CHILDREN_PROP_INTERNAL_NAME,
+							b.conditional(
+								b.member(clone_identifier(state.slots_id), 'default'),
+								b.id('undefined'),
+								prop,
+							),
+						),
+						container,
+					),
+				],
 				has_location(container) ? container : undefined,
 			)
 		)
@@ -1773,70 +1772,197 @@ function children_slot_outlet(container, path, state) {
 }
 
 /**
- * Where a slot outlet at the end of `path` would render this component's
- * slot: `null` in the component's own output, in an immediately called
- * function, or in a `VaporFor` row, which Vue runs as the component that
- * wrote it; the innermost `TsrxScope` element whose content holds it, which
- * renders as a component of its own and so needs this component's slots
- * (`with_component_slots`); `undefined` anywhere else. Inside any other
- * function, or JSX in an attribute, the outlet could run as another
- * component, on the client or on the server: there a `@try` body or a
- * `v-slots` function rendered another component's slot.
+ * The slots identifier of `element` when it is a slot outlet that
+ * `children_slot_outlet` made, else `null`.
+ *
+ * @param {unknown} element
+ * @returns {AST.Identifier | null}
+ */
+function children_outlet_slots(element) {
+	const node = /** @type {ESTreeJSX.JSXElement} */ (element);
+	if (node?.type !== 'JSXElement' || !is_jsx_name(node.openingElement.name, 'slot')) return null;
+	const child = node.children.length === 1 ? node.children[0] : null;
+	const call =
+		child?.type === 'JSXExpressionContainer'
+			? /** @type {AST.Expression} */ (child.expression)
+			: null;
+	const test =
+		call?.type === 'CallExpression' &&
+		call.callee.type === 'Identifier' &&
+		call.callee.name === CHILDREN_PROP_INTERNAL_NAME &&
+		call.arguments[0]?.type === 'ConditionalExpression'
+			? call.arguments[0].test
+			: null;
+	return test?.type === 'MemberExpression' && test.object.type === 'Identifier'
+		? test.object
+		: null;
+}
+
+/**
+ * Whether a slot outlet at the end of `path` renders this component's slot,
+ * on the client and on the server. vue-jsx-vapor reads the slots on the
+ * server at the start of each JSX root (`const _slots = _useSlots()`), and
+ * Vue's `createSlot` reads those of the instance it renders in on the
+ * client. That is this component in its own output, in an immediately called
+ * function, in a `VaporFor` row (Vue runs a slot as the component that wrote
+ * it), and in JSX given to another component as its children, but not in a
+ * function inside those children: on the server it runs when that component
+ * renders its slot, as that component, whose slot it rendered until the stack
+ * overflowed. A `TsrxScope`'s content is this component's too, given its
+ * slots (`give_scopes_component_slots`). Inside any other function, or JSX in
+ * an attribute, the outlet could render another component's slot: on the
+ * server a `@try` body's read another component's slots, and a `v-slots`
+ * function's rendered its own slot.
  *
  * @param {AST.Node[]} path
- * @returns {AST.Node | null | undefined}
+ * @returns {boolean}
  */
-function slot_outlet_host(path) {
-	/** @type {AST.Node | null} */
-	let host = null;
+function renders_own_slot(path) {
+	let in_children = false;
 	// The attributes whose value is one of the functions below.
 	/** @type {Set<AST.Node>} */
 	const passed = new Set();
 	for (let index = 0; index < path.length; index += 1) {
-		const fn = path[index];
+		const node = path[index];
 		if (
-			fn.type !== 'ArrowFunctionExpression' &&
-			fn.type !== 'FunctionExpression' &&
-			fn.type !== 'FunctionDeclaration'
-		) {
-			continue;
-		}
-		const parent = path[index - 1];
-		const container = path[index - 2];
-		if (
-			parent?.type === 'CallExpression' &&
-			parent.callee === fn &&
-			parent.arguments.length === 0
-		) {
-			continue;
-		}
-		// `<__TsrxScope __content={_$_scope_content(() => …)} />`
-		if (
-			parent?.type === 'CallExpression' &&
-			parent.callee.type === 'Identifier' &&
-			parent.callee.name === SCOPE_CONTENT_INTERNAL_NAME &&
-			is_scope_content(path, index - 2)
-		) {
-			passed.add(path[index - 3]);
-			host = /** @type {AST.Node} */ (path[index - 5]);
-			continue;
-		}
-		// `<__VaporFor …>{(row) => …}</__VaporFor>`
-		if (
-			parent?.type === 'JSXExpressionContainer' &&
-			container?.type === 'JSXElement' &&
-			/** @type {unknown[]} */ (container.children).includes(parent) &&
-			is_jsx_name(
-				/** @type {ESTreeJSX.JSXElement} */ (/** @type {unknown} */ (container)).openingElement
-					.name,
+			node.type === 'JSXElement' &&
+			/** @type {unknown[]} */ (node.children).includes(path[index + 1]) &&
+			is_component_name(
+				/** @type {ESTreeJSX.JSXElement} */ (/** @type {unknown} */ (node)).openingElement.name,
+			) &&
+			!is_jsx_name(
+				/** @type {ESTreeJSX.JSXElement} */ (/** @type {unknown} */ (node)).openingElement.name,
 				VAPOR_FOR_INTERNAL_NAME,
 			)
 		) {
+			in_children = true;
 			continue;
 		}
-		return undefined;
+		if (
+			node.type !== 'ArrowFunctionExpression' &&
+			node.type !== 'FunctionExpression' &&
+			node.type !== 'FunctionDeclaration'
+		) {
+			continue;
+		}
+		const kind = slot_function_kind(path, index);
+		if (kind === 'row') continue;
+		if (!kind || in_children) return false;
+		if (kind === 'scope') passed.add(path[index - 3]);
 	}
-	return path.every((node) => node.type !== 'JSXAttribute' || passed.has(node)) ? host : undefined;
+	return path.every((node) => node.type !== 'JSXAttribute' || passed.has(node));
+}
+
+/**
+ * What the function at `path[index]` is, where a slot outlet in it renders
+ * as the component around it: `'call'`, immediately called with no
+ * arguments; `'scope'`, a `TsrxScope`'s content
+ * (`<__TsrxScope __content={_$_scope_content(() => …)} />`); `'row'`, a
+ * `VaporFor` row (`<__VaporFor …>{(row) => …}</__VaporFor>`); else `null`.
+ *
+ * @param {AST.Node[]} path
+ * @param {number} index
+ * @returns {'call' | 'scope' | 'row' | null}
+ */
+function slot_function_kind(path, index) {
+	const fn = path[index];
+	const parent = path[index - 1];
+	const container = path[index - 2];
+	if (parent?.type === 'CallExpression' && parent.callee === fn && parent.arguments.length === 0) {
+		return 'call';
+	}
+	if (
+		parent?.type === 'CallExpression' &&
+		parent.callee.type === 'Identifier' &&
+		parent.callee.name === SCOPE_CONTENT_INTERNAL_NAME &&
+		is_scope_content(path, index - 2)
+	) {
+		return 'scope';
+	}
+	if (
+		parent?.type === 'JSXExpressionContainer' &&
+		container?.type === 'JSXElement' &&
+		/** @type {unknown[]} */ (container.children).includes(parent) &&
+		is_jsx_name(
+			/** @type {ESTreeJSX.JSXElement} */ (/** @type {unknown} */ (container)).openingElement.name,
+			VAPOR_FOR_INTERNAL_NAME,
+		)
+	) {
+		return 'row';
+	}
+	return null;
+}
+
+/**
+ * Whether vue-jsx-vapor renders an element of this name as a component, whose
+ * children are its slots.
+ *
+ * @param {ESTreeJSX.JSXOpeningElement['name']} name
+ * @returns {boolean}
+ */
+function is_component_name(name) {
+	return (
+		name.type === 'JSXMemberExpression' ||
+		(name.type === 'JSXIdentifier' && /^[A-Z_$]/.test(name.name))
+	);
+}
+
+/**
+ * Gives each `TsrxScope` that renders a slot outlet `children_slot_outlet`
+ * made the slots of the outlet's component (`v-slots={_$_Card_slots}`):
+ * `createSlot` reads the slots of the instance it renders in, and the scope
+ * has none of its own. On the server `scope_content` runs the content in the
+ * component's setup, where the outlet reads the component's slots. After
+ * `@switch` lowering, which makes scopes of its own.
+ *
+ * @param {AST.Program} program
+ * @returns {void}
+ */
+function give_scopes_component_slots(program) {
+	/** @type {Map<AST.Node, AST.Identifier>} */
+	const scopes = new Map();
+	walk(/** @type {AST.Node} */ (program), null, {
+		JSXElement(node, { path, next }) {
+			const slots = children_outlet_slots(node);
+			for (let index = path.length - 1; slots && index >= 0; index -= 1) {
+				const ancestor = path[index];
+				if (
+					ancestor.type === 'JSXElement' &&
+					is_jsx_name(
+						/** @type {ESTreeJSX.JSXElement} */ (/** @type {unknown} */ (ancestor)).openingElement
+							.name,
+						SCOPE_INTERNAL_NAME,
+					)
+				) {
+					scopes.set(ancestor, slots);
+					break;
+				}
+				const fn_kind =
+					ancestor.type === 'ArrowFunctionExpression' ||
+					ancestor.type === 'FunctionExpression' ||
+					ancestor.type === 'FunctionDeclaration'
+						? slot_function_kind(path, index)
+						: 'none';
+				if (!fn_kind) break;
+			}
+			next();
+		},
+	});
+	if (scopes.size === 0) return;
+	const walked = /** @type {AST.Program} */ (
+		walk(/** @type {AST.Node} */ (program), null, {
+			JSXElement(node, { next }) {
+				const element = /** @type {ESTreeJSX.JSXElement} */ (
+					/** @type {unknown} */ (next() ?? node)
+				);
+				const slots = scopes.get(node);
+				return /** @type {AST.Node} */ (
+					/** @type {unknown} */ (slots ? with_component_slots(element, slots) : element)
+				);
+			},
+		})
+	);
+	program.body = walked.body;
 }
 
 /**
@@ -1874,27 +2000,21 @@ function is_jsx_name(name, expected) {
 }
 
 /**
- * `element`, a `TsrxScope`, given this component's slots as its own
- * (`v-slots={_$_Card_slots}`), so a slot outlet in its content renders this
- * component's slot on the client. On the server `scope_content` runs the
- * content in this component's setup, where the outlet reads its slots.
+ * `element`, a `TsrxScope`, given a component's slots as its own
+ * (`v-slots={_$_Card_slots}`).
  *
  * @param {ESTreeJSX.JSXElement} element
- * @param {ChildrenReadState} state
+ * @param {AST.Identifier} slots
  * @returns {ESTreeJSX.JSXElement}
  */
-function with_component_slots(element, state) {
-	state.rewrites.count += 1;
+function with_component_slots(element, slots) {
 	return {
 		...element,
 		openingElement: {
 			...element.openingElement,
 			attributes: [
 				...element.openingElement.attributes,
-				b.jsx_attribute(
-					b.jsx_id('v-slots'),
-					to_jsx_expression_container(clone_identifier(state.slots_id)),
-				),
+				b.jsx_attribute(b.jsx_id('v-slots'), to_jsx_expression_container(clone_identifier(slots))),
 			],
 		},
 	};
@@ -2639,6 +2759,11 @@ const OWNER_CALLS = new Set([
 function reads_owner(node) {
 	if (Array.isArray(node)) return node.some(reads_owner);
 	if (!node || typeof node !== 'object') return false;
+	// A scope gets the component's slots for a children outlet
+	// (`give_scopes_component_slots`).
+	if (children_outlet_slots(node)) {
+		return reads_owner(/** @type {ESTreeJSX.JSXElement} */ (node).children);
+	}
 	const value = /** @type {AST.Node} */ (node);
 	if (
 		value.type === 'JSXOpeningElement' &&
