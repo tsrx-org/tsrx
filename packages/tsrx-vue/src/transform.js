@@ -3980,9 +3980,9 @@ function lower_object_setup_switches(object, transform_context) {
 	const properties = object.properties.map((property) => {
 		if (
 			property.type !== 'Property' ||
-			property.computed ||
 			property.kind !== 'init' ||
-			get_static_name(property.key) !== 'setup' ||
+			// `setup`, also written `['setup']`.
+			property_key(property) !== 'setup' ||
 			(property.value.type !== 'FunctionExpression' &&
 				property.value.type !== 'ArrowFunctionExpression')
 		) {

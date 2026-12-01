@@ -4529,6 +4529,17 @@ describe("@tsrx/vue an element's @switch", () => {
 					}
 				</p>,
 			});
+			export const Keyed = defineVaporComponent({
+				['setup'](props: { kind: string }) {
+					return <p>
+						@switch (props.kind) {
+							@case 'a': {
+								<b>{'keyed'}</b>
+							}
+						}
+					</p>;
+				},
+			});
 			export const Render = defineVaporComponent({
 				setup(props: { kind: string }) {
 					return () => <p>
@@ -4551,7 +4562,10 @@ describe("@tsrx/vue an element's @switch", () => {
 		);
 		// A render function setup returns runs again: its \`@switch\` keeps
 		// its IIFE.
-		expect(code.match(/_\$_vapor_computed\(/g)).toHaveLength(2);
+		expect(code).toMatch(
+			/\['setup'\]\(props: \{ kind: string \}\) \{\n\t\tconst _\$_case_3 = _\$_vapor_computed/,
+		);
+		expect(code.match(/_\$_vapor_computed\(/g)).toHaveLength(3);
 		expect(code.match(/return null;/g)).toHaveLength(1);
 	});
 
