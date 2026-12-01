@@ -701,7 +701,11 @@ let dir;
 /** @type {import('vite').ViteDevServer} */
 let server;
 
+/** @type {import('vitest').MockInstance<typeof console.warn>} */
+let console_warn;
+
 beforeAll(async () => {
+	console_warn = vi.spyOn(console, 'warn');
 	dir = mkdtempSync(join(dirname(fileURLToPath(import.meta.url)), '.tmp-vapor-for-ssr-'));
 	for (const [file, source] of Object.entries(FIXTURES)) writeFileSync(join(dir, file), source);
 	server = await createServer({
@@ -716,6 +720,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+	console_warn.mockRestore();
 	await server?.close();
 	rmSync(dir, { recursive: true, force: true });
 });
@@ -1095,20 +1100,10 @@ describe('[vue] a @switch in a @try body or an object-form setup, on the server'
 		const { Tried, Obj, InjectedHost, Local } = await server.ssrLoadModule('/boundary-switch.tsrx');
 		/** @type {string[]} */
 		const rendered = [];
-		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-		try {
-			for (const component of [Tried, Obj, InjectedHost, Local]) {
-				for (const n of [1, 2]) {
-					rendered.push(await renderToString(createSSRApp(component, { n })));
-				}
+		for (const component of [Tried, Obj, InjectedHost, Local]) {
+			for (const n of [1, 2]) {
+				rendered.push(await renderToString(createSSRApp(component, { n })));
 			}
-			// The server's Vue has no Vapor renderer, so `instance_computed`
-			// is a plain `computed` without a warning.
-			expect(
-				warn.mock.calls.filter((call) => String(call[0]).includes('@tsrx/vue-runtime')),
-			).toEqual([]);
-		} finally {
-			warn.mockRestore();
 		}
 		expect(rendered).toEqual([
 			'<div><p title="try"><i>one</i></p></div>',
@@ -1120,5 +1115,15 @@ describe('[vue] a @switch in a @try body or an object-form setup, on the server'
 			'<p><i>one</i></p>',
 			'<p><button class="counter">other:0</button></p>',
 		]);
+	});
+});
+
+// Last, after every render above: the server's Vue has no Vapor renderer, so
+// `instance_computed` is a plain `computed` there, without a warning.
+describe("[vue] a lowered @switch's computed on the server", () => {
+	it("doesn't warn about Vue's instance setters", () => {
+		expect(
+			console_warn.mock.calls.filter((call) => String(call[0]).includes('@tsrx/vue-runtime')),
+		).toEqual([]);
 	});
 });
