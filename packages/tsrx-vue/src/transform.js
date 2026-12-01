@@ -3787,13 +3787,17 @@ const SETUP_SWITCHES_METADATA = 'vapor_setup_switches';
  * The `computed` lives as long as the component, so only a `@switch` that a
  * component's setup renders once changes: one in the JSX a component returns
  * or a declaration outside a loop in its setup holds, reached through host
- * elements and fragments (and TypeScript's `as` and the like). One in a branch, a loop row, a `@try` or `@pending` body, a
- * component's children (a slot), a keyed element or an element with a `v-`
- * directive other than `v-show` keeps the shared lowering, since that scope
- * can render it again or declare what its discriminant reads. So does one
- * followed by an element with `v-else` or `v-else-if` that would join the
- * chain (`joins_later_else`), a fragment's own child, and a function that
- * isn't a component.
+ * elements and fragments (and TypeScript's `as` and the like). A component
+ * written as an object, `defineVaporComponent({ setup() { … } })`, has its
+ * `setup` lowered the same way. So are a `@try`, `@catch` or `@pending` body,
+ * which the boundary renders as its content (`lower_scope_switches`): the
+ * `computed` is declared in that content and lives as long as one render of
+ * it. One in a branch, a loop row, a component's children (a slot), a keyed
+ * element or an element with a `v-` directive other than `v-show` keeps the
+ * shared lowering, since that scope can render it again or declare what its
+ * discriminant reads. So does one followed by an element with `v-else` or
+ * `v-else-if` that would join the chain (`joins_later_else`), a fragment's own
+ * child, and a function that isn't a component.
  *
  * The `switch` now runs where an `@if` in the same place evaluates its
  * condition: in its `createIf`, after the effects of the attributes before
@@ -3811,12 +3815,15 @@ function render_element_switches_as_directives(program, transform_context) {
 				const fn = call.arguments[0];
 				// vue-jsx-vapor reads any `defineVaporComponent(…)` call as a
 				// component, an authored one too.
-				const lowered =
-					call.callee.type === 'Identifier' &&
-					call.callee.name === DEFINE_VAPOR_COMPONENT &&
-					(fn?.type === 'FunctionExpression' || fn?.type === 'ArrowFunctionExpression')
+				const component =
+					call.callee.type === 'Identifier' && call.callee.name === DEFINE_VAPOR_COMPONENT;
+				const lowered = !component
+					? null
+					: fn?.type === 'FunctionExpression' || fn?.type === 'ArrowFunctionExpression'
 						? lower_setup_switches(fn, transform_context)
-						: null;
+						: fn?.type === 'ObjectExpression'
+							? lower_object_setup_switches(fn, transform_context)
+							: null;
 				if (lowered) {
 					return /** @type {AST.Node} */ ({
 						...call,
@@ -3878,6 +3885,13 @@ function lower_scope_switches(element, transform_context) {
 			? { ...element, openingElement: { ...element.openingElement, attributes } }
 			: element;
 	}
+	if (name.name === ERROR_BOUNDARY_INTERNAL_NAME || name.name === PENDING_BODY_INTERNAL_NAME) {
+		return lower_boundary_switches(
+			element,
+			name.name === ERROR_BOUNDARY_INTERNAL_NAME ? ['content', 'fallback'] : ['content'],
+			transform_context,
+		);
+	}
 	if (name.name === VAPOR_FOR_INTERNAL_NAME) {
 		const slot = element.children[0];
 		if (
@@ -3895,6 +3909,91 @@ function lower_scope_switches(element, transform_context) {
 			: element;
 	}
 	return element;
+}
+
+/**
+ * `element`, a `TsrxErrorBoundary` or `TsrxPendingBody`, with the
+ * `@switch`es that the functions it takes as `attributes` return lowered
+ * (`lower_setup_switches`). The boundary calls `content` each time it renders
+ * its body, and `fallback` each time it renders its `@catch` body, so a
+ * `computed` declared in one lives as long as that render. A body is
+ * `() => (() => { …; return <p /> })()`; the inner function's statements
+ * become the outer's, where the `computed`s are declared.
+ *
+ * @param {ESTreeJSX.JSXElement} element
+ * @param {string[]} names
+ * @param {TransformContext} transform_context
+ * @returns {ESTreeJSX.JSXElement}
+ */
+function lower_boundary_switches(element, names, transform_context) {
+	const attributes = element.openingElement.attributes.map((attribute) => {
+		if (
+			attribute.type !== 'JSXAttribute' ||
+			attribute.name.type !== 'JSXIdentifier' ||
+			!names.includes(attribute.name.name) ||
+			attribute.value?.type !== 'JSXExpressionContainer'
+		) {
+			return attribute;
+		}
+		const fn = /** @type {AST.Expression} */ (attribute.value.expression);
+		if (fn.type !== 'ArrowFunctionExpression' && fn.type !== 'FunctionExpression') {
+			return attribute;
+		}
+		const body = /** @type {AST.Expression | AST.BlockStatement} */ (fn.body);
+		const inner =
+			body.type === 'CallExpression' &&
+			body.arguments.length === 0 &&
+			body.callee.type === 'ArrowFunctionExpression' &&
+			!body.callee.async &&
+			body.callee.params.length === 0 &&
+			body.callee.body.type === 'BlockStatement'
+				? body.callee.body
+				: null;
+		const lowered = lower_setup_switches(
+			inner
+				? /** @type {AST.ArrowFunctionExpression} */ ({ ...fn, expression: false, body: inner })
+				: fn,
+			transform_context,
+		);
+		return lowered
+			? { ...attribute, value: to_jsx_expression_container(lowered, attribute.value) }
+			: attribute;
+	});
+	return attributes.some(
+		(attribute, index) => attribute !== element.openingElement.attributes[index],
+	)
+		? { ...element, openingElement: { ...element.openingElement, attributes } }
+		: element;
+}
+
+/**
+ * A component written as an object, `defineVaporComponent({ setup() { … } })`,
+ * with the `@switch`es its `setup` returns lowered (`lower_setup_switches`),
+ * or `null` when it has none.
+ *
+ * @param {AST.ObjectExpression} object
+ * @param {TransformContext} transform_context
+ * @returns {AST.ObjectExpression | null}
+ */
+function lower_object_setup_switches(object, transform_context) {
+	let changed = false;
+	const properties = object.properties.map((property) => {
+		if (
+			property.type !== 'Property' ||
+			property.computed ||
+			property.kind !== 'init' ||
+			get_static_name(property.key) !== 'setup' ||
+			(property.value.type !== 'FunctionExpression' &&
+				property.value.type !== 'ArrowFunctionExpression')
+		) {
+			return property;
+		}
+		const lowered = lower_setup_switches(property.value, transform_context);
+		if (!lowered) return property;
+		changed = true;
+		return { ...property, value: lowered };
+	});
+	return changed ? { ...object, properties } : null;
 }
 
 /**
@@ -3950,14 +4049,11 @@ function lower_setup_switches(fn, transform_context) {
 				if (path.some(is_loop_statement)) return;
 				/** @type {AST.Statement[]} */
 				const declarations = [];
-				const declarators = node.declarations.map((declarator) =>
-					declarator.init
-						? {
-								...declarator,
-								init: lower_output_switches(declarator.init, declarations, transform_context),
-							}
-						: declarator,
-				);
+				const declarators = node.declarations.map((declarator) => {
+					if (!declarator.init) return declarator;
+					const init = lower_output_switches(declarator.init, declarations, transform_context);
+					return init === declarator.init ? declarator : { ...declarator, init };
+				});
 				if (!declarations.length) {
 					return declarators.some((declarator, index) => declarator !== node.declarations[index])
 						? { ...node, declarations: declarators }

@@ -4331,17 +4331,6 @@ describe("@tsrx/vue an element's @switch", () => {
 				};
 				<div>
 					{later()}
-					@try {
-						<p>
-							@switch (props.kind) {
-								@case 'a': {
-									<b>{'try'}</b>
-								}
-							}
-						</p>
-					} @catch (e) {
-						<i>{'caught'}</i>
-					}
 					<Wrap>
 						@switch (props.kind) {
 							@case 'a': {
@@ -4441,7 +4430,129 @@ describe("@tsrx/vue an element's @switch", () => {
 		expect(code).not.toContain('_$_vapor_computed');
 		expect(code).not.toContain('_$_case');
 		// Each \`@switch\` keeps its IIFE.
-		expect(code.match(/return null;/g)).toHaveLength(17);
+		expect(code.match(/return null;/g)).toHaveLength(16);
+	});
+
+	it('lowers one in a @try, @catch or @pending body, declaring its computed in that body', () => {
+		const source = `export function App(props: { kind: string }) @{
+			<div>
+				@try {
+					const label = props.kind + '!';
+					<p title={label}>
+						@switch (props.kind) {
+							@case 'a': {
+								<b>{'try'}</b>
+							}
+						}
+					</p>
+				} @pending {
+					<p>
+						@switch (props.kind) {
+							@case 'a': {
+								<b>{'pending'}</b>
+							}
+						}
+					</p>
+				} @catch (e) {
+					<p>
+						@switch (props.kind) {
+							@case 'a': {
+								<b>{'caught'}</b>
+							}
+						}
+					</p>
+				}
+				@try {
+					@switch (props.kind) {
+						@case 'a': {
+							<b>{'body root'}</b>
+						}
+					}
+				} @catch (e) {
+					<p>
+						@switch (props.kind) {
+							@case 'a': {
+								<b>{'fallback'}</b>
+							}
+						}
+					</p>
+				}
+			</div>
+		}`;
+		const { code, errors } = compile(source, 'App.tsrx');
+
+		expect(errors).toEqual([]);
+		// The body's function holds the statements and the \`computed\`, which
+		// lives as long as one render of the body; the cases are \`v-if\` /
+		// \`v-else-if\` elements.
+		expect(flat(code)).toContain(
+			flat(`content={() => {
+				const label = props.kind + '!';
+				const _$_case_`),
+		);
+		// With \`@pending\`, the \`@catch\` body is a component of its own,
+		// lowered as one already; without, the boundary's \`fallback\`.
+		expect(code).toMatch(
+			/fallback=\{\(e, _reset\) => \{\n\t+const _\$_case_\d+ = _\$_vapor_computed/,
+		);
+		expect(code.match(/_\$_vapor_computed\(/g)).toHaveLength(4);
+		for (const text of ['try', 'pending', 'caught', 'fallback']) {
+			expect(code).toMatch(new RegExp(`<b v-if=\\{[^]*?\\}>\\{'${text}'\\}</b>`));
+		}
+		// A body whose output is the \`@switch\` itself keeps its IIFE: a
+		// fragment's own child, as a component's whole output.
+		expect(code.match(/return null;/g)).toHaveLength(1);
+		expect(compile_to_volar_mappings(source, 'App.tsrx').code).not.toContain('_$_case');
+	});
+
+	it('lowers one in an object-form component setup', () => {
+		const { code } = compile(
+			`import { defineVaporComponent } from 'vue-jsx-vapor';
+			export const Method = defineVaporComponent({
+				props: ['kind'],
+				setup(props: { kind: string }) {
+					return <p>
+						@switch (props.kind) {
+							@case 'a': {
+								<b>{'method'}</b>
+							}
+						}
+					</p>;
+				},
+			});
+			export const Arrow = defineVaporComponent({
+				setup: (props: { kind: string }) => <p>
+					@switch (props.kind) {
+						@case 'a': {
+							<b>{'arrow'}</b>
+						}
+					}
+				</p>,
+			});
+			export const Render = defineVaporComponent({
+				setup(props: { kind: string }) {
+					return () => <p>
+						@switch (props.kind) {
+							@case 'a': {
+								<b>{'render'}</b>
+							}
+						}
+					</p>;
+				},
+			});`,
+			'App.tsrx',
+		);
+
+		expect(code).toMatch(
+			/setup\(props: \{ kind: string \}\) \{\n\t\tconst _\$_case_1 = _\$_vapor_computed/,
+		);
+		expect(code).toMatch(
+			/setup: \(props: \{ kind: string \}\) => \{\n\t\tconst _\$_case_2 = _\$_vapor_computed/,
+		);
+		// A render function setup returns runs again: its \`@switch\` keeps
+		// its IIFE.
+		expect(code.match(/_\$_vapor_computed\(/g)).toHaveLength(2);
+		expect(code.match(/return null;/g)).toHaveLength(1);
 	});
 
 	it('keeps the shared lowering for one a later authored v-else would join', () => {
