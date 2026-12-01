@@ -1,5 +1,136 @@
 # @tsrx/vue
 
+## 0.5.2
+
+### Patch Changes
+
+- [#1564](https://github.com/tsrx-org/tsrx/pull/1564)
+  [`31eea6d`](https://github.com/tsrx-org/tsrx/commit/31eea6de20ac9c0acf9dd96534740ae4903d2704)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target, a
+  host element's child `@switch` in a `@try` body that has a `@catch`, in a
+  `@catch` body without `@pending`, in a `@pending` body, and in the JSX that an
+  object-form component's `setup` returns
+  (`defineVaporComponent({ setup() { return <p>@switch …</p>; } })`, also
+  `['setup']`; one behind a TypeScript cast, a spread or a getter isn't seen) now
+  renders as `v-if` / `v-else-if` elements with a `computed` that picks the case,
+  as one in a component function has since 0.5.0. The shared lowering put the
+  `switch` in an expression child, which vue-jsx-vapor renders with `setNodes`,
+  which doesn't hydrate: hydrating a `@try` or `@catch` body's case, or an object
+  `setup`'s, threw `Cannot read properties of null (reading 'nodeType')` or
+  `No current hydration node was found`, and the page stopped updating. And in
+  each of these places the case rendered again, components and all, whenever what
+  the `switch` read changed, even when it picked the same case. Now those cases
+  hydrate, the case stays mounted while it stays picked, and a throw in the
+  `switch` still goes to the `@catch` around it.
+
+  As in a component function, the `switch` now runs where an `@if` in the same
+  place evaluates its condition: after the attribute expressions of the elements
+  before it, rather than before them. That only shows if one of those expressions
+  has a side effect the `switch` reads.
+
+  What doesn't change: a `@try` body beside `@pending` with no `@catch` renders as
+  `Suspense`'s slot and keeps the shared lowering; a `@catch` body beside
+  `@pending` is a component of its own and was already lowered; and nothing with
+  `@pending` hydrates yet ([#1442](https://github.com/tsrx-org/tsrx/issues/1442)'s
+  remainder), so there only the client's re-mount is fixed. When the `switch`
+  throws as the server renders, hydrating that page still reports a mismatch, as
+  before. A `@switch` that is a body's whole output, rather than an element's
+  child, keeps the shared lowering, as one that is a component's whole output does
+  ([#1400](https://github.com/tsrx-org/tsrx/issues/1400)); so does one in a render
+  function that `setup` returns.
+
+  The `computed` is declared in the body, after its statements, and lives as long
+  as one render of the body. A `@try` body, and a `@catch` body without
+  `@pending`, renders again after a reset and, as before, when what its statements
+  read changes; a `@pending` body and an object `setup` run once each time they
+  mount.
+
+  Every lowered `@switch` now runs its `computed` through `instance_computed`, new
+  in `@tsrx/vue-runtime` (`@tsrx/vue-runtime/instance-computed`, re-exported as
+  `@tsrx/vue/instance-computed`, a module of its own so that an app without `@try`
+  doesn't bundle the boundary runtime), which runs the getter as vue-jsx-vapor
+  runs an expression child: with the component instance that was current when the
+  `computed` was made, and in an effect scope of its own under the one that was
+  current then, which stops when the getter runs again, so a watcher the
+  discriminant makes lives until the next run, as it did in the shared lowering,
+  and a throw from its cleanup goes where a throw in the discriminant goes. When
+  something the getter read changes, Vue runs it again as an effect that read it
+  checks whether to run, before that effect makes its instance current, so the
+  getter ran with no current instance. Since 0.5.0, a `@switch` in a component
+  function, a `TsrxScope`'s content or a `VaporFor` row whose discriminant or a
+  case test called `inject()`, also through another module's composable such as
+  vue-router's `useRoute()`, read `undefined` after the first update and showed
+  the wrong case, and one that called `useAttrs()` threw. Now they follow their
+  value wherever the `@switch` lowers, and hydrate. With
+  `runtimeImports: 'direct'`, the compiled output imports `instance_computed` from
+  `@tsrx/vue-runtime/instance-computed`, so the app needs the `@tsrx/vue-runtime`
+  released with this `@tsrx/vue`. Where Vue's build doesn't export its instance
+  setters (its CommonJS build, which a Node server renders with),
+  `instance_computed` is a plain `computed`, as before; a server runs the `switch`
+  once. A Vue with the Vapor renderer but without those setters gets a warning in
+  development.
+
+- [#1557](https://github.com/tsrx-org/tsrx/pull/1557)
+  [`7bbeac1`](https://github.com/tsrx-org/tsrx/commit/7bbeac1e7823505cb91c3a5a08e535e55a195385)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - Vue: the check that
+  keeps a branch with setup statements in its component, instead of a `TsrxScope`,
+  now follows the module's imports and bindings. Before, it matched names only. A
+  branch that called `useSlots`, `useAttrs`, `useModel`, `getCurrentInstance`, `h`
+  or another function on its list under another name got the scope and read the
+  scope's empty attributes, slots and props, so hydration silently replaced what
+  the server rendered and `useModel` stopped emitting. Such a branch now keeps
+  rendering in its component when its statements read:
+
+  - an owner function imported from Vue under another name
+    (`import { useAttrs as attrs } from 'vue'`) or taken out of Vue's namespace
+    (`const { useSlots: slots } = Vue`, `Vue[key]()`);
+  - anything given one or holding one, through a declaration, an assignment, a
+    write to a member or a storing method (`push`, `set` and the like): a stored,
+    bound or reassigned function, `useAttrs.call(null)`, `[useAttrs][0]()`, or an
+    object, array, `computed` or class that holds or calls one;
+  - a function or class of the module's own that calls one, followed through the
+    functions it calls, or what such a function returned.
+
+  What an owner call returns in the component's own setup
+  (`const attrs = useAttrs()`) belongs to the component, so a branch that only
+  reads it still renders through `TsrxScope`; what `resolveDirective()` returns
+  doesn't, since the directive can be the module's own code, run where the branch
+  applies it. A binding that holds owner code counts wherever the branch reads it,
+  even only as a value, such as a handler. Anything named like an owner function
+  still counts by name, as before, even a binding of the module's own
+  (`const h = (n) => n * 2`), a prop (`props.useModel()`) or a member
+  (`factory.h()`), and so does anything named `currentInstance` except in a type
+  annotation. The by-name rule now also reaches a value worked out in setup with
+  one of these: a branch that reads what a local `h(2)`, `factory.h()` or
+  `props.useModel?.()` returned, or a value worked out from a local
+  `currentInstance`, keeps rendering in its component where it got the scope
+  before. A branch the check keeps hydrates as it did before 0.5.0, which fails
+  beside an expression in the same element.
+
+  What the check can't follow still gets the scope, as before:
+
+  - a composable imported from another module that calls an owner function: call
+    it in the component's own setup statements and read the result in the branch
+    (the result of a composable of the module's own still counts, since it can
+    hold owner code);
+  - a value a parent passes in (a prop, or an attribute or slot read through
+    `useAttrs()` or `useSlots()`), and a helper's parameter given an owner
+    function by its caller;
+  - an owner function stored by a call other than a storing method
+    (`register(api, useAttrs)`, `Object.assign(api, { read: useAttrs })`,
+    `Object.defineProperty`), through an alias or another object that holds the
+    one the branch reads, or into what a method or an assignment returned
+    (`list.at(0).read = useAttrs`, `(api.list ??= []).push(useAttrs)`);
+  - Vue's namespace handed on whole (`use(Vue)`, `{ Vue }`), given to another
+    binding, or loaded with `import('vue')`;
+  - a getter on a built-in prototype, TypeScript namespaces and
+    `import read = Vue.useAttrs`.
+
+- Updated dependencies
+  [[`31eea6d`](https://github.com/tsrx-org/tsrx/commit/31eea6de20ac9c0acf9dd96534740ae4903d2704),
+  [`9ff65f1`](https://github.com/tsrx-org/tsrx/commit/9ff65f1deb06c0ab88c90f2e9ddc6ec160291ccf)]:
+  - @tsrx/vue-runtime@0.2.8
+
 ## 0.5.1
 
 ### Patch Changes
