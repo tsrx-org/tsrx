@@ -554,6 +554,135 @@ describe('tsrx-vue a branch that calls a composable acting on its component', ()
 	});
 });
 
+// A statement branch beside an expression hydrates only through `TsrxScope`
+// (the shared lowering throws "No current hydration node was found" and the
+// component stops updating), so code elsewhere in the component that only
+// uses what an owner call returned, or a list it maps, mustn't keep it there.
+
+const beside = ref({ on: true, name: 'Ann' });
+
+function BesideCounter(props: { label: string }) @{
+	const count = ref(0);
+	<button class="counter" onClick={() => count.value++}>
+		{props.label + ':' + count.value}
+	</button>
+}
+
+function SetupAttrsBeside(props: { on: boolean; name: string }) @{
+	const attrs = useAttrs();
+	<p>
+		@if (props.on) {
+			const label = props.name + String(attrs.title ?? '');
+			<BesideCounter {label} />
+		}
+		{props.name}
+	</p>
+}
+
+function rowLabel(item: string) {
+	return item + String(useAttrs().suffix ?? '');
+}
+
+function MapHelperBeside(props: { items: string[]; on: boolean; name: string }) @{
+	const rows = props.items.map(rowLabel);
+	<div>
+		<span>{rows.join(',')}</span>
+		<p>
+			@if (props.on) {
+				const label = props.name + '!';
+				<BesideCounter {label} />
+			}
+			{props.name}
+		</p>
+	</div>
+}
+
+function FilterAttrsBeside(props: { items: string[]; on: boolean; name: string }) @{
+	const attrs = useAttrs();
+	const shown = props.items.filter((item) => item !== attrs.skip);
+	<div>
+		<span>{shown.join(',')}</span>
+		<p>
+			@if (props.on) {
+				const label = props.name + '!';
+				<BesideCounter {label} />
+			}
+			{props.name}
+		</p>
+	</div>
+}
+
+const besides = [
+	[
+		"what useAttrs() returned in its component's setup",
+		() => <SetupAttrsBeside on={beside.value.on} name={beside.value.name} title="!" />,
+		'<p title="!"><button class="counter">Ann!:0</button>Ann</p>',
+		'<p title="!"><button class="counter">Bo!:0</button>Bo</p>',
+	],
+	[
+		'props beside a list mapped by a helper that calls useAttrs()',
+		() => (
+			<MapHelperBeside
+				items={['a', 'b']}
+				suffix="*"
+				on={beside.value.on}
+				name={beside.value.name}
+			/>
+		),
+		'<div suffix="*"><span>a*,b*</span><p><button class="counter">Ann!:0</button>Ann</p></div>',
+		'<div suffix="*"><span>a*,b*</span><p><button class="counter">Bo!:0</button>Bo</p></div>',
+	],
+	[
+		'props beside a list filtered by what useAttrs() returned',
+		() => (
+			<FilterAttrsBeside
+				items={['a', 'b']}
+				skip="b"
+				on={beside.value.on}
+				name={beside.value.name}
+			/>
+		),
+		'<div skip="b"><span>a</span><p><button class="counter">Ann!:0</button>Ann</p></div>',
+		'<div skip="b"><span>a</span><p><button class="counter">Bo!:0</button>Bo</p></div>',
+	],
+] as const;
+
+describe('tsrx-vue hydrating a statement branch beside an expression', () => {
+	beforeEach(() => {
+		beside.value = { on: true, name: 'Ann' };
+	});
+
+	it.each(besides)(
+		'hydrates a branch that reads %s through TsrxScope, then follows',
+		async (_name, host, markup, renamed) => {
+			container.innerHTML = markup;
+			const server_node = container.querySelector('button');
+			const errors: unknown[] = [];
+			const app = createVaporSSRApp(host);
+			app.config.errorHandler = (error) => {
+				errors.push(error);
+			};
+			try {
+				app.mount(container);
+				await flush();
+				expect(container.querySelector('button')).toBe(server_node);
+				(server_node as HTMLElement).click();
+				await flush();
+				expect(container.querySelector('button')?.textContent).toBe('Ann!:1');
+				beside.value = { on: false, name: 'Bo' };
+				await flush();
+				expect(container.querySelector('button')).toBe(null);
+				beside.value = { on: true, name: 'Bo' };
+				await flush();
+				expect(container.innerHTML.replace(/<!--[^]*?-->/g, '')).toBe(renamed);
+				expect(errors).toEqual([]);
+			} finally {
+				app.unmount();
+			}
+		},
+	);
+});
+
 // `vapor-for-ssr.test.js` renders these on the server, in the IIFE branch's
 // fragment, with the component's slots, attributes and model.
 const hydrated = [
