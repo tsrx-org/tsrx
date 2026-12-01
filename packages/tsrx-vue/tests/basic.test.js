@@ -4575,10 +4575,14 @@ describe("@tsrx/vue an element's @switch", () => {
 		const { code } = compile(
 			`import * as Vue from 'vue';
 			import { defineVaporComponent } from 'vue-jsx-vapor';
-			import { inject, useAttrs } from 'vue';
+			import { inject, useAttrs, useId, inject as read } from 'vue';
 			function mode() {
 				return useAttrs().mode;
 			}
+			function injected() {
+				return inject('mode');
+			}
+			const later = () => injected();
 			export function Attrs() @{
 				<p>
 					@switch (useAttrs().mode) {
@@ -4623,6 +4627,42 @@ describe("@tsrx/vue an element's @switch", () => {
 					</p>;
 				},
 			});
+			export function Wrapped() @{
+				<p>
+					@switch (later()) {
+						@case 'a': {
+							<b>{'inject helper'}</b>
+						}
+					}
+				</p>
+			}
+			export function Alias() @{
+				<p>
+					@switch (read('mode')) {
+						@case 'a': {
+							<b>{'alias'}</b>
+						}
+					}
+				</p>
+			}
+			export function Id() @{
+				<p>
+					@switch (useId().length) {
+						@case 1: {
+							<b>{'id'}</b>
+						}
+					}
+				</p>
+			}
+			export function Reference() @{
+				<p>
+					@switch (useAttrs) {
+						@case null: {
+							<b>{'reference'}</b>
+						}
+					}
+				</p>
+			}
 			export function FromSetup() @{
 				const attrs = useAttrs();
 				<p>
@@ -4636,10 +4676,12 @@ describe("@tsrx/vue an element's @switch", () => {
 			'App.tsrx',
 		);
 
-		// A value read in setup is fine: the getter reads what it returned.
-		expect(code.match(/_\$_vapor_computed\(/g)).toHaveLength(1);
-		expect(code).toMatch(/const _\$_case_1 = _\$_vapor_computed\([^]*?switch \(attrs\.mode\)/);
-		expect(code.match(/return null;/g)).toHaveLength(4);
+		// A value read in setup is fine: the getter reads what it returned. So
+		// is an owner function the getter doesn't call.
+		expect(code.match(/_\$_vapor_computed\(/g)).toHaveLength(2);
+		expect(code).toMatch(/_\$_vapor_computed\([^]*?switch \(useAttrs\)/);
+		expect(code).toMatch(/_\$_vapor_computed\([^]*?switch \(attrs\.mode\)/);
+		expect(code.match(/return null;/g)).toHaveLength(7);
 	});
 
 	it('keeps the shared lowering for one a later authored v-else would join', () => {

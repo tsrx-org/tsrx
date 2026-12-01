@@ -40,13 +40,17 @@ as one render of the body. A `@try` body, and a `@catch` body without
 read changes; a `@pending` body and an object `setup` run once each time they
 mount.
 
-A `@switch` whose discriminant or a case test calls an owner function or
-`inject` now keeps the shared lowering, in a component function, a `TsrxScope`'s
-content and a `VaporFor` row too. Owner functions are `useAttrs`, `useSlots`,
-`getCurrentInstance` and the others the `TsrxScope` guard lists, also through an
-alias or a function of the module that calls one; `hasInjectionContext` counts
-with `inject`. Vue runs a `computed` getter again with no current instance, so
-since 0.5.0 such a `switch` in a component function threw (`useAttrs()`) or read
-the injection's default (`inject()`) after the first update, and showed the
-wrong case. A composable that calls `inject` itself (`useRoute()`) isn't seen by
-name: call it in the component's setup and switch on what it returned.
+A `@switch` whose discriminant or a case test calls something that needs the
+component as the current instance now keeps the shared lowering, in a component
+function, a `TsrxScope`'s content and a `VaporFor` row's element too: an owner
+function (`useAttrs`, `useSlots`, `getCurrentInstance` and the others the
+`TsrxScope` guard lists), `inject`, `hasInjectionContext` or `useId`, also
+through an alias or a function of the module that calls one. Vue runs a
+`computed` getter again with no current instance, so since 0.5.0 such a `switch`
+in a component function threw (`useAttrs()`), or warned and read `undefined`
+(`inject()`, `useId()`), after the first update, and showed the wrong case. A
+`switch` kept this way has the shared lowering's limits: it doesn't hydrate, and
+it renders its case again on each change it reads. A composable of another
+module that calls one of them (`useRoute()`) isn't seen: call it in the
+component's setup and switch on what it returned. A `@switch` that is a whole
+`VaporFor` row isn't checked, as before.

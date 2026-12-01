@@ -4416,30 +4416,79 @@ function switch_directive_elements(node, declarations, transform_context) {
 	return elements;
 }
 
+/** Vue functions that need a current instance besides `OWNER_CALLS`. */
+const INSTANCE_CALLS = new Set(['inject', 'hasInjectionContext', 'useId']);
+
 /**
- * Whether `node`, a `@switch`'s discriminant or a case test, needs the
- * component as the current instance: it reads owner code (`reads_owner`), or
- * calls `inject` or `hasInjectionContext`. The lowering runs the `switch` in
- * a `computed` getter, which Vue runs again, after the first time, with no
- * current instance (while it checks whether the effect reading it is dirty),
- * so `useAttrs()` threw and `inject()` returned its default. The shared
- * lowering runs it in `setNodes`'s effect, which has the instance. A
- * composable that calls one of them itself (`useRoute()`) isn't seen by name.
+ * Whether evaluating `node`, a `@switch`'s discriminant or a case test, calls
+ * something that needs the component as the current instance: one of
+ * `OWNER_CALLS` or `INSTANCE_CALLS` by name, a binding that holds owner code
+ * (`reads_owner`, which follows aliases and the module's own wrappers), an
+ * alias of `inject`, `hasInjectionContext` or `useId` imported from Vue, or a
+ * function of the module's own whose body calls one of these. An argument
+ * that holds owner code counts too, as the call could invoke it. The
+ * lowering runs the `switch` in a `computed` getter, which Vue runs again,
+ * after the first time, with no current instance (while it checks whether the
+ * effect reading it is dirty), so `useAttrs()` threw, and `inject()` and
+ * `useId()` warned and returned nothing. The shared lowering runs it in
+ * `setNodes`'s effect, which has the instance. A bare reference doesn't
+ * count, and a composable of another module (`useRoute()`) isn't seen.
  *
  * @param {AST.Node} node
+ * @param {Set<Binding>} [seen] the module functions already looked into
  * @returns {boolean}
  */
-function needs_instance(node) {
-	if (reads_owner(node)) return true;
+function needs_instance(node, seen = new Set()) {
 	let found = false;
+	/**
+	 * @param {AST.CallExpression | AST.NewExpression | AST.TaggedTemplateExpression} call
+	 * @param {{ next: () => void }} context
+	 */
+	const visit = (call, { next }) => {
+		const callee = call.type === 'TaggedTemplateExpression' ? call.tag : call.callee;
+		const args = call.type === 'TaggedTemplateExpression' ? [] : call.arguments;
+		if (calls_instance(callee, seen) || args.some((argument) => reads_owner(argument))) {
+			found = true;
+		} else {
+			next();
+		}
+	};
 	walk(node, null, {
-		CallExpression(call, { next }) {
-			const name = callee_name(call.callee);
-			if (name === 'inject' || name === 'hasInjectionContext') found = true;
-			else next();
-		},
+		CallExpression: visit,
+		NewExpression: visit,
+		TaggedTemplateExpression: visit,
 	});
 	return found;
+}
+
+/**
+ * Whether calling `callee` needs the current instance (`needs_instance`).
+ *
+ * @param {AST.Node} callee
+ * @param {Set<Binding>} seen
+ * @returns {boolean}
+ */
+function calls_instance(callee, seen) {
+	const name = callee_name(callee);
+	if (name !== null && (OWNER_CALLS.has(name) || INSTANCE_CALLS.has(name))) return true;
+	if (reads_owner(callee)) return true;
+	const target = unwrap_expression(callee);
+	if (target.type !== 'Identifier') return false;
+	const binding = resolve_reference(/** @type {AST.Identifier} */ (target));
+	if (!binding || seen.has(binding)) return false;
+	seen.add(binding);
+	const imported = owner_import(binding);
+	if (imported !== null && INSTANCE_CALLS.has(imported)) return true;
+	const initial =
+		binding.declaration_kind === 'import' || !binding.initial
+			? null
+			: unwrap_expression(/** @type {AST.Node} */ (binding.initial));
+	return (
+		(initial?.type === 'FunctionDeclaration' ||
+			initial?.type === 'FunctionExpression' ||
+			initial?.type === 'ArrowFunctionExpression') &&
+		needs_instance(/** @type {AST.Node} */ (initial.body), seen)
+	);
 }
 
 /**

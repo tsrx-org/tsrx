@@ -67,6 +67,27 @@ function TryInject() @{
 	</div>
 }
 
+function injected_mode() {
+	return inject('mode', 'none');
+}
+
+const ObjHelper = defineVaporComponent({
+	setup() {
+		return (
+			<p>
+				@switch (injected_mode() + n.value) {
+					@case 'M1': {
+						<i>{'one'}</i>
+					}
+					@default: {
+						<Counter label="helper" />
+					}
+				}
+			</p>
+		);
+	},
+});
+
 function CaseInject() @{
 	<p>
 		@switch (n.value) {
@@ -88,6 +109,7 @@ function Provider() @{
 		<ObjAttrs title="T" />
 		<TryInject />
 		<CaseInject />
+		<ObjHelper />
 	</div>
 }
 
@@ -96,12 +118,12 @@ describe('tsrx-vue @switch whose discriminant or case test needs the component',
 		n.value = 1;
 		await render(Provider);
 		const texts = () => Array.from(container.querySelectorAll('p'), (p) => p.textContent);
-		expect(texts()).toEqual(['one', 'one', 'one', 'one']);
+		expect(texts()).toEqual(['one', 'one', 'one', 'one', 'one']);
 		for (const [value, expected] of [
-			[2, ['attrs:0', 'object:0', 'try:0', 'case:0']],
-			[3, ['attrs:0', 'object:0', 'try:0', 'case:0']],
-			[1, ['one', 'one', 'one', 'one']],
-			[2, ['attrs:0', 'object:0', 'try:0', 'case:0']],
+			[2, ['attrs:0', 'object:0', 'try:0', 'case:0', 'helper:0']],
+			[3, ['attrs:0', 'object:0', 'try:0', 'case:0', 'helper:0']],
+			[1, ['one', 'one', 'one', 'one', 'one']],
+			[2, ['attrs:0', 'object:0', 'try:0', 'case:0', 'helper:0']],
 		] as const) {
 			n.value = value;
 			await flush();
