@@ -23,11 +23,13 @@ string, number, bigint, symbol or other object that isn't a node or a component,
 or an array of those, renders as one text node (an empty string as an empty one,
 where the server renders nothing, as before), and `null`, `undefined` or a
 boolean as nothing. A node or a component passed as the prop still doesn't
-hydrate, as before. Two differences for a slot function passed through
-`v-slots`: one that returns `null` or `undefined` now wins over a `children`
-prop too, where `??` fell back to the prop; and the outlet calls it with a props
-object, where the old form called it with no arguments, so a default for its
-first parameter no longer applies.
+hydrate, as before. Three differences for a slot function passed through
+`v-slots`: one that returns a string or a number rather than nodes now fails to
+mount (`Failed to execute 'insertBefore'`), as with Vue's own `<slot>`, where
+the old form rendered it as text; one that returns `null` or `undefined` now
+wins over a `children` prop too, where `??` fell back to the prop; and the
+outlet calls it with a props object, where the old form called it with no
+arguments, so a default for its first parameter no longer applies.
 
 The compiler uses the outlet where it renders this component's slot, on the
 client and on the server: in the component's own output (JSX in an expression
