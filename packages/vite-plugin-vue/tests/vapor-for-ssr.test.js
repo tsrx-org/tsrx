@@ -691,6 +691,13 @@ function Shadowed(props: { children?: any }) @{
 	<div class="box">{props.children}</div>
 }
 
+function Tail(props: { children?: any }) @{
+	<div class="box">
+		{props.children}
+		<b>{'tail'}</b>
+	</div>
+}
+
 export function Nested() @{
 	<Box name={'n' + k.value}>
 		<button class="kid" onClick={() => k.value++}>{'k=' + k.value}</button>
@@ -780,6 +787,10 @@ export function BigText() @{
 
 export function ObjectText() @{
 	<Box name="n" children={new String('obj ' + k.value)} />
+}
+
+export function EmptyText() @{
+	<Tail children={k.value ? 'x' + k.value : ''} />
 }`,
 };
 
@@ -1202,6 +1213,7 @@ describe('[vue] the children a component renders, on the server', () => {
 			'ArrayText',
 			'BigText',
 			'ObjectText',
+			'EmptyText',
 		]) {
 			const app = createSSRApp(shapes[shape]);
 			app.config.warnHandler = (message) => {
@@ -1241,6 +1253,8 @@ describe('[vue] the children a component renders, on the server', () => {
 			ArrayText: '<div class="box"><span>head</span><!--(-->10<!--)-->n</div>',
 			BigText: '<div class="box"><span>head</span><!--(-->7<!--)-->n</div>',
 			ObjectText: '<div class="box"><span>head</span><!--(-->obj 0<!--)-->n</div>',
+			// An empty string is no node, as before.
+			EmptyText: '<div class="box"><!--(--><!--)--><b>tail</b></div>',
 		});
 		expect(warnings).toEqual([]);
 	});

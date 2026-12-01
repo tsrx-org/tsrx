@@ -74,6 +74,13 @@ function Around(props: { children?: any }) @{
 	</div>
 }
 
+function Tail(props: { children?: any }) @{
+	<div class="box">
+		{props.children}
+		<b>{'tail'}</b>
+	</div>
+}
+
 function Kid() @{
 	onMounted(() => life.mounted++);
 	onUnmounted(() => life.unmounted++);
@@ -179,6 +186,10 @@ function ObjectText() @{
 	<Box name="n" children={new String('obj ' + k.value)} />
 }
 
+function EmptyText() @{
+	<Tail children={k.value ? 'x' + k.value : ''} />
+}
+
 function EmptyWithProp() @{
 	<Box name="n" children={'prop'}>
 		{null}
@@ -199,6 +210,7 @@ const hosts = {
 	ArrayText,
 	BigText,
 	ObjectText,
+	EmptyText,
 } as const;
 
 type Shape = keyof typeof hosts;
@@ -221,6 +233,7 @@ const server_markup: Record<Shape, string> = {
 	ArrayText: '<div class="box"><span>head</span><!--(-->10<!--)-->n</div>',
 	BigText: '<div class="box"><span>head</span><!--(-->7<!--)-->n</div>',
 	ObjectText: '<div class="box"><span>head</span><!--(-->obj 0<!--)-->n</div>',
+	EmptyText: '<div class="box"><!--(--><!--)--><b>tail</b></div>',
 };
 
 /** The text after a click on the nested children's button, then `k = 5`. */
@@ -238,6 +251,7 @@ const shown: Record<Shape, [string, string, string]> = {
 	ArrayText: ['head10n', 'head10n', 'head15n'],
 	BigText: ['head7n', 'head7n', 'head12n'],
 	ObjectText: ['headobj 0n', 'headobj 0n', 'headobj 5n'],
+	EmptyText: ['tail', 'tail', 'x5tail'],
 };
 
 function comments_removed(html: string) {

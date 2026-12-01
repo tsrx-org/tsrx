@@ -15,6 +15,7 @@ import {
 	create_generated_identifier,
 	createJsxTransform,
 	destructure_for_of_item,
+	DYNAMIC_IMPORT_LOCAL,
 	ERROR_BOUNDARY_INTERNAL_NAME,
 	error,
 	findFirstTopLevelAwait,
@@ -1753,8 +1754,7 @@ function children_slot_outlet(container, path, state) {
 	if (
 		parent?.type !== 'JSXElement' ||
 		!parent.children.includes(container) ||
-		(parent.openingElement.name.type === 'JSXIdentifier' &&
-			TEXT_CONTENT_ELEMENTS.has(parent.openingElement.name.name))
+		!renders_children_as_nodes(parent.openingElement.name)
 	) {
 		return null;
 	}
@@ -1799,6 +1799,28 @@ function children_slot_outlet(container, path, state) {
 				has_location(container) ? container : undefined,
 			)
 		)
+	);
+}
+
+/**
+ * Whether an element of this name renders a slot outlet among its children
+ * as nodes: not one whose content HTML parses as text
+ * (`TEXT_CONTENT_ELEMENTS`), where the outlet's comment markers would show
+ * as text (`<textarea>`'s value, the page's `<title>`); not a dynamic tag
+ * (`<{tag}>`), which could be one of those; and not Vue's `Fragment`, whose
+ * server markers don't hydrate an outlet, as a fragment's don't.
+ *
+ * @param {ESTreeJSX.JSXOpeningElement['name']} name
+ * @returns {boolean}
+ */
+function renders_children_as_nodes(name) {
+	if (name.type === 'JSXMemberExpression') return name.property.name !== 'Fragment';
+	if (name.type !== 'JSXIdentifier') return false;
+	return (
+		!TEXT_CONTENT_ELEMENTS.has(name.name) &&
+		name.name !== 'Fragment' &&
+		name.name !== FRAGMENT_INTERNAL_NAME &&
+		!name.name.startsWith(DYNAMIC_IMPORT_LOCAL)
 	);
 }
 

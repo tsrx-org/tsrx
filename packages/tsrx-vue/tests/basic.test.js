@@ -766,7 +766,7 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		);
 	});
 
-	it("keeps a fragment's or a text element's children read on the old form", () => {
+	it("keeps a fragment's, a text element's or a dynamic tag's children read on the old form", () => {
 		const { code } = compile(
 			`function Pass(p: any) @{
 				<>{p.children}</>
@@ -776,6 +776,13 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 			}
 			function Head(p: any) @{
 				<title>{p.children}</title>
+			}
+			function Dyn(p: any) @{
+				const tag = 'textarea';
+				<{tag}>{p.children}</{tag}>
+			}
+			function Frag(p: any) @{
+				<Fragment>{p.children}</Fragment>
 			}`,
 			'App.tsrx',
 		);
@@ -785,6 +792,9 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		expect(code).toContain('<>{_$_Pass_slots.default?.() ?? p.children}</>');
 		expect(code).toContain('<textarea>{_$_Field_slots.default?.() ?? p.children}</textarea>');
 		expect(code).toContain('<title>{_$_Head_slots.default?.() ?? p.children}</title>');
+		// A dynamic tag could be one of those; Vue's \`Fragment\` is a fragment.
+		expect(code).toContain('{_$_Dyn_slots.default?.() ?? p.children}</TsrxDynamic_1>');
+		expect(code).toContain('<Fragment>{_$_Frag_slots.default?.() ?? p.children}</Fragment>');
 		expect(code).not.toContain('<slot>');
 	});
 

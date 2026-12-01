@@ -20,13 +20,13 @@ the children up where it renders them. A destructured default still applies when
 the prop is `undefined`. The prop renders through a new `children_prop` helper
 from `@tsrx/vue-runtime`, which hydrates the text or nothing it usually is: a
 string, number, bigint, symbol or other object that isn't a node or a component,
-or an array of those, renders as one text node, and `null`, `undefined`, a
-boolean or an empty string or array as nothing. A node or a component passed as
-the prop still doesn't hydrate, as before. Two differences for a slot function
-passed through `v-slots`: one that returns `null` or `undefined` now wins over a
-`children` prop too, where `??` fell back to the prop; and the outlet calls it
-with a props object, where the old form called it with no arguments, so a
-default for its first parameter no longer applies.
+or an array of those, renders as one text node (an empty string as none, as
+before), and `null`, `undefined` or a boolean as nothing. A node or a component
+passed as the prop still doesn't hydrate, as before. Two differences for a slot
+function passed through `v-slots`: one that returns `null` or `undefined` now
+wins over a `children` prop too, where `??` fell back to the prop; and the
+outlet calls it with a props object, where the old form called it with no
+arguments, so a default for its first parameter no longer applies.
 
 The compiler uses the outlet where it renders this component's slot, on the
 client and on the server: in the component's own output (JSX in an expression
@@ -41,20 +41,21 @@ outlet there could render another component's slot, which it did on the server.
 Those reads still don't hydrate. Neither does an outlet inside an expression
 child that vue-jsx-vapor renders with `setNodes`, such as
 `{(() => <p>{props.children}</p>)()}`. A read that is a fragment's child, such as the
-component's whole output (`<>{props.children}</>`), keeps the old form too, and
-so does one in an element whose content is text (`<textarea>`, `<title>`,
-`<script>`, `<style>` and the like), where the outlet's markers would show.
-Nested children that render nothing on the server, such as a false condition,
-now hydrate with a `Hydration node mismatch` warning and then follow their
-condition, where they hydrated without one but never showed when it turned true:
-vue-jsx-vapor's server build renders the outlet's fallback for them and its
-client build doesn't.
+component's whole output (`<>{props.children}</>`) or `<Fragment>`'s, keeps the
+old form too, and so does one in an element whose content is text (`<textarea>`,
+`<title>`, `<script>`, `<style>` and the like), where the outlet's markers would
+show, or in a dynamic tag (`<{tag}>`), which could be one. Nested children that
+render nothing on the server, such as a false condition, now hydrate with a
+`Hydration node mismatch` warning and then follow their condition, where they
+hydrated without one but never showed when it turned true: vue-jsx-vapor's
+server build renders the outlet's fallback for them and its client build
+doesn't.
 
 The server markup changes when the caller passes no nested children: the prop,
 or nothing, is wrapped in the outlet's fallback markers (`<!--(-->…<!--)-->`),
 and an array of text renders as one text node. A new client hydrates the old
 markup too, except a text `children` prop next to other text, which the old
-server rendered as one text node, and an array `children` prop. While servers
-and clients from before and after this change are both deployed, a client from
-before it hydrating a page a new server rendered shows a `children` prop's text
-twice, and its nested children stay without their handlers, as before.
+server rendered as one text node. While servers and clients from before and
+after this change are both deployed, a client from before it hydrating a page a
+new server rendered shows a `children` prop's text twice, and its nested
+children stay without their handlers, as before.

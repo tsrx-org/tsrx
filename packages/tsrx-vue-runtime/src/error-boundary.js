@@ -1242,13 +1242,14 @@ let children_prop_templates = null;
  * rather than nested children. vue-jsx-vapor renders the fallback with
  * `createNodes`, which makes new nodes where it should take the server's, so
  * hydrating text or nothing there reported a mismatch and dropped the text.
- * Text (a string, number, bigint, symbol or other object that isn't a node
- * or a component, or an array of those, nested or with nothing in it, joined
- * as the browser joins the server's adjacent text) is one text node from
- * Vapor's `template`, and nothing (`null`, `undefined`,
- * a boolean, an empty string or array) is a comment from it: `template` takes
- * the server's node while hydrating. On the server the same values render as
- * that text, or as nothing. Anything else is returned as it is.
+ * Text (a string, number, bigint, symbol or other object that isn't a node, a
+ * vnode or a component, or an array of those, joined as the browser joins the
+ * server's adjacent text) is a text node from Vapor's `template`, which takes
+ * the server's text node while hydrating, or adds an empty one where the
+ * server rendered an empty string. Nothing (`null`, `undefined`, a boolean) is
+ * a comment from it, which takes the server's `<!---->`. On the server the same
+ * values render as that text, or as a comment. Anything else is returned as it
+ * is.
  *
  * @param {unknown} value
  * @returns {unknown}
@@ -1256,27 +1257,28 @@ let children_prop_templates = null;
 export function children_prop(value) {
 	const text = children_text(value);
 	if (typeof vapor.template !== 'function' || renders_on_server()) {
-		return text === undefined ? value : text || null;
+		return text === undefined ? value : text;
 	}
 	if (text === undefined) return value;
 	children_prop_templates ??= { text: vapor.template(' '), empty: vapor.template('<!---->') };
-	if (!text) return children_prop_templates.empty();
+	if (text === null) return children_prop_templates.empty();
 	const node = /** @type {Text} */ (children_prop_templates.text());
 	node.data = text;
 	return node;
 }
 
 /**
- * The text `value` renders as a child, `''` for nothing, or `undefined` when
+ * The text `value` renders as a child, `null` for nothing, or `undefined` when
  * it renders anything else: a node, a fragment or a component instance on the
  * client, a vnode, or a function. Any other object renders as what `String`
- * makes of it, as vue-jsx-vapor's `setNodes` and the server do.
+ * makes of it, as vue-jsx-vapor's `setNodes` and the server do. An array is
+ * its items' text, joined, nothing counting as `''`.
  *
  * @param {unknown} value
- * @returns {string | undefined}
+ * @returns {string | null | undefined}
  */
 function children_text(value) {
-	if (value == null || typeof value === 'boolean') return '';
+	if (value == null || typeof value === 'boolean') return null;
 	if (typeof value === 'function') return undefined;
 	if (typeof value !== 'object') return String(value);
 	if (Array.isArray(value)) {
@@ -1284,7 +1286,7 @@ function children_text(value) {
 		for (const item of value) {
 			const part = children_text(item);
 			if (part === undefined) return undefined;
-			text += part;
+			text += part ?? '';
 		}
 		return text;
 	}
