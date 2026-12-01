@@ -1725,11 +1725,43 @@ keeps the scope. Anything named like one of these still counts by name, even a
 binding of your own (`const h = (n) => n * 2`), a prop (`props.useModel()`,
 `props.currentInstance`) or a member (`factory.h()`), and so does a value worked
 out with one in setup (what a local `h(2)` returned). A branch kept in its
-component hydrates as before 0.5.0, which fails beside an expression in the same
-element. A composable of another module that calls one of these gets the scope,
-since the compiler can't see into it, so call it in the component's own setup. A
-string `ref` passed through a binding or a spread in a scope registers with the
-scope.
+component renders as before 0.5.0 (see below). A composable of another module
+that calls one of these gets the scope, since the compiler can't see into it, so
+call it in the component's own setup. A string `ref` passed through a binding or
+a spread in a scope registers with the scope.
+
+A branch kept in its component this way doesn't hydrate when it sits beside an
+expression child in the same element: vue-jsx-vapor renders the branch and the
+expression together with `setNodes`, which has no hydration path, so hydrating a
+server-rendered page reports `No current hydration node was found` and the
+component stops updating. Call the owner function in the component's own setup
+and read what it returned in the branch. The branch then renders through a
+`TsrxScope`, which hydrates:
+
+```tsx
+// Doesn't hydrate: useAttrs() runs in the branch, beside {props.name}.
+function Card(props: { on: boolean; name: string }) @{
+  <p>
+    @if (props.on) {
+      const label = props.name + String(useAttrs().title ?? '');
+      <Badge {label} />
+    }
+    {props.name}
+  </p>
+}
+
+// Hydrates: useAttrs() runs in setup, and the branch reads its result.
+function Card(props: { on: boolean; name: string }) @{
+  const attrs = useAttrs();
+  <p>
+    @if (props.on) {
+      const label = props.name + String(attrs.title ?? '');
+      <Badge {label} />
+    }
+    {props.name}
+  </p>
+}
+```
 
 ### Octane
 
