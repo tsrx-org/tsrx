@@ -5786,6 +5786,31 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(code).toContain('<__TsrxScope v-if={props.on} ');
 	});
 
+	it("renders a branch through TsrxScope that reads a defineComponent value whose options' functions call one", () => {
+		// \`setup\` behind a cast and \`computed\` nested in the options are the
+		// component's own code, which runs under its instance.
+		const { code } = compile(
+			`import { defineComponent, useAttrs } from 'vue';
+			const views = {
+				card: defineComponent({
+					setup: (() => { const attrs = useAttrs(); return () => null; }) as any,
+					computed: { title() { return String(useAttrs().title); } },
+				}),
+			};
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const Shown = views.card;
+						<Shown />
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<__TsrxScope v-if={props.on} ');
+	});
+
 	it('renders a branch through TsrxScope that reads a component held as a function in an object', () => {
 		// The component's own code runs under its instance, wherever it sits.
 		const { code } = compile(

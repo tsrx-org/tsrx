@@ -2846,14 +2846,19 @@ function mentions(node, runs_later = false) {
 			return;
 		}
 		if (current.type === 'CallExpression' && is_component_factory(current)) {
-			for (const argument of current.arguments) {
-				const options = unwrap_expression(argument);
-				for (const part of options.type === 'ObjectExpression'
-					? options.properties.map((property) => property.type === 'Property' && property.value)
-					: [options]) {
-					if (part && /Function/.test(part.type)) component_code.add(part);
+			// Every function it's given, also behind a cast or nested in its
+			// options (`setup`, `computed`, `methods`), is the component's own.
+			/** @param {unknown} part */
+			const collect = (part) => {
+				if (Array.isArray(part)) return part.forEach(collect);
+				if (!part || typeof part !== 'object') return;
+				const node = /** @type {AST.Node} */ (part);
+				if (DEFERRED_TYPES.has(node.type)) return void component_code.add(node);
+				for (const [key, child] of Object.entries(node)) {
+					if (!NOT_OWNER_KEYS.has(key)) collect(child);
 				}
-			}
+			};
+			collect(current.arguments);
 		}
 		// Called where the value is worked out, Vue's owner function gets the
 		// component there, and what it returns (its attributes, slots, model or
