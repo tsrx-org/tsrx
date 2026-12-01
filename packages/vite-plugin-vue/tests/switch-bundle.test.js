@@ -82,5 +82,8 @@ describe('@tsrx/vite-plugin-vue a lowered @switch in a production build', () => 
 		// Main's lowering, with Vue's `computed`, adds about 400 bytes.
 		expect(lowered.gzip - plain.gzip).toBeLessThan(2048);
 		expect(lowered.code).not.toContain('sharesCatch');
+		// Nor the development warning `instance_computed` gives without Vue's
+		// instance setters.
+		expect(lowered.code).not.toContain('runs without its component');
 	}, 60_000);
 });

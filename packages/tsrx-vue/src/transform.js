@@ -97,18 +97,18 @@ const instance_computed_contexts = new WeakSet();
  */
 const VAPOR_SWITCH_METADATA = 'vapor_switch';
 /** The metadata flag on an `@if`'s shared lowering. */
+const VAPOR_IF_METADATA = 'vapor_if';
+/** The most cases a lowered `@switch` turns into a chain of `createIf`s. */
+const MAX_SWITCH_ROW_CASES = 64;
+
+const DEFINE_VAPOR_COMPONENT = 'defineVaporComponent';
+
 /**
  * @typedef {JsxPlatform & {
  *   imports: { instanceComputed: string },
  *   directRuntimeImports: { instanceComputed: string },
  * }} VuePlatform
  */
-
-const VAPOR_IF_METADATA = 'vapor_if';
-/** The most cases a lowered `@switch` turns into a chain of `createIf`s. */
-const MAX_SWITCH_ROW_CASES = 64;
-
-const DEFINE_VAPOR_COMPONENT = 'defineVaporComponent';
 
 /**
  * Minimal Vue platform descriptor consumed by `createJsxTransform`.
