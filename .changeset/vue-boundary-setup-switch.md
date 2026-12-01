@@ -46,18 +46,17 @@ content and a `VaporFor` row's element too. That is one that calls an owner
 function (`useAttrs`, `useSlots`, `getCurrentInstance` and the others the
 `TsrxScope` guard lists), `inject`, `hasInjectionContext`, `useId`,
 `getCurrentScope`, `effectScope`, `effect`, a watcher or a lifecycle hook,
-directly, through an alias (an import or a `const`), through a function of the
-module whose parameters or body call one when it runs, or by passing such a
-function to a call, or one that reads `currentInstance`; a function the
-expression only holds, without calling it, doesn't count. Vue runs a `computed`
-getter again with no current instance or effect scope, so since 0.5.0 such a
-`switch` in a component function threw (`useAttrs()`), or warned and read
-`undefined` (`inject()`) or `''` (`useId()`), after the first update, and showed
-the wrong case. A `switch` kept this way has the shared lowering's limits: it
-doesn't hydrate, it renders its case again on each change it reads, and a case's
-setup statements run in the component, again on each such change, as before
-0.5.0. These aren't seen: a composable of another module that calls one
-(`useRoute()`), a method of an object, and a function taken out of Vue's
-namespace by destructuring; call such a composable in the component's setup and
-switch on what it returned. A `@switch` that is a whole `VaporFor` row isn't
-checked, as before.
+directly, through an alias (an import, a `const`, or one taken out of Vue's
+namespace), through a function of the module whose parameters or body call one
+when it runs, or by passing such a function to a call, or one that reads
+`currentInstance`; a function the expression only holds, without calling it,
+doesn't count. Vue runs a `computed` getter again with no current instance or
+effect scope, so since 0.5.0 such a `switch` in a component function threw
+(`useAttrs()`), or warned and read `undefined` (`inject()`) or `''` (`useId()`),
+after the first update, and showed the wrong case. A `switch` kept this way has
+the shared lowering's limits: it doesn't hydrate, it renders its case again on
+each change it reads, and a case's setup statements run in the component, again
+on each such change, as before 0.5.0. These aren't seen: a composable of another
+module that calls one (`useRoute()`) and a method of an object; call such a
+composable in the component's setup and switch on what it returned. A `@switch`
+that is a whole `VaporFor` row isn't checked, as before.

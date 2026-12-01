@@ -2684,6 +2684,18 @@ function owner_function_name(binding) {
 	if (binding.declaration_kind === 'import') {
 		return import_kind(binding) === 'owner' ? owner_import(binding) : null;
 	}
+	const name = namespace_member(binding);
+	return name !== null && is_owner_name(name) ? name : null;
+}
+
+/**
+ * The name of the member of a Vue namespace import that a `const` takes out
+ * of it (`const { unref } = Vue`, `const read = Vue.inject`), or `null`.
+ *
+ * @param {Binding} binding
+ * @returns {string | null}
+ */
+function namespace_member(binding) {
 	if (binding.declaration_kind !== 'const') return null;
 	const path = binding.references.find(({ node }) => node === binding.node)?.path ?? [];
 	const [declarator, pattern, property] = [path.at(-3), path.at(-2), path.at(-1)];
@@ -2706,7 +2718,7 @@ function owner_function_name(binding) {
 		const init = unwrap_expression(property.init);
 		if (init.type === 'MemberExpression' && is_namespace(init.object)) name = member_name(init);
 	}
-	return name !== null && is_owner_name(name) ? name : null;
+	return name;
 }
 
 /**
@@ -4544,9 +4556,11 @@ function calls_instance(callee, seen) {
 	if (!binding) return reads_owner(callee);
 	if (seen.has(binding)) return false;
 	seen.add(binding);
-	const imported = owner_import(binding) ?? owner_function_name(binding);
+	// Vue's own function, imported or taken out of its namespace; the
+	// namespace itself (`'*'`) isn't a function.
+	const imported = owner_import(binding) ?? namespace_member(binding);
 	if (imported !== null) {
-		return imported === '*' || is_owner_name(imported) || INSTANCE_CALLS.has(imported);
+		return is_owner_name(imported) || INSTANCE_CALLS.has(imported);
 	}
 	if (binding.declaration_kind === 'import' || !binding.initial) return reads_owner(callee);
 	const initial = unwrap_expression(/** @type {AST.Node} */ (binding.initial));

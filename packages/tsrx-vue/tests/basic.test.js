@@ -4577,6 +4577,7 @@ describe("@tsrx/vue an element's @switch", () => {
 			import { defineVaporComponent } from 'vue-jsx-vapor';
 			import { currentInstance, effectScope, getCurrentScope, inject, useAttrs, useId, inject as read } from 'vue';
 			import { currentInstance as owner } from 'vue';
+			const { unref, inject: grab } = Vue;
 			function metadata(value: number) {
 				return { kind: value, later: () => useAttrs() };
 			}
@@ -4725,6 +4726,20 @@ describe("@tsrx/vue an element's @switch", () => {
 						}
 					</p>
 					<p>
+						@switch (grab('k')) {
+							@case 1: {
+								<b>{'destructured inject'}</b>
+							}
+						}
+					</p>
+					<p>
+						@switch (unref(1)) {
+							@case 1: {
+								<b>{'destructured unref'}</b>
+							}
+						}
+					</p>
+					<p>
 						@switch (tabs.find((tab) => tab.id === 'home')?.id) {
 							@case 'home': {
 								<b>{'method on a receiver'}</b>
@@ -4772,13 +4787,14 @@ describe("@tsrx/vue an element's @switch", () => {
 		// A value read in setup is fine: the getter reads what it returned. So
 		// is an owner function the getter doesn't call, and a function it
 		// holds but doesn't call.
-		expect(code.match(/_\$_vapor_computed\(/g)).toHaveLength(5);
+		expect(code.match(/_\$_vapor_computed\(/g)).toHaveLength(6);
+		expect(code).toMatch(/_\$_vapor_computed\([^]*?switch \(unref\(1\)\)/);
 		expect(code).toMatch(/_\$_vapor_computed\([^]*?later: \(\) => inject/);
 		expect(code).toMatch(/_\$_vapor_computed\([^]*?switch \(tabs\.find/);
 		expect(code).toMatch(/_\$_vapor_computed\([^]*?switch \(metadata\(1\)\.kind\)/);
 		expect(code).toMatch(/_\$_vapor_computed\([^]*?switch \(useAttrs\)/);
 		expect(code).toMatch(/_\$_vapor_computed\([^]*?switch \(attrs\.mode\)/);
-		expect(code.match(/return null;/g)).toHaveLength(15);
+		expect(code.match(/return null;/g)).toHaveLength(16);
 	});
 
 	it('keeps the shared lowering for one a later authored v-else would join', () => {
