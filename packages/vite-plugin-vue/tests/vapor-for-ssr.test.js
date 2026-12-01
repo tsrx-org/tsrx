@@ -596,6 +596,77 @@ export function TwoBranches({ state }: { state: State }) @{
 		}
 	</p>
 }`,
+	'children.tsrx': `import { ref } from 'vue';
+
+export const k = ref(0);
+
+function Box(props: { name?: string; children?: any }) @{
+	<div class="box">
+		<span>{'head'}</span>
+		{props.children}
+		{props.name}
+	</div>
+}
+
+function DefaultBox({ children = <em>{'none'}</em> }: { children?: any }) @{
+	<div class="box">{children}</div>
+}
+
+function Forward(props: { children?: any }) @{
+	<section>
+		<Box name="inner">{props.children}</Box>
+	</section>
+}
+
+
+function ScopeBox(props: { children?: any }) @{
+	<div class="box">
+		@if (true) {
+			const label = 'head';
+			<p>
+				<span>{label}</span>
+				{props.children}
+			</p>
+		}
+	</div>
+}
+
+export function Nested() @{
+	<Box name={'n' + k.value}>
+		<button class="kid" onClick={() => k.value++}>{'k=' + k.value}</button>
+	</Box>
+}
+
+export function None() @{
+	<Box name={'n' + k.value} />
+}
+
+export function Text() @{
+	<Box name={'n' + k.value} children={'text ' + k.value} />
+}
+
+export function Default() @{
+	<DefaultBox />
+}
+
+export function DefaultNested() @{
+	<DefaultBox>
+		<button class="kid" onClick={() => k.value++}>{'k=' + k.value}</button>
+	</DefaultBox>
+}
+
+export function Forwarded() @{
+	<Forward>
+		<button class="kid" onClick={() => k.value++}>{'k=' + k.value}</button>
+	</Forward>
+}
+
+
+export function Scope() @{
+	<ScopeBox>
+		<button class="kid" onClick={() => k.value++}>{'k=' + k.value}</button>
+	</ScopeBox>
+}`,
 };
 
 /** @type {string} */
@@ -986,5 +1057,45 @@ describe("[vue] a TsrxScope's statements on the server", () => {
 		};
 		expect(await renderToString(app)).toBe('<div><i>boom</i></div>');
 		expect(errors).toEqual([]);
+	});
+});
+
+// A component's `props.children` renders through a slot outlet;
+// children-hydration.test.tsrx hydrates this markup.
+describe('[vue] the children a component renders, on the server', () => {
+	it('renders the nested children, the children prop or the default', async () => {
+		const shapes = await server.ssrLoadModule('/children.tsrx');
+		/** @type {Record<string, string>} */
+		const rendered = {};
+		/** @type {string[]} */
+		const warnings = [];
+		for (const shape of [
+			'Nested',
+			'None',
+			'Text',
+			'Default',
+			'DefaultNested',
+			'Forwarded',
+			'Scope',
+		]) {
+			const app = createSSRApp(shapes[shape]);
+			app.config.warnHandler = (message) => {
+				warnings.push(message);
+			};
+			rendered[shape] = await renderToString(app);
+		}
+		expect(rendered).toEqual({
+			Nested:
+				'<div class="box"><span>head</span><!--[--><button class="kid">k=0</button><!--]-->n0</div>',
+			None: '<div class="box"><span>head</span><!--(--><!----><!--)-->n0</div>',
+			Text: '<div class="box"><span>head</span><!--(-->text 0<!--)-->n0</div>',
+			Default: '<div class="box"><!--(--><em>none</em><!--)--></div>',
+			DefaultNested: '<div class="box"><!--[--><button class="kid">k=0</button><!--]--></div>',
+			Forwarded:
+				'<section><div class="box"><span>head</span><!--[--><!--[--><button class="kid">k=0</button><!--]--><!--]-->inner</div></section>',
+			Scope:
+				'<div class="box"><p><span>head</span><!--[--><button class="kid">k=0</button><!--]--></p></div>',
+		});
+		expect(warnings).toEqual([]);
 	});
 });

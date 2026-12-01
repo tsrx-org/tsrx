@@ -544,16 +544,16 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 			'App.tsrx',
 		);
 
-		expect(code).toContain("import { useSlots as _$_useSlots } from 'vue';");
-		// Each render site renders the slot; nested children win over the prop.
 		expect(code).toContain(
-			'const Card = defineVaporComponent(function Card(props: { title: string; children?: JSX.Element }) {\n\tconst _$_Card_slots = _$_useSlots();',
+			"import { children_prop as _$_children_prop } from '@tsrx/vue/error-boundary';",
 		);
-		expect(code).toContain('{_$_Card_slots.default?.() ?? props.children}');
-		expect(code).toContain('{_$_Box_slots.default?.() ?? kids}');
+		// Each render site is a slot outlet, which renders the slot, or the
+		// prop when the caller passes no nested children.
+		expect(code).toContain('<slot>{_$_children_prop(props.children)}</slot>');
+		expect(code).toContain('<slot>{_$_children_prop(kids)}</slot>');
 		expect(code).toContain('const { children } = props;');
-		expect(code).toContain('<aside>{_$_Panel_slots.default?.() ?? children}</aside>');
-		expect(code.match(/_\$_useSlots\(\)/g)).toHaveLength(3);
+		expect(code).toContain('<aside><slot>{_$_children_prop(children)}</slot></aside>');
+		expect(code).not.toContain('useSlots');
 	});
 
 	it('tests whether the slot exists where a read only tests the children', () => {
@@ -565,7 +565,7 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		);
 
 		expect(code).toContain(
-			'{_$_Maybe_slots.default ?? props.children\n\t\t\t? <p>{_$_Maybe_slots.default?.() ?? props.children}</p>',
+			'{_$_Maybe_slots.default ?? props.children\n\t\t\t? <p><slot>{_$_children_prop(props.children)}</slot></p>',
 		);
 		expect(code).toContain("{!(_$_Maybe_slots.default ?? props.children) && 'empty'}");
 	});
@@ -583,7 +583,7 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		);
 
 		expect(code).toContain('(_$_Maybe_slots.default ?? props.children) != null');
-		expect(code).toContain('<p>{_$_Maybe_slots.default?.() ?? props.children}</p>');
+		expect(code).toContain('<p><slot>{_$_children_prop(props.children)}</slot></p>');
 		expect(code).toContain('Boolean(_$_Maybe_slots.default ?? props.children)');
 		expect(code).toContain('undefined === (_$_Maybe_slots.default ?? props.children)');
 	});
@@ -597,7 +597,7 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		);
 
 		expect(code).toContain(
-			'<div>{_$_Card_slots.default?.() ?? (children === void 0 ? <i /> : children)}</div>',
+			'<div><slot>{_$_children_prop(children === void 0 ? <i /> : children)}</slot></div>',
 		);
 	});
 
@@ -613,7 +613,7 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		// Like the destructuring default, it replaces only `undefined`, so an
 		// explicit `children={null}` stays `null`.
 		expect(code).toContain(
-			"<p>{_$_Card_slots.default?.() ?? (children === void 0 ? 'none' : children)}</p>",
+			"<p><slot>{_$_children_prop(children === void 0 ? 'none' : children)}</slot></p>",
 		);
 	});
 
@@ -628,9 +628,78 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 			'App.tsrx',
 		);
 
+		// The outer read is in another component's function, which renders as
+		// that component: a slot outlet there would render its slot.
 		expect(code).toContain(
-			'{_$_Inner_slots.default?.() ?? p.children}{_$_Outer_slots.default?.() ?? props.children}',
+			'<span><slot>{_$_children_prop(p.children)}</slot>{_$_Outer_slots.default?.() ?? props.children}</span>',
 		);
+	});
+
+	it('renders a child children read through a slot outlet where it renders this component', () => {
+		const source = `import { useAttrs } from 'vue';
+			function Comp(props: any) @{
+				<section>{props.render?.('x')}</section>
+			}
+			export function Card(props: { on: boolean; rows: { id: string }[]; children?: JSX.Element }) @{
+				<div>
+					<p>{props.children}</p>
+					{props.on ? <i>{props.children}</i> : null}
+					@if (props.on) {
+						const title = String(useAttrs().title);
+						<p {title}>{props.children}</p>
+					}
+					@if (props.on) {
+						const label = 'scope';
+						<p title={label}>{props.children}</p>
+					}
+					<ul>
+						@for (const row of props.rows; key row.id) {
+							<li>{props.children}</li>
+						}
+					</ul>
+					<Comp>{props.children}</Comp>
+					<Comp header={<b>{props.children}</b>} render={() => <u>{props.children}</u>} />
+					<Comp v-slots={{ default: () => <s>{props.children}</s> }} />
+					{props.rows.map(() => <em>{props.children}</em>)}
+					@try {
+						<p>{props.children}</p>
+					} @catch (e) {
+						<p>{props.children}</p>
+					}
+				</div>
+			}`;
+		const { code } = compile(source, 'App.tsrx');
+		const outlet = '<slot>{_$_children_prop(props.children)}</slot>';
+		const read = '{_$_Card_slots.default?.() ?? props.children}';
+
+		// The component's own output, an expression child, an IIFE branch, a
+		// \`TsrxScope\` (given the component's slots), a \`VaporFor\` row and
+		// another component's children.
+		expect(code).toContain(`<p>${outlet}</p>`);
+		expect(code).toContain(`<i>${outlet}</i>`);
+		expect(code).toContain(`<p title={title}>${outlet}</p>`);
+		expect(flat(code)).toContain(
+			flat(`return <p title={label}>${outlet}</p>;
+			})} v-slots={_$_Card_slots} />`),
+		);
+		expect(code).toContain(`{(row) => <li>${outlet}</li>}`);
+		expect(code).toContain(`<Comp>${outlet}</Comp>`);
+		// JSX in an attribute, a function given to another component or to a
+		// call, and a \`@try\` body: the outlet could render another
+		// component's slot there, on the client or the server.
+		expect(code).toContain(`header={<b>${read}</b>}`);
+		expect(code).toContain(`render={() => <u>${read}</u>}`);
+		expect(code).toContain(`default: () => <s>${read}</s>`);
+		expect(code).toContain(`<em>${read}</em>`);
+		expect(
+			code.match(/return <p>\{_\$_Card_slots\.default\?\.\(\) \?\? props\.children\}<\/p>;/g),
+		).toHaveLength(2);
+		expect(code.match(/<slot>/g)).toHaveLength(6);
+
+		// The editor output is unchanged.
+		const volar = compile_to_volar_mappings(source, 'App.tsrx').code;
+		expect(volar).not.toContain('<slot>');
+		expect(volar).not.toContain('children_prop');
 	});
 
 	it('keeps authored slot names, type-only imports, catch parameters and deletes intact', () => {
@@ -656,13 +725,12 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 			'App.tsrx',
 		);
 
-		expect(code).toContain("import { useSlots as _$_useSlots } from 'vue';");
 		expect(code).toContain("import type { useSlots } from 'vue';");
 		expect(code).toContain('delete props.children;');
-		expect(code).toContain('{_$_Card_slots.default?.() ?? props.children}{__slots.default()}');
+		expect(code).toContain('<slot>{_$_children_prop(props.children)}</slot>{__slots.default()}');
 		expect(code).toContain('} catch(children) {\n\t\tconsole.log(children);');
 		expect(code).toContain('for (const children of [1]) console.log(children);');
-		expect(code).toContain('<i>{_$_Other_slots.default?.() ?? children}</i>');
+		expect(code).toContain('<i><slot>{_$_children_prop(children)}</slot></i>');
 	});
 
 	it('leaves children reads alone when props is shadowed', () => {
@@ -4606,8 +4674,10 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		// The branch is a component, whose setup runs its statements once each
 		// time it mounts; \`v-if\` / \`v-else-if\` / \`v-else\` take it.
 		expect(errors).toEqual([]);
-		expect(code).toContain(
-			"import { TsrxScope as __TsrxScope, scope_content as _$_scope_content } from '@tsrx/vue/error-boundary';",
+		expect(flat(code)).toContain(
+			flat(
+				"TsrxScope as __TsrxScope, scope_content as _$_scope_content } from '@tsrx/vue/error-boundary';",
+			),
 		);
 		expect(flat(code)).toContain(
 			flat(`<__TsrxScope v-if={props.on} __content={_$_scope_content(() => {
@@ -4641,8 +4711,10 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		);
 
 		const direct = compile(source, 'App.tsrx', { runtimeImports: 'direct' }).code;
-		expect(direct).toContain(
-			"import { TsrxScope as __TsrxScope, scope_content as _$_scope_content } from '@tsrx/vue-runtime/error-boundary';",
+		expect(flat(direct)).toContain(
+			flat(
+				"TsrxScope as __TsrxScope, scope_content as _$_scope_content } from '@tsrx/vue-runtime/error-boundary';",
+			),
 		);
 		expect(compile_to_volar_mappings(source, 'App.tsrx').code).not.toContain('TsrxScope');
 	});

@@ -20,6 +20,12 @@ export interface VaporRuntime {
 	VaporFragment: new (nodes: VaporBlock) => VaporFragment;
 	isFragment(value: unknown): value is VaporFragment;
 	isVaporComponent(value: unknown): value is VaporComponentInstance;
+	/**
+	 * Makes a function that clones the node `html` parses to, or, while
+	 * hydrating, takes the server's node in its place. Absent from Vue's
+	 * server build.
+	 */
+	template?(html: string): () => Node;
 	/** Runs `fn` now and re-runs it whenever its reactive dependencies change. */
 	renderEffect(fn: () => void): void;
 	insert(block: VaporBlock, parent: ParentNode, anchor?: Node | null): void;

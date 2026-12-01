@@ -1232,3 +1232,28 @@ export function scope_content(content) {
 	const rendered = content();
 	return () => rendered;
 }
+
+/** @type {{ text: () => Node, empty: () => Node } | null} */
+let children_prop_templates = null;
+
+/**
+ * What the `@tsrx/vue` compiler renders as the fallback of the slot outlet it
+ * makes for `props.children`, when the caller passes the `children` prop
+ * rather than nested children: `value` itself, except that on the client text
+ * and nothing render through Vapor's `template`, which takes the node the
+ * server rendered while hydrating. vue-jsx-vapor's `createNodes`, which
+ * renders the outlet's fallback, makes new nodes instead, so hydrating the
+ * server's text or `<!---->` reported a mismatch and dropped the text.
+ *
+ * @param {unknown} value
+ * @returns {unknown}
+ */
+export function children_prop(value) {
+	if (typeof vapor.template !== 'function' || renders_on_server()) return value;
+	children_prop_templates ??= { text: vapor.template(' '), empty: vapor.template('<!---->') };
+	if (value == null || typeof value === 'boolean') return children_prop_templates.empty();
+	if (typeof value !== 'string' && typeof value !== 'number') return value;
+	const node = /** @type {Text} */ (children_prop_templates.text());
+	node.data = String(value);
+	return node;
+}

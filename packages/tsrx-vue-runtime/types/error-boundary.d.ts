@@ -79,3 +79,10 @@ export const TsrxScope: TsrxScopeComponent;
  * `content` now and returns what it rendered; elsewhere returns `content`.
  */
 export function scope_content(content: () => unknown): () => unknown;
+
+/**
+ * What the compiler renders as the fallback of the slot outlet it makes for
+ * `props.children` when the caller passes the `children` prop: `value`, with
+ * text and nothing as nodes that hydrate the server's on the client.
+ */
+export function children_prop(value: unknown): unknown;

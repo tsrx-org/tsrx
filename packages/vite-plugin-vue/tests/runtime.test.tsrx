@@ -2400,9 +2400,9 @@ describe('tsrx-vue component children', () => {
 
 	it("reads the outer component's children inside a nested component", async () => {
 		await render(OuterChildrenApp);
-		expect(container.querySelector('.inner-children')?.innerHTML).toContain(
-			'<b>inner</b><u>outer</u>',
-		);
+		expect(
+			container.querySelector('.inner-children')?.innerHTML.replace(/<!--[^]*?-->/g, ''),
+		).toContain('<b>inner</b><u>outer</u>');
 	});
 
 	it.each([
