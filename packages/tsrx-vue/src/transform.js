@@ -1154,7 +1154,7 @@ function wrap_native_function_component(fn, source, ctx, path) {
 	validate_prop_defaults(fn, ctx);
 	validate_props_param(fn, ctx);
 	if (!ctx.typeOnly) {
-		fn = read_children_from_default_slot(fn, name, ctx);
+		fn = read_children_from_default_slot(fn, name, ctx, path);
 	}
 
 	const call = setLocation(
@@ -1580,12 +1580,14 @@ const USE_SLOTS_INTERNAL_NAME = `${IDENTIFIER_OBFUSCATION_PREFIX}useSlots`;
  * @param {AST.Function} fn
  * @param {string} name the component's name
  * @param {TransformContext} ctx
+ * @param {AST.Node[]} path the component function's ancestors
  * @returns {AST.Function}
  */
-function read_children_from_default_slot(fn, name, ctx) {
+function read_children_from_default_slot(fn, name, ctx, path) {
 	const param = fn.params[0];
 	/** @type {ChildrenReadState} */
 	const state = {
+		scopes: [...path, fn],
 		props_name: param?.type === 'Identifier' ? param.name : null,
 		children_names: new Set(),
 		children_defaults: new Map(),
@@ -1716,6 +1718,7 @@ function read_children_from_default_slot(fn, name, ctx) {
  *   shadowed_names: Set<string>,
  *   slots_id: AST.Identifier,
  *   rewrites: { count: number, outlets: number },
+ *   scopes: AST.Node[],
  * }} ChildrenReadState
  */
 
@@ -1754,7 +1757,7 @@ function children_slot_outlet(container, path, state) {
 	if (
 		parent?.type !== 'JSXElement' ||
 		!parent.children.includes(container) ||
-		!renders_children_as_nodes(parent.openingElement.name)
+		!renders_children_as_nodes(parent.openingElement.name, [...state.scopes, ...path])
 	) {
 		return null;
 	}
@@ -1806,22 +1809,121 @@ function children_slot_outlet(container, path, state) {
  * Whether an element of this name renders a slot outlet among its children
  * as nodes: not one whose content HTML parses as text
  * (`TEXT_CONTENT_ELEMENTS`), where the outlet's comment markers would show
- * as text (`<textarea>`'s value, the page's `<title>`); not a dynamic tag
- * (`<{tag}>`), which could be one of those; and not Vue's `Fragment`, whose
- * server markers don't hydrate an outlet, as a fragment's don't.
+ * as text (`<textarea>`'s value, the page's `<title>`); not a tag held in a
+ * binding (`<{tag}>`, or `const Tag = 'textarea'` then `<Tag>`), which could
+ * be one of those (`names_component`); and not Vue's `Fragment`, whose server
+ * markers don't hydrate an outlet, as a fragment's don't.
  *
  * @param {ESTreeJSX.JSXOpeningElement['name']} name
+ * @param {AST.Node[]} ancestors the element's ancestors, outermost first
  * @returns {boolean}
  */
-function renders_children_as_nodes(name) {
+function renders_children_as_nodes(name, ancestors) {
 	if (name.type === 'JSXMemberExpression') return name.property.name !== 'Fragment';
 	if (name.type !== 'JSXIdentifier') return false;
+	if (!/^[A-Z_$]/.test(name.name)) return !TEXT_CONTENT_ELEMENTS.has(name.name);
 	return (
-		!TEXT_CONTENT_ELEMENTS.has(name.name) &&
 		name.name !== 'Fragment' &&
 		name.name !== FRAGMENT_INTERNAL_NAME &&
-		!name.name.startsWith(DYNAMIC_IMPORT_LOCAL)
+		!name.name.startsWith(DYNAMIC_IMPORT_LOCAL) &&
+		names_component(name.name, ancestors)
 	);
+}
+
+/**
+ * Whether `name`, used as a JSX tag, is a component rather than a tag name
+ * held in a binding: vue-jsx-vapor renders a capitalised tag through
+ * `resolveDynamicComponent`, which renders a string as that element. The
+ * nearest declaration of `name` around the element decides: a function, a
+ * class, an import, or a `define…Component(…)` call is a component; a
+ * parameter or any other value could be a string. A name declared nowhere
+ * (a global, such as an auto-imported component) counts as a component.
+ *
+ * @param {string} name
+ * @param {AST.Node[]} ancestors outermost first
+ * @returns {boolean}
+ */
+function names_component(name, ancestors) {
+	for (let index = ancestors.length - 1; index >= 0; index -= 1) {
+		const node = ancestors[index];
+		if (
+			(node.type === 'ArrowFunctionExpression' ||
+				node.type === 'FunctionExpression' ||
+				node.type === 'FunctionDeclaration') &&
+			node.params.some((param) => pattern_declares(param, name))
+		) {
+			return false;
+		}
+		const body =
+			node.type === 'Program' || node.type === 'BlockStatement' || node.type === 'StaticBlock'
+				? /** @type {AST.Node[]} */ (/** @type {{ body: unknown }} */ (node).body)
+				: null;
+		for (const statement of body ?? []) {
+			const declaration =
+				statement.type === 'ExportNamedDeclaration' && statement.declaration
+					? statement.declaration
+					: statement;
+			if (
+				(declaration.type === 'FunctionDeclaration' || declaration.type === 'ClassDeclaration') &&
+				declaration.id?.name === name
+			) {
+				return true;
+			}
+			if (
+				declaration.type === 'ImportDeclaration' &&
+				declaration.specifiers.some((specifier) => specifier.local.name === name)
+			) {
+				return true;
+			}
+			if (declaration.type !== 'VariableDeclaration') continue;
+			for (const declarator of declaration.declarations) {
+				if (!pattern_declares(declarator.id, name)) continue;
+				if (declarator.id.type !== 'Identifier' || !declarator.init) return false;
+				const init = unwrap_expression(declarator.init);
+				return (
+					init.type === 'ArrowFunctionExpression' ||
+					init.type === 'FunctionExpression' ||
+					init.type === 'ClassExpression' ||
+					(init.type === 'CallExpression' &&
+						init.callee.type === 'Identifier' &&
+						/^define\w*Component$/.test(init.callee.name))
+				);
+			}
+		}
+	}
+	return true;
+}
+
+/**
+ * Whether a binding pattern declares `name`.
+ *
+ * @param {AST.Node | null} pattern
+ * @param {string} name
+ * @returns {boolean}
+ */
+function pattern_declares(pattern, name) {
+	if (!pattern) return false;
+	switch (pattern.type) {
+		case 'Identifier':
+			return pattern.name === name;
+		case 'AssignmentPattern':
+			return pattern_declares(pattern.left, name);
+		case 'RestElement':
+			return pattern_declares(pattern.argument, name);
+		case 'ArrayPattern':
+			return pattern.elements.some((element) => pattern_declares(element, name));
+		case 'ObjectPattern':
+			return pattern.properties.some((property) =>
+				pattern_declares(property.type === 'Property' ? property.value : property, name),
+			);
+		case 'TSParameterProperty':
+			return pattern_declares(
+				/** @type {AST.Node} */ (/** @type {unknown} */ (pattern.parameter)),
+				name,
+			);
+		default:
+			return false;
+	}
 }
 
 /**

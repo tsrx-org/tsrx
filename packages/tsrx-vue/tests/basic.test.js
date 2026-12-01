@@ -798,6 +798,39 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		expect(code).not.toContain('<slot>');
 	});
 
+	it('keeps a children read in a tag held in a binding on the old form', () => {
+		const { code } = compile(
+			`import Imported from './imported';
+			const ModuleTag = 'title';
+			function Local(p: any) @{
+				<b>{p.children}</b>
+			}
+			export function App(p: { children?: string }) @{
+				const Tag = 'textarea';
+				<div>
+					<Tag>{p.children}</Tag>
+					<ModuleTag>{p.children}</ModuleTag>
+					<Local>{p.children}</Local>
+					<Imported>{p.children}</Imported>
+				</div>
+			}
+			export function Given({ As, children }: any) @{
+				<As>{children}</As>
+			}`,
+			'App.tsrx',
+		);
+		const outlet = '<slot>{_$_children_prop(_$_App_slots.default ? void 0 : p.children)}</slot>';
+
+		// vue-jsx-vapor renders a string held in a capitalised binding as that
+		// element, which could be a text element.
+		expect(code).toContain('<Tag>{_$_App_slots.default?.() ?? p.children}</Tag>');
+		expect(code).toContain('<ModuleTag>{_$_App_slots.default?.() ?? p.children}</ModuleTag>');
+		expect(code).toContain('<As>{_$_Given_slots.default?.() ?? children}</As>');
+		// A function, a component or an import is a component.
+		expect(code).toContain(`<Local>${outlet}</Local>`);
+		expect(code).toContain(`<Imported>${outlet}</Imported>`);
+	});
+
 	it('keeps a class field, a generator and an async function on the old form', () => {
 		const { code } = compile(
 			`function Card(p: any) @{
