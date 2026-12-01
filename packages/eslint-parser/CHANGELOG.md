@@ -1,5 +1,9 @@
 # @tsrx/eslint-parser
 
+## 0.7.20
+
+No changes in this release.
+
 ## 0.7.19
 
 ### Patch Changes
