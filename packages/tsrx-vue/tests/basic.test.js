@@ -683,8 +683,7 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		const read = '{_$_Card_slots.default?.() ?? props.children}';
 
 		// The component's own output, an expression child, an IIFE branch, a
-		// \`TsrxScope\` (given the component's slots), a \`VaporFor\` row and
-		// another component's children.
+		// \`TsrxScope\` (given the component's slots) and a \`VaporFor\` row.
 		expect(code).toContain(`<p>${outlet}</p>`);
 		expect(code).toContain(`<i>${outlet}</i>`);
 		expect(code).toContain(`<p title={title}>${outlet}</p>`);
@@ -693,10 +692,11 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 			})} v-slots={_$_Card_slots} />`),
 		);
 		expect(code).toContain(`{(row) => <li>${outlet}</li>}`);
-		expect(code).toContain(`<Comp>${outlet}</Comp>`);
-		// JSX in an attribute, a function given to another component or to a
-		// call, and a \`@try\` body: the outlet could render another
-		// component's slot there, on the client or the server.
+		expect(code).toContain(`<Comp>${read}</Comp>`);
+		// Another component's children (it could render them as text), JSX in
+		// an attribute, a function given to another component or to a call,
+		// and a \`@try\` body: the outlet could render another component's slot
+		// there, on the client or the server.
 		expect(code).toContain(`header={<b>${read}</b>}`);
 		expect(code).toContain(`render={() => <u>${read}</u>}`);
 		expect(code).toContain(`default: () => <s>${read}</s>`);
@@ -704,7 +704,7 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		expect(
 			code.match(/return <p>\{_\$_Card_slots\.default\?\.\(\) \?\? props\.children\}<\/p>;/g),
 		).toHaveLength(2);
-		expect(code.match(/<slot>/g)).toHaveLength(6);
+		expect(code.match(/<slot>/g)).toHaveLength(5);
 
 		// The editor output is unchanged.
 		const volar = compile_to_volar_mappings(source, 'App.tsrx').code;
@@ -798,7 +798,7 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		expect(code).not.toContain('<slot>');
 	});
 
-	it('keeps a children read in a tag held in a binding on the old form', () => {
+	it("keeps a component's children read on the old form", () => {
 		const { code } = compile(
 			`import Imported from './imported';
 			const ModuleTag = 'title';
@@ -831,7 +831,6 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 			}`,
 			'App.tsrx',
 		);
-		const outlet = '<slot>{_$_children_prop(_$_App_slots.default ? void 0 : p.children)}</slot>';
 
 		// vue-jsx-vapor renders a string held in a capitalised binding as that
 		// element, which could be a text element.
@@ -842,9 +841,9 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		expect(code).toContain('<Tags.Text>{_$_More_slots.default?.() ?? p.children}</Tags.Text>');
 		expect(code).toContain('<Unknown>{_$_More_slots.default?.() ?? p.children}</Unknown>');
 		expect(code).toContain('<Looped>{_$_More_slots.default?.() ?? p.children}</Looped>');
-		// A function, a component or an import is a component.
-		expect(code).toContain(`<Local>${outlet}</Local>`);
-		expect(code).toContain(`<Imported>${outlet}</Imported>`);
+		// A component could render its children in such an element too.
+		expect(code).toContain('<Local>{_$_App_slots.default?.() ?? p.children}</Local>');
+		expect(code).toContain('<Imported>{_$_App_slots.default?.() ?? p.children}</Imported>');
 	});
 
 	it('keeps a class field, a generator and an async function on the old form', () => {

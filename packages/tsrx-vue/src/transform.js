@@ -1153,7 +1153,7 @@ function wrap_native_function_component(fn, source, ctx, path) {
 	validate_prop_defaults(fn, ctx);
 	validate_props_param(fn, ctx);
 	if (!ctx.typeOnly) {
-		fn = read_children_from_default_slot(fn, name, ctx, path);
+		fn = read_children_from_default_slot(fn, name, ctx);
 	}
 
 	const call = setLocation(
@@ -1579,14 +1579,12 @@ const USE_SLOTS_INTERNAL_NAME = `${IDENTIFIER_OBFUSCATION_PREFIX}useSlots`;
  * @param {AST.Function} fn
  * @param {string} name the component's name
  * @param {TransformContext} ctx
- * @param {AST.Node[]} path the component function's ancestors
  * @returns {AST.Function}
  */
-function read_children_from_default_slot(fn, name, ctx, path) {
+function read_children_from_default_slot(fn, name, ctx) {
 	const param = fn.params[0];
 	/** @type {ChildrenReadState} */
 	const state = {
-		scopes: [...path, fn],
 		props_name: param?.type === 'Identifier' ? param.name : null,
 		children_names: new Set(),
 		children_defaults: new Map(),
@@ -1717,7 +1715,6 @@ function read_children_from_default_slot(fn, name, ctx, path) {
  *   shadowed_names: Set<string>,
  *   slots_id: AST.Identifier,
  *   rewrites: { count: number, outlets: number },
- *   scopes: AST.Node[],
  * }} ChildrenReadState
  */
 
@@ -1756,7 +1753,7 @@ function children_slot_outlet(container, path, state) {
 	if (
 		parent?.type !== 'JSXElement' ||
 		!parent.children.includes(container) ||
-		!renders_children_as_nodes(parent.openingElement.name, [...state.scopes, ...path])
+		!renders_children_as_nodes(parent.openingElement.name)
 	) {
 		return null;
 	}
@@ -1806,139 +1803,27 @@ function children_slot_outlet(container, path, state) {
 
 /**
  * Whether an element of this name renders a slot outlet among its children
- * as nodes: not one whose content HTML parses as text
+ * as nodes: a host element, not one whose content HTML parses as text
  * (`TEXT_CONTENT_ELEMENTS`), where the outlet's comment markers would show
- * as text (`<textarea>`'s value, the page's `<title>`); not a tag that could
- * hold such a name (`names_component`), such as `<{tag}>`, `<Tag>` after
- * `const Tag = 'textarea'`, or a member tag (`<Tags.Text>`); and not Vue's
- * `Fragment`, whose server markers don't hydrate an outlet, as a fragment's
- * don't.
+ * as text (`<textarea>`'s value, the page's `<title>`). A component's
+ * children keep the old form: the component could render them in such an
+ * element, and a capitalised tag can hold a tag name (`<{tag}>`,
+ * `const Tag = 'textarea'`, an import of a string) that vue-jsx-vapor renders
+ * as that element. So do vue-jsx-vapor's own `<slot>`, `<template>` and
+ * `<component>`.
  *
  * @param {ESTreeJSX.JSXOpeningElement['name']} name
- * @param {AST.Node[]} ancestors the element's ancestors, outermost first
  * @returns {boolean}
  */
-function renders_children_as_nodes(name, ancestors) {
-	if (name.type !== 'JSXIdentifier') return false;
-	if (!/^[A-Z_$]/.test(name.name)) return !TEXT_CONTENT_ELEMENTS.has(name.name);
+function renders_children_as_nodes(name) {
 	return (
-		name.name !== 'Fragment' &&
-		name.name !== FRAGMENT_INTERNAL_NAME &&
-		names_component(name.name, ancestors)
+		name.type === 'JSXIdentifier' &&
+		/^[a-z]/.test(name.name) &&
+		!TEXT_CONTENT_ELEMENTS.has(name.name) &&
+		name.name !== 'slot' &&
+		name.name !== 'template' &&
+		name.name !== 'component'
 	);
-}
-
-/**
- * Whether `name`, used as a JSX tag, is surely a component rather than a tag
- * name held in a binding: vue-jsx-vapor renders a capitalised tag through
- * `resolveDynamicComponent`, which renders a string as that element. The
- * nearest declaration of `name` around the element decides: a function, a
- * class, an import, or a `define…Component(…)` call is a component; a
- * parameter, a loop or `catch` binding, or any other value could be a
- * string, and so could a name declared nowhere seen here.
- *
- * @param {string} name
- * @param {AST.Node[]} ancestors outermost first
- * @returns {boolean}
- */
-function names_component(name, ancestors) {
-	for (let index = ancestors.length - 1; index >= 0; index -= 1) {
-		const node = ancestors[index];
-		if (
-			node.type === 'ArrowFunctionExpression' ||
-			node.type === 'FunctionExpression' ||
-			node.type === 'FunctionDeclaration'
-		) {
-			if (node.params.some((param) => pattern_declares(param, name))) return false;
-			if (node.type === 'FunctionExpression' && node.id?.name === name) return true;
-		}
-		if (node.type === 'CatchClause' && pattern_declares(node.param, name)) return false;
-		if (
-			(node.type === 'ForStatement' ||
-				node.type === 'ForInStatement' ||
-				node.type === 'ForOfStatement') &&
-			[node.type === 'ForStatement' ? node.init : node.left].some(
-				(head) =>
-					head?.type === 'VariableDeclaration' &&
-					head.declarations.some((declarator) => pattern_declares(declarator.id, name)),
-			)
-		) {
-			return false;
-		}
-		const body =
-			node.type === 'Program' || node.type === 'BlockStatement' || node.type === 'StaticBlock'
-				? /** @type {AST.Node[]} */ (/** @type {{ body: unknown }} */ (node).body)
-				: node.type === 'SwitchCase'
-					? node.consequent
-					: null;
-		for (const statement of body ?? []) {
-			const declaration =
-				(statement.type === 'ExportNamedDeclaration' ||
-					statement.type === 'ExportDefaultDeclaration') &&
-				statement.declaration
-					? statement.declaration
-					: statement;
-			if (
-				(declaration.type === 'FunctionDeclaration' || declaration.type === 'ClassDeclaration') &&
-				declaration.id?.name === name
-			) {
-				return true;
-			}
-			if (
-				declaration.type === 'ImportDeclaration' &&
-				declaration.specifiers.some((specifier) => specifier.local.name === name)
-			) {
-				return true;
-			}
-			if (declaration.type !== 'VariableDeclaration') continue;
-			for (const declarator of declaration.declarations) {
-				if (!pattern_declares(declarator.id, name)) continue;
-				if (declarator.id.type !== 'Identifier' || !declarator.init) return false;
-				const init = unwrap_expression(declarator.init);
-				return (
-					init.type === 'ArrowFunctionExpression' ||
-					init.type === 'FunctionExpression' ||
-					init.type === 'ClassExpression' ||
-					(init.type === 'CallExpression' &&
-						init.callee.type === 'Identifier' &&
-						/^define\w*Component$/.test(init.callee.name))
-				);
-			}
-		}
-	}
-	return false;
-}
-
-/**
- * Whether a binding pattern declares `name`.
- *
- * @param {AST.Node | null} pattern
- * @param {string} name
- * @returns {boolean}
- */
-function pattern_declares(pattern, name) {
-	if (!pattern) return false;
-	switch (pattern.type) {
-		case 'Identifier':
-			return pattern.name === name;
-		case 'AssignmentPattern':
-			return pattern_declares(pattern.left, name);
-		case 'RestElement':
-			return pattern_declares(pattern.argument, name);
-		case 'ArrayPattern':
-			return pattern.elements.some((element) => pattern_declares(element, name));
-		case 'ObjectPattern':
-			return pattern.properties.some((property) =>
-				pattern_declares(property.type === 'Property' ? property.value : property, name),
-			);
-		case 'TSParameterProperty':
-			return pattern_declares(
-				/** @type {AST.Node} */ (/** @type {unknown} */ (pattern.parameter)),
-				name,
-			);
-		default:
-			return false;
-	}
 }
 
 /**

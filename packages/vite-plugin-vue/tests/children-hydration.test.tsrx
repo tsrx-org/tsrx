@@ -20,12 +20,6 @@ function DefaultBox({ children = <em>{'none'}</em> }: { children?: any }) @{
 	<div class="box">{children}</div>
 }
 
-function Forward(props: { children?: any }) @{
-	<section>
-		<Box name="inner">{props.children}</Box>
-	</section>
-}
-
 function ScopeBox(props: { children?: any }) @{
 	<div class="box">
 		@if (true) {
@@ -117,14 +111,6 @@ function DefaultNested() @{
 	</DefaultBox>
 }
 
-function Forwarded() @{
-	<Forward>
-		<button class="kid" onClick={() => k.value++}>
-			{'k=' + k.value}
-		</button>
-	</Forward>
-}
-
 function Scope() @{
 	<ScopeBox>
 		<button class="kid" onClick={() => k.value++}>
@@ -202,7 +188,6 @@ const hosts = {
 	Text,
 	Default,
 	DefaultNested,
-	Forwarded,
 	Scope,
 	Case,
 	Branch,
@@ -222,8 +207,6 @@ const server_markup: Record<Shape, string> = {
 	Text: '<div class="box"><span>head</span><!--(-->text 0<!--)-->n0</div>',
 	Default: '<div class="box"><!--(--><em>none</em><!--)--></div>',
 	DefaultNested: '<div class="box"><!--[--><button class="kid">k=0</button><!--]--></div>',
-	Forwarded:
-		'<section><div class="box"><span>head</span><!--[--><!--[--><button class="kid">k=0</button><!--]--><!--]-->inner</div></section>',
 	Scope:
 		'<div class="box"><p><span>head</span><!--[--><button class="kid">k=0</button><!--]--></p></div>',
 	Case: '<div class="box"><p title="case"><!--[--><button class="kid">k=0</button><!--]--></p></div>',
@@ -243,7 +226,6 @@ const shown: Record<Shape, [string, string, string]> = {
 	Text: ['headtext 0n0', 'headtext 0n0', 'headtext 5n5'],
 	Default: ['none', 'none', 'none'],
 	DefaultNested: ['k=0', 'k=1', 'k=5'],
-	Forwarded: ['headk=0inner', 'headk=1inner', 'headk=5inner'],
 	Scope: ['headk=0', 'headk=1', 'headk=5'],
 	Case: ['k=0', 'k=1', 'k=5'],
 	Branch: ['k=0', 'k=1', 'k=5'],

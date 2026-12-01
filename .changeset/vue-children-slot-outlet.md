@@ -32,28 +32,28 @@ first parameter no longer applies.
 The compiler uses the outlet where it renders this component's slot, on the
 client and on the server: in the component's own output (JSX in an expression
 child included), in an immediately called function, in an `@if` branch or a
-`@switch` case (a `TsrxScope` around the outlet gets the component's slots), in
-a keyed `@for` row, and as another component's children, when the component's
-tag is a function, a class, an import or a `define…Component(…)` call declared
-around it. A read in a function that renders elsewhere (a callback given to
-`.map()` or to another component, a `v-slots` function, a generator, an async
-function, a class field), in a function or an expression inside another
+`@switch` case (a `TsrxScope` around the outlet gets the component's slots), and
+in a keyed `@for` row, as a host element's child, also one inside another
+component's children. A read in a function that renders elsewhere (a callback
+given to `.map()` or to another component, a `v-slots` function, a generator, an
+async function, a class field), in a function or an expression inside another
 component's children, in JSX in an attribute, or in a `@try`, `@catch` or
 `@pending` body keeps the old form: an outlet there could render another
 component's slot, which it did on the server. Those reads still don't hydrate.
 Neither does an outlet inside an expression child that vue-jsx-vapor renders
 with `setNodes`, such as `{(() => <p>{props.children}</p>)()}`. A read that is a
 fragment's child, such as the component's whole output (`<>{props.children}</>`)
-or `<Fragment>`'s, keeps the old form too, and so does one in an element whose
+or `<Fragment>`'s, keeps the old form too. So does one in an element whose
 content is text (`<textarea>`, `<title>`, `<script>`, `<style>` and the like),
-where the outlet's markers would show, or in a tag that could hold such a name
-(`<{tag}>`, `<Tag>` after `const Tag = 'textarea'`, a member tag such as
-`<Tags.Text>`, or a name declared nowhere in the module). Nested children that
-render nothing on the server, such as a false condition, now hydrate with a
-`Hydration node mismatch` warning and then follow their condition, where they
-hydrated without one but never showed when it turned true: vue-jsx-vapor's
-server build renders the outlet's fallback for them and its client build
-doesn't.
+where the outlet's markers would show, and one that is a component's child
+(`<Card>{props.children}</Card>`): the component could render it in such an
+element, and a capitalised tag can hold such a name (`<{tag}>`, or `<Tag>` after
+`const Tag = 'textarea'`), which vue-jsx-vapor renders as that element. Children
+forwarded that way still don't hydrate. Nested children that render nothing on
+the server, such as a false condition, now hydrate with a
+`Hydration node mismatch` warning and then follow their condition, where they hydrated without
+one but never showed when it turned true: vue-jsx-vapor's server build renders
+the outlet's fallback for them and its client build doesn't.
 
 The server markup changes when the caller passes no nested children: the prop,
 or nothing, is wrapped in the outlet's fallback markers (`<!--(-->…<!--)-->`),
