@@ -11,7 +11,7 @@ import {
 	watchEffect,
 } from 'vue';
 import { defineVaporComponent } from 'vue-jsx-vapor';
-import { instance_computed } from '@tsrx/vue/error-boundary';
+import { instance_computed } from '@tsrx/vue/instance-computed';
 import { useMode } from './switch-instance-modes.ts';
 
 // A lowered `@switch` runs in a `computed` whose getter Vue runs again, when
@@ -325,10 +325,51 @@ function Watching() @{
 	</div>
 }
 
+// A cleanup the discriminant registered that throws, once, for the run
+// with `v = 2`.
+function risky(v: number) {
+	onScopeDispose(() => {
+		if (v === 2) throw new Error('cleanup ' + v);
+	});
+	return v;
+}
+
+function Risky() @{
+	<p>
+		@switch (risky(n.value)) {
+			@case 1: {
+				<i>{'one'}</i>
+			}
+			@default: {
+				<b>{'other ' + n.value}</b>
+			}
+		}
+	</p>
+}
+
+function TryRisky() @{
+	<div>
+		@try {
+			<p>
+				@switch (risky(n.value)) {
+					@case 1: {
+						<i>{'one'}</i>
+					}
+					@default: {
+						<b>{'other'}</b>
+					}
+				}
+			</p>
+		} @catch (e) {
+			<b>{'caught ' + (e as Error).message}</b>
+		}
+	</div>
+}
+
 let failing: { value: unknown } | null = null;
 
 function Failing() @{
-	failing = instance_computed(() => {
+	failing = instance_computed((): number => {
 		throw new Error('getter');
 	});
 	<i>{'failing'}</i>
@@ -426,5 +467,39 @@ describe('tsrx-vue @switch whose discriminant or case test needs the component',
 		tick.value++;
 		await flush();
 		expect(calls).toEqual([1]);
+	});
+
+	it("handles a throw from the last run's cleanup as a throw in the switch", async () => {
+		n.value = 1;
+		const errors: string[] = [];
+		const app = createVaporApp(Risky);
+		app.config.errorHandler = (error) => {
+			errors.push((error as Error).message);
+		};
+		app.mount(container);
+		const seen: string[] = [];
+		try {
+			for (const value of [2, 3, 4, 1, 5]) {
+				n.value = value;
+				await flush();
+				seen.push(container.textContent ?? '');
+			}
+		} finally {
+			app.unmount();
+		}
+		// The throw goes to the app's handler, the case picked before stays for
+		// that run, and the switch keeps following `n`.
+		expect(errors).toEqual(['cleanup 2']);
+		expect(seen).toEqual(['other 2', 'other 3', 'other 4', 'one', 'other 5']);
+	});
+
+	it("sends a throw from the last run's cleanup in a @try body to its @catch", async () => {
+		n.value = 1;
+		await render(TryRisky);
+		for (const value of [2, 3]) {
+			n.value = value;
+			await flush();
+		}
+		expect(container.textContent).toBe('caught cleanup 2');
 	});
 });

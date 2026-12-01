@@ -3908,7 +3908,7 @@ describe('@tsrx/vue @switch rows', () => {
 			})()}</__VaporFor>`),
 		);
 		expect(code).toContain(
-			"import { instance_computed as _$_instance_computed } from '@tsrx/vue/error-boundary';",
+			"import { instance_computed as _$_instance_computed } from '@tsrx/vue/instance-computed';",
 		);
 	});
 
@@ -4160,7 +4160,7 @@ describe("@tsrx/vue an element's @switch", () => {
 				: _$_case_1.value) === 0}>{'a'}</b><Item v-else-if={(typeof _$_case_1.value === 'object' ? _$_case_1.value.index : _$_case_1.value) === 2} label={label} />{props.kind}</div>;`),
 		);
 		expect(code).toContain(
-			"import { instance_computed as _$_instance_computed } from '@tsrx/vue/error-boundary';",
+			"import { instance_computed as _$_instance_computed } from '@tsrx/vue/instance-computed';",
 		);
 	});
 
@@ -4637,10 +4637,10 @@ describe("@tsrx/vue an element's @switch", () => {
 		expect(code).not.toContain('return null;');
 		expect(code).not.toContain('_$_vapor_computed');
 		expect(code).toContain(
-			"import { instance_computed as _$_instance_computed } from '@tsrx/vue/error-boundary';",
+			"import { instance_computed as _$_instance_computed } from '@tsrx/vue/instance-computed';",
 		);
 		expect(compile(source, 'App.tsrx', { runtimeImports: 'direct' }).code).toContain(
-			"import { instance_computed as _$_instance_computed } from '@tsrx/vue-runtime/error-boundary';",
+			"import { instance_computed as _$_instance_computed } from '@tsrx/vue-runtime/instance-computed';",
 		);
 	});
 

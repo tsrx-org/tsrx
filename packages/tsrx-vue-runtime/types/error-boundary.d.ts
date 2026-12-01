@@ -1,4 +1,4 @@
-import type { Block, ComputedRef } from 'vue';
+import type { Block } from 'vue';
 
 export interface TsrxErrorBoundaryProps {
 	/**
@@ -79,11 +79,3 @@ export const TsrxScope: TsrxScopeComponent;
  * `content` now and returns what it rendered; elsewhere returns `content`.
  */
 export function scope_content(content: () => unknown): () => unknown;
-
-/**
- * A `computed` whose getter runs with the instance that was current when it
- * was made, in an effect scope of its own under the one that was current then,
- * stopped when the getter runs again: as vue-jsx-vapor's `setNodes` runs an
- * expression child. The compiler runs a lowered `@switch` in one.
- */
-export function instance_computed<T>(getter: (previous: T | undefined) => T): ComputedRef<T>;

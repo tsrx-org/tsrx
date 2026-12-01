@@ -97,6 +97,13 @@ const instance_computed_contexts = new WeakSet();
  */
 const VAPOR_SWITCH_METADATA = 'vapor_switch';
 /** The metadata flag on an `@if`'s shared lowering. */
+/**
+ * @typedef {JsxPlatform & {
+ *   imports: { instanceComputed: string },
+ *   directRuntimeImports: { instanceComputed: string },
+ * }} VuePlatform
+ */
+
 const VAPOR_IF_METADATA = 'vapor_if';
 /** The most cases a lowered `@switch` turns into a chain of `createIf`s. */
 const MAX_SWITCH_ROW_CASES = 64;
@@ -110,7 +117,11 @@ const DEFINE_VAPOR_COMPONENT = 'defineVaporComponent';
  * components in `defineVaporComponent(...)` and handling its extra imports.
  * Async component bodies still stay explicitly unsupported.
  *
- * @type {JsxPlatform}
+ * `instanceComputed` is Vue's own import key: the module of the runtime's
+ * `instance_computed`, kept apart from the boundary runtime so an app with a
+ * lowered `@switch` and no `@try` doesn't bundle that.
+ *
+ * @type {VuePlatform}
  */
 const vue_platform = {
 	name: 'Vue',
@@ -123,12 +134,14 @@ const vue_platform = {
 		// transform keeps the `Dynamic` component shape.
 		dynamicFactory: { renderBlock: true },
 		errorBoundary: '@tsrx/vue/error-boundary',
+		instanceComputed: '@tsrx/vue/instance-computed',
 		mergeRefs: '@tsrx/vue/ref',
 		refProp: '@tsrx/vue/ref',
 		forOfIterableHelper: '@tsrx/vue/runtime/iterable',
 	},
 	directRuntimeImports: {
 		errorBoundary: '@tsrx/vue-runtime/error-boundary',
+		instanceComputed: '@tsrx/vue-runtime/instance-computed',
 		mergeRefs: '@tsrx/vue-runtime/ref',
 		refProp: '@tsrx/vue-runtime/ref',
 		forOfIterableHelper: '@tsrx/vue-runtime/iterable',
@@ -3719,7 +3732,8 @@ function switch_case_test(case_ref, index, throws) {
  * nothing or throw.
  * Vue stops running an effect that read a `computed` whose getter threw, so
  * the `computed` returns what the `switch` threw, with the index it held
- * before.
+ * before; `instance_computed` returns a throw from the last run's cleanup the
+ * same way.
  *
  * @param {AST.SwitchStatement} statement
  * @param {AST.Identifier} case_ref
@@ -5757,7 +5771,7 @@ function inject_vue_imports(program, transform_context) {
 	if (instance_computed_contexts.has(transform_context)) {
 		ensure_named_import(
 			program,
-			transform_context.platform.imports.errorBoundary,
+			/** @type {VuePlatform} */ (transform_context.platform).imports.instanceComputed,
 			'instance_computed',
 			INSTANCE_COMPUTED_INTERNAL_NAME,
 		);

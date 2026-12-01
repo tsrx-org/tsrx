@@ -1,14 +1,12 @@
-/** @import { ComponentInternalInstance, ComputedRef, ShallowRef } from 'vue' */
+/** @import { ComponentInternalInstance, ShallowRef } from 'vue' */
 /** @import { TsrxErrorBoundaryProps, TsrxPendingBodyProps, TsrxScopeProps } from '../types/error-boundary' */
 /** @import { VaporBlock, VaporFragment, VaporRenderedBlock, VaporRuntime } from '../types/vapor-runtime' */
 
 import * as Vue from 'vue';
 import {
-	computed,
 	EffectScope,
 	ErrorCodes,
 	getCurrentInstance,
-	getCurrentScope,
 	handleError,
 	inject,
 	onBeforeUnmount,
@@ -1233,43 +1231,4 @@ export function scope_content(content) {
 	if (!renders_on_server()) return content;
 	const rendered = content();
 	return () => rendered;
-}
-
-/**
- * A `computed` whose getter runs as vue-jsx-vapor's `setNodes` runs an
- * expression child in its render effect: with the component instance that
- * was current when the `computed` was made, in an effect scope of its own
- * under the scope that was current then, which stops when the getter runs
- * again. The `@tsrx/vue` compiler runs a lowered `@switch` in one. When
- * something a `computed` read changes, Vue runs its getter again as an effect
- * that read it checks whether to run, before that effect makes its instance
- * current, so a plain `computed`'s getter then runs with no current instance:
- * `inject()` warns and reads `undefined`, and `useAttrs()` throws.
- *
- * Where Vue doesn't export its instance setters (its CommonJS build, which has
- * no Vapor renderer and which a server renders with) or no instance is
- * current, it is a plain `computed`.
- *
- * @template T
- * @param {(previous: T | undefined) => T} getter
- * @returns {ComputedRef<T>}
- */
-export function instance_computed(getter) {
-	const instance = vapor.currentInstance;
-	const { setCurrentInstance, restoreCurrentInstance } = vapor;
-	if (!instance || !setCurrentInstance || !restoreCurrentInstance) return computed(getter);
-	const parent = getCurrentScope();
-	/** @type {EffectScope | undefined} */
-	let scope;
-	return computed((previous) => {
-		const prev = setCurrentInstance(instance, parent);
-		try {
-			// What the last run made, a watcher or an `onScopeDispose`, stops.
-			scope?.stop();
-			scope = new EffectScope();
-			return /** @type {T} */ (scope.run(() => getter(previous)));
-		} finally {
-			restoreCurrentInstance(prev);
-		}
-	});
 }
