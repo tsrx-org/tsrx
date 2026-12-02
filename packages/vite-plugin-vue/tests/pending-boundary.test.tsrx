@@ -589,6 +589,46 @@ function PendingIfThrowsApp(props: { promise: Loader }) @{
 	}
 }
 
+const kid_count = ref(0);
+
+function throw_now(): string {
+	throw new Error('caught');
+}
+
+function Kid() @{
+	<b class="kid">{'kid ' + kid_count.value}</b>
+}
+
+function ChildrenCatch(props: any) @{
+	const my_value = 'mine';
+	<div class="card">
+		@try {
+			<p>{throw_now()}</p>
+		} @pending {
+			<i>{'wait'}</i>
+		} @catch (e) {
+			<p class="caught">
+				{my_value}
+				{props.children ? <u>{props.children}</u> : 'none'}
+			</p>
+		}
+	</div>
+}
+
+function NestedChildrenCatchApp() @{
+	<ChildrenCatch>
+		<Kid />
+	</ChildrenCatch>
+}
+
+function PropChildrenCatchApp() @{
+	<ChildrenCatch children="prop" />
+}
+
+function NoChildrenCatchApp() @{
+	<ChildrenCatch />
+}
+
 function row_texts() {
 	return Array.from(
 		container.querySelectorAll('li'),
@@ -967,5 +1007,33 @@ describe('tsrx-vue @pending', () => {
 		pending_on.value = true;
 		await flush();
 		expect(html()).toBe('<p class="caught">pending boom</p>');
+	});
+});
+
+describe('tsrx-vue @catch beside @pending', () => {
+	// The @catch body renders through a helper component, which reads the
+	// component's children and bindings as the component does.
+	it('renders the nested children the @catch body reads, and follows them', async () => {
+		kid_count.value = 0;
+		await render(NestedChildrenCatchApp);
+		expect(html()).toBe(
+			'<div class="card"><p class="caught">mine<u><b class="kid">kid 0</b></u></p></div>',
+		);
+
+		kid_count.value = 1;
+		await flush();
+		expect(html()).toBe(
+			'<div class="card"><p class="caught">mine<u><b class="kid">kid 1</b></u></p></div>',
+		);
+	});
+
+	it('renders a children prop the @catch body reads, which stays off the root element', async () => {
+		await render(PropChildrenCatchApp);
+		expect(html()).toBe('<div class="card"><p class="caught">mine<u>prop</u></p></div>');
+	});
+
+	it('renders the @catch body without children', async () => {
+		await render(NoChildrenCatchApp);
+		expect(html()).toBe('<div class="card"><p class="caught">minenone</p></div>');
 	});
 });

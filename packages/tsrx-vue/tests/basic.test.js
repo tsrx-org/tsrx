@@ -3349,6 +3349,58 @@ export function Card(${params}: any) @{
 		expect(code.match(/return <App__StatementBodyHook1 \/>;/g)).toHaveLength(2);
 	});
 
+	it('passes a try/pending/catch catch helper the slots and children prop of its component', () => {
+		const { code } = compile(
+			`export function Card(props) @{
+				const my_value = 'mine';
+				@try {
+					<span>{'Loaded'}</span>
+				} @pending {
+					<span>{'Loading'}</span>
+				} @catch (error) {
+					<span>{my_value}{props.children ? <u>{props.children}</u> : null}</span>
+				}
+			}`,
+			'Card.tsrx',
+		);
+
+		expect(code).toContain('const _$_Card_slots = _$_useSlots();');
+		// The catch body reads the children as the component would: the slot,
+		// tested or rendered, else the `children` prop.
+		expect(code).toContain(
+			'function Card__StatementBodyHook1({ props, my_value, _$_Card_slots, _$_Card_children })',
+		);
+		expect(code).toContain('{_$_Card_slots.default ?? _$_Card_children');
+		expect(code).toContain('<u>{_$_Card_slots.default?.() ?? _$_Card_children}</u>');
+		expect(code).not.toContain('props.children ?');
+		// vue-jsx-vapor reads `_` in an attribute name as the start of
+		// modifiers, so those names go through a spread.
+		expect(
+			code.match(
+				/<Card__StatementBodyHook1 props=\{props\} \{\.\.\.\{\s*my_value,\s*_\$_Card_slots,\s*_\$_Card_children: props\.children\s*\}\} \/>/g,
+			),
+		).toHaveLength(2);
+	});
+
+	it('leaves a try/pending/catch catch helper that reads no children as it is', () => {
+		const { code } = compile(
+			`export function Card(props) @{
+				@try {
+					<span>{'Loaded'}</span>
+				} @pending {
+					<span>{'Loading'}</span>
+				} @catch (error) {
+					<span>{props.label}</span>
+				}
+			}`,
+			'Card.tsrx',
+		);
+
+		expect(code).not.toContain('_slots');
+		expect(code).toContain('function Card__StatementBodyHook1({ props })');
+		expect(code.match(/<Card__StatementBodyHook1 props=\{props\} \/>/g)).toHaveLength(2);
+	});
+
 	describe('names the catch helper of a component inside another scope with its component prefix', () => {
 		const try_block = `@try {
 						<span>{'Loaded'}</span>
