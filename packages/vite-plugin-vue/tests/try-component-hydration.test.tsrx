@@ -2,8 +2,11 @@ import {
 	createVaporSSRApp,
 	defineComponent,
 	h,
+	KeepAlive,
+	onMounted,
 	ref,
 	Suspense,
+	VaporKeepAlive,
 	VaporTeleport,
 	vaporInteropPlugin,
 } from 'vue';
@@ -117,6 +120,130 @@ function TeleportBody() @{
 		}
 		<em>{'after'}</em>
 	</div>
+}
+
+// The boundary's host is cached by a `VaporKeepAlive`, which moves it to its
+// storage before the boundary first swaps.
+const host_shown = ref(true);
+
+function KeptHost() @{
+	<section>
+		@try {
+			<Shown n={checked(hydrated_n.value)} />
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+	</section>
+}
+
+function Other() @{
+	<span class="other">{'other'}</span>
+}
+
+function KeptBody() @{
+	<div>
+		<VaporKeepAlive>
+			@if (host_shown.value) {
+				<KeptHost />
+			} @else {
+				<Other />
+			}
+		</VaporKeepAlive>
+		<em>{'after'}</em>
+	</div>
+}
+
+// A VDOM host whose own VDOM child changes its root element before the
+// boundary first swaps: the nodes the host's fragment holds go stale.
+const child_root_p = ref(true);
+
+const SwitchingChild = defineComponent({
+	setup: () => () =>
+		child_root_p.value ? h('p', { class: 'vp' }, 'P') : h('span', { class: 'vs' }, 'S'),
+});
+
+const StaleHost = defineComponent({
+	props: ['n'],
+	setup: () => () => h(SwitchingChild),
+});
+
+// The same, with the child changing its root as it mounts.
+const mounted_root_p = ref(true);
+
+const MountSwitchingChild = defineComponent({
+	setup() {
+		onMounted(() => {
+			mounted_root_p.value = false;
+		});
+		return () =>
+			mounted_root_p.value ? h('p', { class: 'vp' }, 'P') : h('span', { class: 'vs' }, 'S');
+	},
+});
+
+const MountStaleHost = defineComponent({
+	props: ['n'],
+	setup: () => () => h(MountSwitchingChild),
+});
+
+function MountStaleBody() @{
+	<div>
+		@try {
+			<MountStaleHost n={checked(hydrated_n.value)} />
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+		<em>{'after'}</em>
+	</div>
+}
+
+function StaleBody() @{
+	<div>
+		@try {
+			<StaleHost n={checked(hydrated_n.value)} />
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+		<em>{'after'}</em>
+	</div>
+}
+
+// A pending `Suspense` holds the boundary's mounted hook back until an async
+// sibling resolves; by then the VDOM host's child has cached the server's
+// node in its `KeepAlive`'s storage.
+const keep_shown = ref(true);
+const async_resolvers: Array<() => void> = [];
+
+const KeptA = defineComponent({ setup: () => () => h('p', { class: 'va' }, 'A') });
+const KeptB = defineComponent({ setup: () => () => h('span', { class: 'vb' }, 'B') });
+const InnerKeep = defineComponent({
+	setup: () => () => h(KeepAlive, null, [keep_shown.value ? h(KeptA) : h(KeptB)]),
+});
+const KeepingHost = defineComponent({
+	props: ['n'],
+	setup: () => () => h(InnerKeep),
+});
+const AsyncSibling = defineComponent({
+	async setup() {
+		await new Promise<void>((resolve) => async_resolvers.push(resolve));
+		return () => h('u', 'done');
+	},
+});
+
+function PendingKeepBody() @{
+	@try {
+		<section>
+			<AsyncSibling />
+			<div class="inner">
+				@try {
+					<KeepingHost n={checked(hydrated_n.value)} />
+				} @catch (err) {
+					<b class="caught">{String(err)}</b>
+				}
+			</div>
+		</section>
+	} @pending {
+		<s>{'wait'}</s>
+	}
 }
 
 function text(selector: string): string | null | undefined {
@@ -256,6 +383,132 @@ describe('tsrx-vue a component that is a @try body’s whole output, after hydra
 			hydrated_n.value = 9;
 			await flush();
 			expect(container.innerHTML).toBe('<div><b class="caught">Error: nine</b></div>');
+			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it("swaps in a KeepAlive's storage when its host was put away before the first swap", async () => {
+		hydrated_n.value = 1;
+		host_shown.value = true;
+		const { app, handled } = await hydrate(
+			KeptBody,
+			'<div><section><p class="shown">1</p></section><em>after</em></div>',
+		);
+		try {
+			host_shown.value = false;
+			await flush();
+			hydrated_n.value = 2;
+			await flush();
+			host_shown.value = true;
+			await flush();
+			expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe(
+				'<div><section><p class="shown">2</p></section><em>after</em></div>',
+			);
+
+			hydrated_n.value = 9;
+			await flush();
+			expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe(
+				'<div><section><b class="caught">Error: nine</b></section><em>after</em></div>',
+			);
+			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it('replaces a VDOM host whose child changed its root before the first swap', async () => {
+		hydrated_n.value = 1;
+		child_root_p.value = true;
+		const { app, handled } = await hydrate(
+			StaleBody,
+			'<div><p class="vp">P</p><em>after</em></div>',
+			true,
+		);
+		try {
+			child_root_p.value = false;
+			await flush();
+			expect(container.innerHTML).toBe('<div><span class="vs">S</span><em>after</em></div>');
+
+			hydrated_n.value = 9;
+			await flush();
+			expect(container.innerHTML).toBe(
+				'<div><b class="caught">Error: nine</b><em>after</em></div>',
+			);
+			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+		expect(container.childNodes.length).toBe(0);
+	});
+
+	it('replaces a VDOM host whose child changes its root as it mounts', async () => {
+		hydrated_n.value = 1;
+		mounted_root_p.value = true;
+		const { app, handled } = await hydrate(
+			MountStaleBody,
+			'<div><p class="vp">P</p><em>after</em></div>',
+			true,
+		);
+		try {
+			expect(container.innerHTML).toBe('<div><span class="vs">S</span><em>after</em></div>');
+
+			hydrated_n.value = 9;
+			await flush();
+			expect(container.innerHTML).toBe(
+				'<div><b class="caught">Error: nine</b><em>after</em></div>',
+			);
+			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+		expect(container.childNodes.length).toBe(0);
+	});
+
+	it('swaps in a container that is not in the document', async () => {
+		hydrated_n.value = 1;
+		const detached = document.createElement('div');
+		detached.innerHTML = '<div><p class="shown">1</p><button class="after">after</button></div>';
+		const app = createVaporSSRApp(ComponentBody);
+		const handled: string[] = [];
+		app.config.errorHandler = (error) => {
+			handled.push(String(error));
+		};
+		app.mount(detached);
+		await flush();
+		try {
+			hydrated_n.value = 9;
+			await flush();
+			expect(detached.innerHTML).toBe(
+				'<div><b class="caught">Error: nine</b><button class="after">after</button></div>',
+			);
+			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it('swaps where the nodes are after a pending Suspense held its mount back', async () => {
+		hydrated_n.value = 1;
+		keep_shown.value = true;
+		const { app, handled } = await hydrate(
+			PendingKeepBody,
+			'<section><u>done</u><div class="inner"><p class="va">A</p></div></section>',
+			true,
+		);
+		try {
+			keep_shown.value = false;
+			await flush();
+			for (const resolve of async_resolvers.splice(0)) resolve();
+			await flush();
+			expect(text('.inner')).toBe('B');
+
+			hydrated_n.value = 9;
+			await flush();
+			expect(container.querySelector('.inner')?.innerHTML).toBe(
+				'<b class="caught">Error: nine</b>',
+			);
 			expect(handled).toEqual([]);
 		} finally {
 			app.unmount();

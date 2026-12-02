@@ -11,6 +11,7 @@ import {
 	inject,
 	onBeforeUnmount,
 	onErrorCaptured,
+	onMounted,
 	onScopeDispose,
 	shallowRef,
 	ssrContextKey,
@@ -567,9 +568,12 @@ function resolve_value(current, value, anchor, owner = null) {
 			const old_anchor = current.anchor;
 			// Hydrating adopts the server's nodes and inserts none, so the anchor
 			// of a fragment made around a hydrated block, such as a component
-			// that is the content's root, isn't in the document. Put it just
-			// before the block's first node, outside the range that removing the
-			// block takes away, so what replaces the block goes where it was.
+			// that is the content's root, isn't in the document. The boundary puts
+			// it in right after the mount (`create_boundary_nodes`); if it couldn't,
+			// put it just before the block's first node, outside the range that
+			// removing the block takes away, so what replaces the block goes where
+			// it was. Only a node in the document places it here: by now one that
+			// isn't may be a stale node in a `KeepAlive`'s storage.
 			if (old_anchor && !old_anchor.parentNode) {
 				const first = first_node(current.nodes);
 				if (first?.isConnected) first.parentNode?.insertBefore(old_anchor, first);
@@ -607,6 +611,35 @@ function resolve_value(current, value, anchor, owner = null) {
 }
 
 /**
+ * Puts a hydrated fragment's anchor in, just before its block's first node,
+ * once (`place`), unless the boundary has gone (`drop`). They hold only what
+ * they need, and only until one of them runs: Vue keeps a mounted hook, the
+ * mounting component's for a plain-function boundary, and it shouldn't keep
+ * the boundary's nodes or a body the boundary replaced.
+ *
+ * @param {Array<VaporRenderedBlock | undefined>} nodes
+ * @param {VaporFragment} rendered
+ */
+function anchor_placement(nodes, rendered) {
+	/** @type {{ nodes: Array<VaporRenderedBlock | undefined>, rendered: VaporFragment } | null} */
+	let held = { nodes, rendered };
+	return {
+		place() {
+			const target = held;
+			held = null;
+			if (!target) return;
+			const current = target.nodes[0];
+			if (current !== target.rendered || !current.anchor || current.anchor.parentNode) return;
+			const first = first_node(current.nodes);
+			if (first?.parentNode) first.parentNode.insertBefore(current.anchor, first);
+		},
+		drop() {
+			held = null;
+		},
+	};
+}
+
+/**
  * @param {() => unknown} render
  * @param {ComponentInternalInstance | null} instance the boundary, when it
  * renders as a component
@@ -635,6 +668,30 @@ function create_boundary_nodes(render, instance) {
 			re_rendering = outer;
 		}
 	});
+
+	// Hydrating adopts the server's nodes and inserts none, so the anchor of a
+	// fragment made around a hydrated block isn't in the document. Put it in
+	// as the boundary mounts, while those nodes are still where the server put
+	// them: a later swap can find them moved (into a deactivated `KeepAlive`'s
+	// storage) or gone from a cache (a VDOM host whose child changed its root),
+	// and an update a mounted hook queues runs after this. A client-only mount
+	// has inserted the anchor by then, and a container that isn't in the
+	// document is fine: the anchor goes where the nodes are. The first swap
+	// still places it when this couldn't (`resolve_value`).
+	const rendered = nodes[0];
+	if (rendered && vapor.isFragment(rendered) && rendered.anchor && !rendered.anchor.parentNode) {
+		const placement = anchor_placement(nodes, rendered);
+		onScopeDispose(placement.drop, true);
+		// The boundary's instance, or the component a plain-function call
+		// renders in, which may have mounted already.
+		const mounting = /** @type {{ isMounted?: boolean } | null} */ (
+			/** @type {unknown} */ (vapor.currentInstance)
+		);
+		// Whichever comes first places it: a pending `Suspense` holds the
+		// mounted hook back, by when the nodes may have moved.
+		if (mounting && !mounting.isMounted) onMounted(placement.place);
+		queueMicrotask(placement.place);
+	}
 
 	return nodes;
 }
