@@ -722,9 +722,12 @@ export function TsrxErrorBoundary(props, ctx) {
 				const frame = { instance: vapor.currentInstance, errors: [] };
 				/** @type {unknown} */
 				let content;
+				// The content's effects, and the components it creates, live in a
+				// scope of their own, which the render stops if it drops the content.
+				const content_scope = new EffectScope();
 				rendering.push(frame);
 				try {
-					content = props.content();
+					content = content_scope.run(() => props.content());
 				} catch (caught_error) {
 					frame.errors.push(caught_error);
 				} finally {
@@ -733,7 +736,11 @@ export function TsrxErrorBoundary(props, ctx) {
 				if (frame.errors.length === 0) {
 					return content;
 				}
-				// The content is dropped before it mounts.
+				// The content is dropped before it mounts. What stopping it throws,
+				// such as from a cleanup, goes on, as for any content the fallback
+				// replaces.
+				state.removes_for_catch = true;
+				drop_content(instance, content_scope);
 				for (const remove of created.splice(0)) remove();
 				if (instance && state.rendered && passes_to_twin(instance)) {
 					// Rendering again: hand the error to the boundary around the
@@ -754,6 +761,41 @@ export function TsrxErrorBoundary(props, ctx) {
 	);
 	state.rendered = nodes;
 	return nodes;
+}
+
+/**
+ * Stops `scope`, the effects of content `instance`'s render dropped. What the
+ * content set up before it threw would otherwise keep running beside the
+ * fallback until the boundary renders again: a `@switch` in it went on
+ * mounting components into detached DOM as its discriminant changed, and
+ * threw again to the app error handler.
+ *
+ * Inside a pending `Suspense` it is paused instead, and stopped once the
+ * `Suspense` resolves: stopping unmounts the components it created, and an
+ * async one the `Suspense` counts would then never be counted down, which
+ * left the `Suspense` pending for good.
+ *
+ * @param {ComponentInternalInstance | null} instance
+ * @param {EffectScope} scope
+ */
+function drop_content(instance, scope) {
+	const owner = /** @type {{ suspense?: SuspenseState | null } | null} */ (
+		instance ?? vapor.currentInstance
+	);
+	const suspense = owner?.suspense;
+	if (suspense?.pendingBranch && !suspense.isUnmounted) {
+		scope.pause();
+		// Without it, the scope stops when the boundary renders again or goes.
+		if (typeof vapor.queuePostRenderEffect === 'function') {
+			vapor.queuePostRenderEffect(
+				() => dropping_for(instance, () => scope.stop()),
+				undefined,
+				/** @type {never} */ (suspense),
+			);
+		}
+		return;
+	}
+	dropping_for(instance, () => scope.stop());
 }
 
 /**
