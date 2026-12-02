@@ -118,6 +118,32 @@ function PendingThrows() @{
 	</div>
 }
 
+function ThrowsAsItUnmounts() @{
+	onUnmounted(() => {
+		throw new Error('cleanup');
+	});
+	<i />
+}
+
+// The dropped body's component unmounts with it, and Vue runs its unmount
+// hook after the render: a teardown error, which goes on to the next @try.
+function UnmountThrows() @{
+	@try {
+		<div>
+			@try {
+				<section>
+					<ThrowsAsItUnmounts />
+					<span>{fail('inner body')}</span>
+				</section>
+			} @catch (err) {
+				<b class="inner">{String(err)}</b>
+			}
+		</div>
+	} @catch (err) {
+		<b class="outer">{String(err)}</b>
+	}
+}
+
 const ready = ref(false);
 
 // The dropped body's own watcher releases the component the Suspense waits for.
@@ -210,6 +236,14 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		await flush();
 		expect(html('.body')).toBe('<b>one</b>');
 		expect(log).toEqual(['eval 1', 'unmount other']);
+		expect(handled).toEqual([]);
+	});
+
+	it('passes on what a component of the dropped body throws as it unmounts', async () => {
+		start(UnmountThrows);
+		await flush();
+		expect(container.querySelector('.outer')?.textContent).toBe('Error: cleanup');
+		expect(container.querySelector('.inner')).toBeNull();
 		expect(handled).toEqual([]);
 	});
 

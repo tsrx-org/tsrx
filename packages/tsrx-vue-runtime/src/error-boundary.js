@@ -46,6 +46,10 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * @property {number | null} rendered_from while a render removes the
  * fallback, a component uid taken as it began: what the content it renders
  * after a reset creates has later ones
+ * @property {Array<[number, number]>} dropped for each render that dropped
+ * the content it rendered, the uids its components took: what they throw
+ * as they unmount afterwards, from an unmount hook Vue runs after the render,
+ * is a teardown error
  * @property {boolean} unmounting whether the boundary's teardown has begun
  * @property {unknown} dropped_by the boundary whose render removed this one,
  * as its teardown began: the one around it showing other content, such as
@@ -273,6 +277,28 @@ function torn_down_by_render(error, source, boundary, state) {
 	const chain = chain_to(source, boundary);
 	const top = /** @type {{ uid?: number } | undefined} */ (chain[chain.length - 1]);
 	return typeof top?.uid === 'number' && top.uid < from;
+}
+
+/**
+ * Whether the error from `source` came from a component of content a render
+ * of `boundary` dropped, after it unmounted: Vue runs its unmount hooks after
+ * the render, when `dropping_for` no longer marks the removal. A teardown
+ * error, it goes on, as one from content the fallback replaces as it renders.
+ *
+ * @param {unknown} source
+ * @param {ComponentInternalInstance} boundary
+ * @param {BoundaryState} state
+ * @returns {boolean}
+ */
+function unmounted_with_dropped_content(source, boundary, state) {
+	if (state.dropped.length === 0) return false;
+	const chain = chain_to(source, boundary);
+	const top = /** @type {{ uid?: number, isUnmounted?: boolean } | undefined} */ (
+		chain[chain.length - 1]
+	);
+	if (!top?.isUnmounted || typeof top.uid !== 'number') return false;
+	const uid = top.uid;
+	return state.dropped.some(([from, to]) => uid > from && uid < to);
 }
 
 /**
@@ -725,6 +751,7 @@ export function TsrxErrorBoundary(props, ctx) {
 				// The content's effects, and the components it creates, live in a
 				// scope of their own, which the render stops if it drops the content.
 				const content_scope = new EffectScope();
+				const content_from = no_uid ? null : /** @type {() => number} */ (vapor.nextUid)();
 				rendering.push(frame);
 				try {
 					content = content_scope.run(() => props.content());
@@ -740,6 +767,9 @@ export function TsrxErrorBoundary(props, ctx) {
 				// such as from a cleanup, goes on, as for any content the fallback
 				// replaces.
 				state.removes_for_catch = true;
+				if (content_from !== null) {
+					state.dropped.push([content_from, /** @type {() => number} */ (vapor.nextUid)()]);
+				}
 				drop_content(instance, content_scope);
 				for (const remove of created.splice(0)) remove();
 				if (instance && state.rendered && passes_to_twin(instance)) {
@@ -944,6 +974,7 @@ function create_boundary_state() {
 		removes_fallback: false,
 		removes_for_catch: false,
 		rendered_from: null,
+		dropped: [],
 		unmounting: false,
 		dropped_by: null,
 		epoch: 0,
@@ -1009,7 +1040,8 @@ function initialize_boundary_state(instance) {
 		// own render removes, as it updates, is the content's, as before.
 		if (
 			(is_gone(instance, state) && !replaced_by_twin(instance, state)) ||
-			torn_down_by_render(captured_error, source, instance, state)
+			torn_down_by_render(captured_error, source, instance, state) ||
+			unmounted_with_dropped_content(source, instance, state)
 		) {
 			return;
 		}
