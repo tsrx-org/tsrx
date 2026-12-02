@@ -9,6 +9,7 @@ import {
 	getCurrentInstance,
 	handleError,
 	inject,
+	nextTick,
 	onBeforeUnmount,
 	onErrorCaptured,
 	onScopeDispose,
@@ -323,8 +324,10 @@ function torn_down_with_dropped_content(source, info, boundary, state) {
 }
 
 /**
- * Records that a render of the boundary with `state` stopped the content it
- * dropped, whose components took uids after `from`.
+ * Records that a render of the boundary with `state` dropped content whose
+ * components took uids after `from`, as it stops it: those it created later,
+ * such as a `Teleport`'s, which mounts in the flush, and those of the
+ * fallback, whose own teardown goes on too, come before the uid taken now.
  *
  * @param {BoundaryState} state
  * @param {number} from
@@ -844,9 +847,7 @@ export function TsrxErrorBoundary(props, ctx) {
 				// such as from a cleanup, goes on, as for any content the fallback
 				// replaces.
 				state.removes_for_catch = true;
-				if (drop_content(instance, content_scope) && content_from !== null) {
-					record_dropped(state, content_from);
-				}
+				if (content_from !== null) drop_content(instance, state, content_scope, content_from);
 				for (const remove of created.splice(0)) remove();
 				if (instance && state.rendered && passes_to_twin(instance)) {
 					// Rendering again: hand the error to the boundary around the
@@ -877,45 +878,50 @@ export function TsrxErrorBoundary(props, ctx) {
  * threw again to the app error handler. What stopping it throws goes on, as
  * for any content the fallback replaces.
  *
- * It stops the scope in the flush after the render, once the mounted hooks
- * of the components the content inserted into its elements have run, so
- * each of them unmounts after it mounted, as before: one that sets up in
- * `onMounted` and tears down in `onUnmounted` would otherwise get only the
- * second. Until then the content's effects can still run, as before.
+ * It stops the scope once the flush after the render has ended, when the
+ * components the content mounted have run their mounted hooks, a
+ * `Teleport`'s included, so each of them unmounts after it mounted, as
+ * before: one that sets up in `onMounted` and tears down in `onUnmounted`
+ * would otherwise get only the second. Until then the content's effects can
+ * still run, as before. If the boundary renders again or goes first, its
+ * render scope stops the content then, as before.
  *
- * Inside a pending `Suspense` it keeps running until the boundary renders
- * again or goes, as before: stopping it would unmount an async component the
- * `Suspense` counts, which then never counts it down, and pausing it would
- * stop an effect that component waits for. A boundary called as a plain
- * function can't tell which `Suspense` its content renders in (a slot's
- * owner can be outside it), so it keeps its content the same way. So does a
- * boundary on a Vue without `nextUid`, which can't tell the unmount errors of
- * the content it drops from its content's own (`torn_down_with_dropped_content`),
- * or without `queuePostFlushCb`.
+ * Inside a pending `Suspense`, then or by the time the flush has ended, it
+ * keeps running until the boundary renders again or goes, as before:
+ * stopping it would unmount an async component the `Suspense` counts, which
+ * then never counts it down, and pausing it would stop an effect that
+ * component waits for. A boundary called as a plain function can't tell
+ * which `Suspense` its content renders in (a slot's owner can be outside
+ * it), so it keeps its content the same way. So does a boundary on a Vue
+ * without `nextUid`, which can't tell the unmount errors of the content it
+ * drops from its content's own (`torn_down_with_dropped_content`).
  *
  * @param {ComponentInternalInstance | null} instance
+ * @param {BoundaryState} state
  * @param {EffectScope} scope
- * @returns {boolean} whether it stops the scope
+ * @param {number} from the uid taken as the content began to render
  */
-function drop_content(instance, scope) {
-	if (!instance || no_uid || typeof vapor.queuePostFlushCb !== 'function') return false;
-	const suspense = /** @type {{ suspense?: SuspenseState | null }} */ (instance).suspense;
-	if (suspense?.pendingBranch && !suspense.isUnmounted) return false;
-	const state = boundary_states.get(instance);
-	vapor.queuePostFlushCb(() => {
-		// The boundary rendering again, or going, has stopped it already.
-		if (!scope.active) return;
+function drop_content(instance, state, scope, from) {
+	if (!instance || no_uid) return;
+	/** @returns {boolean} */
+	const pending = () => {
+		const suspense = /** @type {{ suspense?: SuspenseState | null }} */ (instance).suspense;
+		return !!suspense?.pendingBranch && !suspense.isUnmounted;
+	};
+	if (pending()) return;
+	nextTick(() => {
+		if (!scope.active || pending()) return;
+		record_dropped(state, from);
 		// What stopping it throws goes on, as when a render swaps in the
 		// fallback (`torn_down_by_render`).
-		const outer = state?.removes_for_catch ?? false;
-		if (state) state.removes_for_catch = true;
+		const outer = state.removes_for_catch;
+		state.removes_for_catch = true;
 		try {
 			dropping_for(instance, () => scope.stop());
 		} finally {
-			if (state) state.removes_for_catch = outer;
+			state.removes_for_catch = outer;
 		}
 	});
-	return true;
 }
 
 /**

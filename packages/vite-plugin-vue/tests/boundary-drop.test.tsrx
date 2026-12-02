@@ -357,6 +357,23 @@ function KeepAliveDropped() @{
 	}
 }
 
+// A Teleport mounts its children in the flush after the render, and they run
+// their mounted hooks after that: they too unmount only after they mounted.
+function PairedTeleportDropped() @{
+	<div>
+		@try {
+			<section>
+				<VaporTeleport to="#paired-target">
+					<Paired />
+				</VaporTeleport>
+				<span>{fail('teleport body')}</span>
+			</section>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+	</div>
+}
+
 // What the dropped body teleported leaves the target with it.
 function TeleportDropped() @{
 	<div>
@@ -476,6 +493,24 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		expect(container.querySelector('.outer')).toBeNull();
 		expect(log).toEqual(['mount paired', 'unmount paired', 'stop paired']);
 		expect(handled).toEqual([]);
+	});
+
+	it('mounts a teleported component of the dropped body before it unmounts it', async () => {
+		const target = document.createElement('div');
+		target.id = 'paired-target';
+		document.body.append(target);
+		try {
+			start(PairedTeleportDropped);
+			await settle();
+			expect(container.querySelector('.caught')?.textContent).toBe('Error: teleport body');
+			expect(log).toEqual(['mount paired', 'unmount paired', 'stop paired']);
+			expect(target.innerHTML.replace(/<!--[^]*?-->/g, '')).toBe('');
+			expect(handled).toEqual([]);
+		} finally {
+			app?.unmount();
+			app = null;
+			target.remove();
+		}
 	});
 
 	it('takes what the dropped body teleported out of the target', async () => {

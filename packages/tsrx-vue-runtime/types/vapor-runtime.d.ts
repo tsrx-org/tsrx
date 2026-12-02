@@ -41,11 +41,6 @@ export interface VaporRuntime {
 	 * Vue that no longer exports it leaves boundaries on their old routing.
 	 */
 	nextUid?(): number;
-	/**
-	 * Runs `fn` after the current flush's render effects and mounted hooks.
-	 * Optional: without it, a boundary leaves the content it drops as before.
-	 */
-	queuePostFlushCb?(fn: () => void): void;
 }
 
 /** The instance and the effect scope that were current, in that order. */
