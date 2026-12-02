@@ -1864,7 +1864,14 @@ function prop_declaration_reads(body, state) {
 		if (!IDENTIFIER_NAME.test(key)) kept_attributes.add(camelize_prop_name(key));
 	}
 	for (const [key, computed] of wanted) {
-		if (own.reads.has(key) || !IDENTIFIER_NAME.test(key) || kept_attributes.has(key)) continue;
+		if (
+			own.reads.has(key) ||
+			!IDENTIFIER_NAME.test(key) ||
+			kept_attributes.has(key) ||
+			!is_declarable_prop_name(key)
+		) {
+			continue;
+		}
 		reads.push(
 			b.stmt(
 				computed
@@ -1878,6 +1885,42 @@ function prop_declaration_reads(body, state) {
 
 /** A name a property can be read by without a string key. */
 const IDENTIFIER_NAME = /^[\p{ID_Start}$_][\p{ID_Continue}$\u200C\u200D]*$/u;
+
+/**
+ * The names Vue reserves (it warns that a declared one "is a reserved
+ * property" and leaves it an attribute), as `@vue/shared`'s `isReservedProp`
+ * lists them.
+ */
+const RESERVED_PROP_NAMES = new Set([
+	'key',
+	'ref',
+	'ref_for',
+	'ref_key',
+	'onVnodeBeforeMount',
+	'onVnodeMounted',
+	'onVnodeBeforeUpdate',
+	'onVnodeUpdated',
+	'onVnodeBeforeUnmount',
+	'onVnodeUnmounted',
+]);
+
+/**
+ * Whether declaring `name` as a prop keeps what the body reads by it. Not a
+ * name Vue reserves, or one starting with `$`, which Vue won't declare either.
+ * Not one every object has (`hasOwnProperty`, `toString`): declared and not
+ * passed, it is an own `undefined` in the props the body reads, which hides
+ * the method the body calls.
+ *
+ * @param {string} name
+ * @returns {boolean}
+ */
+function is_declarable_prop_name(name) {
+	return (
+		!RESERVED_PROP_NAMES.has(name) &&
+		!name.startsWith('$') &&
+		!Object.prototype.hasOwnProperty.call(Object.prototype, name)
+	);
+}
 
 /**
  * The name Vue gives a declared prop (`data-tone` → `dataTone`).

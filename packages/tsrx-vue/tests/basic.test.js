@@ -3545,6 +3545,25 @@ export function Card(${params}: any) @{
 			'\tprops.étiquette;',
 			'\tprops.count;',
 		]);
+		// Vue's reserved names and `$` names stay attributes (declared, Vue warns
+		// they are reserved), and so do the names every object has (declared,
+		// `hasOwnProperty` would be an own `undefined`).
+		const reserved = compile(
+			`export function Card(props: any) @{
+				<div>
+					@try { <b>{'ok'}</b> } @pending { <i /> } @catch (e) {
+						<p>
+							{String(props.key)}{props.ref}{props.ref_for}{props.ref_key}
+							{props.onVnodeMounted}{props.$x}
+							{String(props.hasOwnProperty('label'))}{props.toString}{props.constructor}
+							{props.__proto__}{props.label}
+						</p>
+					}
+				</div>
+			}`,
+			'Card.tsrx',
+		).code;
+		expect(reserved.match(/^\tprops\.[^;]+;$/gm)).toEqual(['\tprops.label;']);
 	});
 
 	it('leaves a try/pending/catch catch helper that reads no children as it is', () => {
