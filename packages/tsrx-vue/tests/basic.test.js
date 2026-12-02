@@ -3441,6 +3441,7 @@ export function Card(${params}: any) @{
 						for (props.children of next) {}
 						(props.children as any) = next;
 						props.children! = next;
+						delete props?.children;
 					};
 					<span>{props.children}</span>
 				}
@@ -3453,6 +3454,7 @@ export function Card(${params}: any) @{
 		expect(code).toContain('for (props.children of next)');
 		expect(code).toContain('(props.children as any) = next;');
 		expect(code).toContain('props.children! = next;');
+		expect(code).toContain('delete props?.children;');
 		expect(code).toContain('<span>{_$_Card_slots.default?.() ?? _$_Card_children}</span>');
 	});
 

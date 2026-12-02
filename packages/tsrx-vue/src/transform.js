@@ -1760,9 +1760,7 @@ function read_children_from_default_slot(fn, name, ctx) {
 		children_names: new Set(),
 		children_defaults: new Map(),
 		shadowed_names: new Set(),
-		slots_id: create_generated_identifier(
-			`${IDENTIFIER_OBFUSCATION_PREFIX}${name.replace(/[^\w$]/g, '_')}_slots`,
-		),
+		slots_id: create_generated_identifier(unique_slots_name(name, ctx)),
 		children_prop_id: null,
 		catch_helpers: catch_helpers.get(ctx) ?? null,
 		catch_helper_children: null,
@@ -1817,6 +1815,33 @@ function read_children_from_default_slot(fn, name, ctx) {
 		),
 		...(fn.type === 'ArrowFunctionExpression' ? { expression: false } : null),
 	});
+}
+
+/**
+ * The names each compile has given a component's slots.
+ *
+ * @type {WeakMap<TransformContext, Set<string>>}
+ */
+const slots_names = new WeakMap();
+
+/**
+ * The name of a component's slots, `_$_Card_slots`, numbered when a component
+ * of the same name took it already (`_$_Card_1_slots`): a component inside
+ * another of the same name would otherwise hide the outer one's slots from a
+ * read of the outer one's children inside it.
+ *
+ * @param {string} name the component's name
+ * @param {TransformContext} ctx
+ * @returns {string}
+ */
+function unique_slots_name(name, ctx) {
+	let names = slots_names.get(ctx);
+	if (!names) slots_names.set(ctx, (names = new Set()));
+	const base = `${IDENTIFIER_OBFUSCATION_PREFIX}${name.replace(/[^\w$]/g, '_')}`;
+	let slots_name = `${base}_slots`;
+	for (let index = 1; names.has(slots_name); index++) slots_name = `${base}_${index}_slots`;
+	names.add(slots_name);
+	return slots_name;
 }
 
 /**
@@ -2041,7 +2066,11 @@ function catch_helper_reads_children(helper, props_name, helpers, seen = new Set
 	try {
 		/** @type {ChildrenReadState} */
 		const state = {
-			...children_read_state(props_name, '_', '_'),
+			...children_read_state(
+				props_name,
+				`${IDENTIFIER_OBFUSCATION_PREFIX}slots`,
+				`${IDENTIFIER_OBFUSCATION_PREFIX}children`,
+			),
 			catch_helpers: helpers,
 			seen_helpers: seen,
 		};
@@ -2262,6 +2291,7 @@ function is_props_children_read(node, path, state) {
 	return (
 		!!state.props_name &&
 		!state.shadowed_names.has(state.props_name) &&
+		!state.shadowed_names.has(state.slots_id.name) &&
 		node.object.type === 'Identifier' &&
 		node.object.name === state.props_name &&
 		(node.computed
@@ -2277,11 +2307,16 @@ function is_props_children_read(node, path, state) {
  * @returns {boolean}
  */
 function is_children_binding(node, state) {
-	return state.children_names.has(node.name) && !state.shadowed_names.has(node.name);
+	return (
+		state.children_names.has(node.name) &&
+		!state.shadowed_names.has(node.name) &&
+		!state.shadowed_names.has(state.slots_id.name)
+	);
 }
 
-/** Expressions an assignment's target can be wrapped in. */
+/** Expressions an assignment's or `delete`'s target can be wrapped in. */
 const TRANSPARENT_TARGET_WRAPPERS = new Set([
+	'ChainExpression',
 	'TSAsExpression',
 	'TSSatisfiesExpression',
 	'TSNonNullExpression',

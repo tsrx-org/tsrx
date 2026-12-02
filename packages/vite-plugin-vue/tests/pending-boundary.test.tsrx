@@ -748,6 +748,72 @@ function SameNameSlotsApp() @{
 	<SameNameSlots children="outer" />
 }
 
+function UnderscoreNested(props: any) @{
+	@try {
+		<b>{throw_now()}</b>
+	} @pending {
+		<i />
+	} @catch (outer_error) {
+		@try {
+			<b>{throw_now()}</b>
+		} @pending {
+			<i />
+		} @catch (_) {
+			<p class="under">{props.children}</p>
+		}
+	}
+}
+
+function UnderscoreNestedApp() @{
+	<UnderscoreNested>
+		<u>{'kid'}</u>
+	</UnderscoreNested>
+}
+
+function SameNameDirect(outer: any) @{
+	const initial = outer.children;
+	@try {
+		<b>
+			{initial}
+			{throw_now()}
+		</b>
+	} @pending {
+		<i />
+	} @catch (e) {
+		function SameNameDirect(inner: any) @{
+			<section>
+				<b class="own">{inner.children}</b>
+				<u class="outer">{outer.children}</u>
+			</section>
+		}
+		<SameNameDirect>
+			<i>{'inner'}</i>
+		</SameNameDirect>
+	}
+}
+
+function SameNameDirectApp() @{
+	<SameNameDirect children="outer" />
+}
+
+function SameNameBody(outer: any) @{
+	function SameNameBody(inner: any) @{
+		<section>
+			<b class="own">{inner.children}</b>
+			<u class="outer">{outer.children}</u>
+		</section>
+	}
+	<SameNameBody>
+		<i>{'inner'}</i>
+	</SameNameBody>
+}
+
+function SameNameBodyApp() @{
+	<SameNameBody>
+		<i>{'outer'}</i>
+	</SameNameBody>
+}
+
 function SameNameApp() @{
 	<SameName children="outer" />
 }
@@ -1219,6 +1285,22 @@ describe('tsrx-vue @catch beside @pending', () => {
 
 	it('reads the outer children, not the slots of an inner component of the same name', async () => {
 		await render(SameNameSlotsApp);
+		expect(container.querySelector('.own')?.textContent).toBe('inner');
+		expect(container.querySelector('.outer')?.textContent).toBe('outer');
+	});
+
+	it('passes the children on through a @catch whose parameter is `_`', async () => {
+		await render(UnderscoreNestedApp);
+		expect(container.querySelector('.under')?.innerHTML).toBe('<u>kid</u>');
+	});
+
+	it('reads the outer children in a component of the same name declared in the @catch', async () => {
+		await render(SameNameDirectApp);
+		expect(container.querySelector('.outer')?.textContent).toBe('outer');
+	});
+
+	it("reads a component's children in a component of the same name inside it", async () => {
+		await render(SameNameBodyApp);
 		expect(container.querySelector('.own')?.textContent).toBe('inner');
 		expect(container.querySelector('.outer')?.textContent).toBe('outer');
 	});
