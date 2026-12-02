@@ -3008,11 +3008,32 @@ export function Card(${params}: any) @{
 		expect(code).toContain('<Fragment>{<__Suspense v-slots=');
 	});
 
-	it("keeps a @try with @pending and no @catch among a <template>'s children an expression child", () => {
+	it("keeps a @try with @pending and no @catch among an aliased Fragment's children an expression child", () => {
+		const { code } = compile(
+			`import { Fragment as Group } from 'vue';
+			function App() @{
+				<div>
+					<Group>
+						@try {
+							<Child />
+						} @pending {
+							<p>{'Loading'}</p>
+						}
+						<i />
+					</Group>
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<Group>{<__Suspense v-slots=');
+	});
+
+	it("renders a @try with @pending and no @catch among a <template v-for>'s children as a child element", () => {
 		const { code } = compile(
 			`function App() @{
 				<div>
-					<template>
+					<template v-for={n in [1]}>
 						@try {
 							<Child />
 						} @pending {
@@ -3025,7 +3046,9 @@ export function Card(${params}: any) @{
 			'App.tsrx',
 		);
 
-		expect(code).toContain('<template>{<__Suspense v-slots=');
+		// vue-jsx-vapor renders the template's children in a range both its
+		// builds agree on.
+		expect(code).not.toContain('{<__Suspense');
 	});
 
 	it('leaves an authored component named __Suspense where it is', () => {

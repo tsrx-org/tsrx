@@ -3367,13 +3367,14 @@ function place_boundaries_as_children(program) {
 		});
 		return changed ? placed : null;
 	};
+	const fragment_names = vue_fragment_names(program);
 	const walked = /** @type {AST.Program} */ (
 		walk(/** @type {AST.Node} */ (program), null, {
 			JSXElement(node, { next }) {
 				const element = /** @type {ESTreeJSX.JSXElement} */ (
 					/** @type {unknown} */ (next() ?? node)
 				);
-				const children = place(element.children, !is_fragment_element(element));
+				const children = place(element.children, !is_fragment_element(element, fragment_names));
 				return children
 					? /** @type {AST.Node} */ (/** @type {unknown} */ ({ ...element, children }))
 					: undefined;
@@ -3393,24 +3394,39 @@ function place_boundaries_as_children(program) {
 }
 
 /**
- * Whether `element` may be Vue's `Fragment`: `<Fragment>`, `<X.Fragment>`, or
- * the `<__Fragment key>` of a keyed row. A component of that name that isn't
- * Vue's counts too, which only keeps an expression child where it was. So do
- * `<template>`, `<slot>` and `<component>`, whose children vue-jsx-vapor
- * renders through a fragment of its own (see `renders_children_once`).
+ * The local names the module binds to Vue's `Fragment` (`import { Fragment as
+ * Group } from 'vue'`), besides `Fragment` itself.
+ *
+ * @param {AST.Program} program
+ * @returns {Set<string>}
+ */
+function vue_fragment_names(program) {
+	/** @type {Set<string>} */
+	const names = new Set(['Fragment', FRAGMENT_INTERNAL_NAME]);
+	for (const node of program.body) {
+		if (node.type !== 'ImportDeclaration' || node.source.value !== 'vue') continue;
+		for (const specifier of node.specifiers) {
+			if (specifier.type === 'ImportSpecifier' && imported_name(specifier) === 'Fragment') {
+				names.add(specifier.local.name);
+			}
+		}
+	}
+	return names;
+}
+
+/**
+ * Whether `element` may be Vue's `Fragment`: `<Fragment>`, a name the module
+ * imports it as, `<X.Fragment>`, or the `<__Fragment key>` of a keyed row. A
+ * component of that name that isn't Vue's counts too, which only keeps an
+ * expression child where it was.
  *
  * @param {ESTreeJSX.JSXElement} element
+ * @param {Set<string>} fragment_names
  * @returns {boolean}
  */
-function is_fragment_element(element) {
+function is_fragment_element(element, fragment_names) {
 	const name = element.openingElement.name;
-	if (name.type === 'JSXIdentifier') {
-		return (
-			name.name === 'Fragment' ||
-			name.name === FRAGMENT_INTERNAL_NAME ||
-			['template', 'slot', 'component'].includes(name.name)
-		);
-	}
+	if (name.type === 'JSXIdentifier') return fragment_names.has(name.name);
 	return name.type === 'JSXMemberExpression' && name.property.name === 'Fragment';
 }
 
