@@ -3395,7 +3395,7 @@ function place_boundaries_as_children(program) {
  * Whether `element` is the `Suspense` a `@try` with `@pending` renders
  * (`create_vapor_pending_boundary_from_default_slot` marks it).
  *
- * @param {ESTreeJSX.JSXElement} element
+ * @param {ESTreeJSX.JSXElement | AST.TSRXJSXElement} element
  * @returns {boolean}
  */
 function is_generated_suspense(element) {
@@ -3403,8 +3403,7 @@ function is_generated_suspense(element) {
 	return (
 		name.type === 'JSXIdentifier' &&
 		name.name === SUSPENSE_INTERNAL_NAME &&
-		/** @type {AST.TSRXJSXElement} */ (/** @type {unknown} */ (element)).metadata
-			?.vapor_pending_fallback !== undefined
+		/** @type {AST.TSRXJSXElement} */ (element).metadata?.vapor_pending_fallback !== undefined
 	);
 }
 
