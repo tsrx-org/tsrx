@@ -1951,9 +1951,6 @@ function pass_children_to_catch_helper(node, state) {
 		!state.catch_helpers ||
 		!props_name ||
 		state.shadowed_names.has(props_name) ||
-		// Inside a component of the same name, which reads its own slots
-		// through the same name.
-		state.shadowed_names.has(state.slots_id.name) ||
 		name.type !== 'JSXIdentifier'
 	) {
 		return null;
@@ -1969,19 +1966,11 @@ function pass_children_to_catch_helper(node, state) {
 	}
 	const slots_name = state.slots_id.name;
 	const children_name = slots_name.replace(/_slots$/, '_children');
-	const entries = state.catch_helper_children?.get(name.name);
-	// A component inside another of the same name takes the same names: the
-	// helper keeps reading the outer one's children through its props.
-	if (
-		entries?.get(slots_name)?.props_name !== undefined &&
-		entries.get(slots_name)?.props_name !== props_name
-	) {
-		return null;
-	}
 	state.rewrites.count += 1;
 	// Only finding out whether the helper reads them.
 	if (!state.catch_helper_children) return null;
 
+	const entries = state.catch_helper_children.get(name.name);
 	if (entries) entries.set(slots_name, { props_name, slots_name, children_name });
 	else {
 		state.catch_helper_children.set(
@@ -2291,7 +2280,6 @@ function is_props_children_read(node, path, state) {
 	return (
 		!!state.props_name &&
 		!state.shadowed_names.has(state.props_name) &&
-		!state.shadowed_names.has(state.slots_id.name) &&
 		node.object.type === 'Identifier' &&
 		node.object.name === state.props_name &&
 		(node.computed
@@ -2307,11 +2295,7 @@ function is_props_children_read(node, path, state) {
  * @returns {boolean}
  */
 function is_children_binding(node, state) {
-	return (
-		state.children_names.has(node.name) &&
-		!state.shadowed_names.has(node.name) &&
-		!state.shadowed_names.has(state.slots_id.name)
-	);
+	return state.children_names.has(node.name) && !state.shadowed_names.has(node.name);
 }
 
 /** Expressions an assignment's or `delete`'s target can be wrapped in. */
