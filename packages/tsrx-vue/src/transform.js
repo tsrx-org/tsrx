@@ -3331,17 +3331,25 @@ function render_element_ifs_as_directives(program, transform_context) {
  * expression container (`{<__TsrxErrorBoundary … />}`). vue-jsx-vapor renders
  * an expression child through a text placeholder, which can't hydrate a
  * component: Vue stops with "No current hydration node was found", and the
- * body no longer updates. A child component hydrates. The same goes for the
- * `Suspense` a `@try` with `@pending` and no `@catch` renders on its own.
+ * body no longer updates. A child component hydrates.
+ *
+ * The same goes for the `Suspense` a `@try` with `@pending` and no `@catch`
+ * renders on its own, among an element's children only: vue-jsx-vapor's
+ * client build flattens a fragment into its parent while its server build
+ * keeps the fragment's `<!--[-->` range, so a component there hydrates but
+ * the fragment's later siblings are removed (as for a boundary), where the
+ * expression child keeps them, frozen. Only a `Suspense` this compiler made
+ * moves, not an authored component of that name.
  *
  * @param {AST.Program} program
  */
 function place_boundaries_as_children(program) {
 	/**
 	 * @param {ESTreeJSX.JSXElement['children']} children
+	 * @param {boolean} in_element
 	 * @returns {ESTreeJSX.JSXElement['children'] | null}
 	 */
-	const place = (children) => {
+	const place = (children, in_element) => {
 		let changed = false;
 		const placed = children.map((child) => {
 			if (
@@ -3349,7 +3357,7 @@ function place_boundaries_as_children(program) {
 				child.expression.type === 'JSXElement' &&
 				child.expression.openingElement.name.type === 'JSXIdentifier' &&
 				(child.expression.openingElement.name.name === ERROR_BOUNDARY_INTERNAL_NAME ||
-					child.expression.openingElement.name.name === SUSPENSE_INTERNAL_NAME)
+					(in_element && is_generated_suspense(child.expression)))
 			) {
 				changed = true;
 				return /** @type {ESTreeJSX.JSXElement} */ (child.expression);
@@ -3364,7 +3372,7 @@ function place_boundaries_as_children(program) {
 				const element = /** @type {ESTreeJSX.JSXElement} */ (
 					/** @type {unknown} */ (next() ?? node)
 				);
-				const children = place(element.children);
+				const children = place(element.children, true);
 				return children
 					? /** @type {AST.Node} */ (/** @type {unknown} */ ({ ...element, children }))
 					: undefined;
@@ -3373,7 +3381,7 @@ function place_boundaries_as_children(program) {
 				const fragment = /** @type {ESTreeJSX.JSXFragment} */ (
 					/** @type {unknown} */ (next() ?? node)
 				);
-				const children = place(fragment.children);
+				const children = place(fragment.children, false);
 				return children
 					? /** @type {AST.Node} */ (/** @type {unknown} */ ({ ...fragment, children }))
 					: undefined;
@@ -3381,6 +3389,23 @@ function place_boundaries_as_children(program) {
 		})
 	);
 	program.body = walked.body;
+}
+
+/**
+ * Whether `element` is the `Suspense` a `@try` with `@pending` renders
+ * (`create_vapor_pending_boundary_from_default_slot` marks it).
+ *
+ * @param {ESTreeJSX.JSXElement} element
+ * @returns {boolean}
+ */
+function is_generated_suspense(element) {
+	const name = element.openingElement.name;
+	return (
+		name.type === 'JSXIdentifier' &&
+		name.name === SUSPENSE_INTERNAL_NAME &&
+		/** @type {AST.TSRXJSXElement} */ (/** @type {unknown} */ (element)).metadata
+			?.vapor_pending_fallback !== undefined
+	);
 }
 
 /**

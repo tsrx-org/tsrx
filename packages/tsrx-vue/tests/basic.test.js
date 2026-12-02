@@ -2967,7 +2967,7 @@ export function Card(${params}: any) @{
 		expect(code).not.toContain('{<__Suspense');
 	});
 
-	it('renders a @try with @pending and no @catch among fragment children as a child element', () => {
+	it('keeps a @try with @pending and no @catch among fragment children an expression child', () => {
 		const { code } = compile(
 			`function App() @{
 				<>
@@ -2982,8 +2982,23 @@ export function Card(${params}: any) @{
 			'App.tsrx',
 		);
 
-		expect(code).toContain('<><__Suspense v-slots=');
-		expect(code).not.toContain('{<__Suspense');
+		// vue-jsx-vapor's client build flattens the fragment, its server build
+		// keeps a range: a child component would hydrate and remove `<i />`.
+		expect(code).toContain('<>{<__Suspense v-slots=');
+	});
+
+	it('leaves an authored component named __Suspense where it is', () => {
+		const { code } = compile(
+			`const __Suspense = Inner;
+			function App() @{
+				<div>
+					{<__Suspense label="x" />}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<div>{<__Suspense label="x" />}</div>');
 	});
 
 	it('does not generate a catch fallback component without @pending', () => {
