@@ -3382,6 +3382,51 @@ export function Card(${params}: any) @{
 		).toHaveLength(2);
 	});
 
+	it('types the slots and children prop of a catch helper declared inside a function', () => {
+		const { code } = compile(
+			`function makeCard() {
+				function Card(props) @{
+					@try {
+						<span>{'Loaded'}</span>
+					} @pending {
+						<span>{'Loading'}</span>
+					} @catch (error) {
+						<span>{props.children}</span>
+					}
+				}
+				return Card;
+			}`,
+			'Card.tsrx',
+		);
+
+		expect(flat(code)).toContain(
+			flat(`{ props, _$_Card_slots, _$_Card_children }: {
+				props: typeof _tsrx_Card__StatementBodyHook1_props;
+				_$_Card_slots: any;
+				_$_Card_children: any
+			}`),
+		);
+	});
+
+	it('passes nothing for a children read of a binding the catch body declares', () => {
+		const { code } = compile(
+			`export function Card(props) @{
+				@try {
+					<span>{'Loaded'}</span>
+				} @pending {
+					<span>{'Loading'}</span>
+				} @catch (error) {
+					const read = (props) => props.children;
+					<span>{props.label}{read({ children: 'local' })}</span>
+				}
+			}`,
+			'Card.tsrx',
+		);
+
+		expect(code).not.toContain('_slots');
+		expect(code).not.toContain('_children');
+	});
+
 	it('leaves a try/pending/catch catch helper that reads no children as it is', () => {
 		const { code } = compile(
 			`export function Card(props) @{

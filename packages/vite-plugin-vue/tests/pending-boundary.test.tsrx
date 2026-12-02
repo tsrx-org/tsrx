@@ -615,6 +615,113 @@ function ChildrenCatch(props: any) @{
 	</div>
 }
 
+function AliasCatch(props: any) @{
+	const { children: kids } = props;
+	@try {
+		<b>{throw_now()}</b>
+	} @pending {
+		<i />
+	} @catch (e) {
+		<section>
+			<i class="alias">{kids}</i>
+			<b class="member">{props.children}</b>
+		</section>
+	}
+}
+
+function NestedCatch(props: any) @{
+	@try {
+		<b>{throw_now()}</b>
+	} @pending {
+		<i />
+	} @catch (outer_error) {
+		@try {
+			<b>{throw_now()}</b>
+		} @pending {
+			<i />
+		} @catch (inner_error) {
+			<p class="inner">{props.children}</p>
+		}
+	}
+}
+
+function RowCatch(props: any) @{
+	<ul>
+		@for (const { id, details: props } of props.rows; key id) {
+			<li>
+				@try {
+					<b>{throw_now()}</b>
+				} @pending {
+					<i />
+				} @catch (e) {
+					<span>{props.children}</span>
+				}
+			</li>
+		}
+	</ul>
+}
+
+function UnderscoreCatch() @{
+	@try {
+		<b>{throw_now()}</b>
+	} @pending {
+		<i />
+	} @catch (_) {
+		<p>{(_ as Error).message}</p>
+	}
+}
+
+function make_local_catch() {
+	function LocalCatch(props: any) @{
+		@try {
+			<b>{throw_now()}</b>
+		} @pending {
+			<i />
+		} @catch (e) {
+			function InnerCatch(p: any) @{
+				@try {
+					<b>{throw_now()}</b>
+				} @pending {
+					<i />
+				} @catch (inner_error) {
+					<b class="inner">{p.children}</b>
+				}
+			}
+			<section>
+				{props.children}
+				<InnerCatch>
+					<u>{'inner'}</u>
+				</InnerCatch>
+			</section>
+		}
+	}
+	return LocalCatch;
+}
+
+const LocalCatch = make_local_catch();
+
+function LocalCatchApp() @{
+	<LocalCatch>
+		<u>{'outer'}</u>
+	</LocalCatch>
+}
+
+function AliasCatchApp() @{
+	<AliasCatch>
+		<u>{'kid'}</u>
+	</AliasCatch>
+}
+
+function NestedCatchApp() @{
+	<NestedCatch>
+		<u>{'kid'}</u>
+	</NestedCatch>
+}
+
+function RowCatchApp() @{
+	<RowCatch rows={[{ id: 1, details: { children: 'row' } }]} children="outer" />
+}
+
 function NestedChildrenCatchApp() @{
 	<ChildrenCatch>
 		<Kid />
@@ -1035,5 +1142,32 @@ describe('tsrx-vue @catch beside @pending', () => {
 	it('renders the @catch body without children', async () => {
 		await render(NoChildrenCatchApp);
 		expect(html()).toBe('<div class="card"><p class="caught">minenone</p></div>');
+	});
+
+	it('renders the children through a destructured alias and a props read side by side', async () => {
+		await render(AliasCatchApp);
+		expect(html()).toBe(
+			'<section><i class="alias"><u>kid</u></i><b class="member"><u>kid</u></b></section>',
+		);
+	});
+
+	it('passes the children on to a @catch beside @pending inside one', async () => {
+		await render(NestedCatchApp);
+		expect(html()).toBe('<p class="inner"><u>kid</u></p>');
+	});
+
+	it("reads a @for row's own binding named like the component's props", async () => {
+		await render(RowCatchApp);
+		expect(container.querySelector('span')?.textContent).toBe('row');
+	});
+
+	it('reads the children in a helper declared inside another, in a component inside a function', async () => {
+		await render(LocalCatchApp);
+		expect(html()).toBe('<section><u>outer</u><b class="inner"><u>inner</u></b></section>');
+	});
+
+	it('gets a binding named `_`', async () => {
+		await render(UnderscoreCatch);
+		expect(html()).toBe('<p>caught</p>');
 	});
 });

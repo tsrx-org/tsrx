@@ -413,7 +413,7 @@ function spread_modifier_names(attributes) {
 		if (
 			attribute.type !== 'JSXAttribute' ||
 			attribute.name.type !== 'JSXIdentifier' ||
-			!attribute.name.name.slice(1).includes('_') ||
+			keeps_attribute_name(attribute.name.name) ||
 			attribute.value?.type !== 'JSXExpressionContainer' ||
 			attribute.value.expression.type === 'JSXEmptyExpression'
 		) {
@@ -435,6 +435,20 @@ function spread_modifier_names(attributes) {
 }
 
 /**
+ * Whether vue-jsx-vapor passes a JSX attribute of this name under the same
+ * name. It keeps the leading `_`s and reads the rest up to the next `_` as
+ * the name (`_lead`, but `my` for `my_value`, and nothing for `_`), and its
+ * Vapor output keeps dynamic props under `$`.
+ *
+ * @param {string} name
+ * @returns {boolean}
+ */
+function keeps_attribute_name(name) {
+	const rest = name.replace(/^_+/, '');
+	return rest !== '' && !rest.includes('_') && name !== '$';
+}
+
+/**
  * The compiles creating the helper component of a `@catch` body beside
  * `@pending` right now (see `create_module_scoped_error_fallback_component`).
  *
@@ -451,11 +465,13 @@ const creating_catch_helpers = new WeakSet();
 const catch_helpers = new WeakMap();
 
 /**
- * The `@catch` helpers whose component reads its children (see
- * `pass_children_to_catch_helper`), by name: the names, in the helper, of
- * the component's props and of the slots and `children` prop it passes in.
+ * The `@catch` helpers that read a component's children (see
+ * `pass_children_to_catch_helper`), by name, then by the name of the slots
+ * the component passes in: the names, in the helper, of the component's props
+ * and of the slots and `children` prop it passes in. A helper can read the
+ * children of a component and of one around it.
  *
- * @type {WeakMap<TransformContext, Map<string, CatchHelperChildren>>}
+ * @type {WeakMap<TransformContext, Map<string, Map<string, CatchHelperChildren>>>}
  */
 const catch_helper_children = new WeakMap();
 
@@ -1720,6 +1736,7 @@ function read_children_from_default_slot(fn, name, ctx) {
 		children_prop_id: null,
 		catch_helpers: catch_helpers.get(ctx) ?? null,
 		catch_helper_children: null,
+		seen_helpers: undefined,
 		// Shared by reference: the scope visitors copy the state for each scope.
 		rewrites: { count: 0 },
 	};
@@ -1828,7 +1845,10 @@ function rewrite_children_reads(body, state) {
 				return next();
 			},
 			JSXElement(node, { state, next }) {
-				return pass_children_to_catch_helper(node, state) ?? next();
+				const walked = /** @type {ESTreeJSX.JSXElement} */ (next() ?? node);
+				return (
+					pass_children_to_catch_helper(walked, state) ?? (walked === node ? undefined : walked)
+				);
 			},
 			FunctionDeclaration: rewrite_function_shadowed_refs,
 			FunctionExpression: rewrite_function_shadowed_refs,
@@ -1858,13 +1878,14 @@ function rewrite_children_reads(body, state) {
  * `props.children` isn't the component's nested children, which vue-jsx-vapor
  * passes as its default slot, and vue-jsx-vapor declares only the props the
  * component reads in its own body, so a `children` prop it reads only there
- * fell through to its root element as an attribute. So the component passes
- * the helper its slots and its `children` prop, both read here
- * (`_$_Card_slots={_$_Card_slots} _$_Card_children={props.children}`), and
- * the helper reads its children as the component does
- * (`read_catch_helper_children`).
+ * fell through to its root element as an attribute. So where the helper reads
+ * the children, the component passes it its slots and its `children` prop,
+ * both read here (`{...{ _$_Card_slots, _$_Card_children: props.children }}`),
+ * and the helper reads its children as the component does
+ * (`read_catch_helper_children`). A helper that renders another such helper
+ * which reads them passes them on.
  *
- * @param {ESTreeJSX.JSXElement} node
+ * @param {ESTreeJSX.JSXElement} node the element, its attributes walked
  * @param {ChildrenReadState} state
  * @returns {ESTreeJSX.JSXElement | null}
  */
@@ -1873,7 +1894,6 @@ function pass_children_to_catch_helper(node, state) {
 	const props_name = state.props_name;
 	if (
 		!state.catch_helpers ||
-		!state.catch_helper_children ||
 		!props_name ||
 		state.shadowed_names.has(props_name) ||
 		name.type !== 'JSXIdentifier'
@@ -1881,28 +1901,24 @@ function pass_children_to_catch_helper(node, state) {
 		return null;
 	}
 	const helper = state.catch_helpers.get(name.name);
-	const param = helper?.params[0];
-	// The helper gets the component's props, under their name, only when its
-	// body reads them.
 	if (
 		!helper ||
-		param?.type !== 'ObjectPattern' ||
-		!param.properties.some(
-			(property) =>
-				property.type === 'Property' &&
-				!property.computed &&
-				get_static_name(property.key) === props_name,
-		) ||
-		!reads_props_children(helper.body, props_name)
+		helper.params[0]?.type !== 'ObjectPattern' ||
+		!passes_binding(node, props_name) ||
+		!catch_helper_reads_children(helper, props_name, state.catch_helpers, state.seen_helpers)
 	) {
 		return null;
 	}
+	state.rewrites.count += 1;
+	// Only finding out whether the helper reads them.
+	if (!state.catch_helper_children) return null;
 
 	const slots_name = state.slots_id.name;
 	const children_name = slots_name.replace(/_slots$/, '_children');
-	state.rewrites.count += 1;
-	state.catch_helper_children.set(name.name, { props_name, slots_name, children_name });
-	const read = b.member(b.id(props_name), 'children');
+	let entries = state.catch_helper_children.get(name.name);
+	if (!entries) state.catch_helper_children.set(name.name, (entries = new Map()));
+	entries.set(slots_name, { props_name, slots_name, children_name });
+	if (passes_binding(node, slots_name)) return null;
 	return {
 		...node,
 		openingElement: {
@@ -1913,44 +1929,111 @@ function pass_children_to_catch_helper(node, state) {
 					b.jsx_id(slots_name),
 					to_jsx_expression_container(clone_identifier(state.slots_id)),
 				),
-				b.jsx_attribute(b.jsx_id(children_name), to_jsx_expression_container(read)),
+				b.jsx_attribute(
+					b.jsx_id(children_name),
+					to_jsx_expression_container(b.member(b.id(props_name), 'children')),
+				),
 			]),
 		},
 	};
 }
 
 /**
- * Whether `node` reads `<props_name>.children` anywhere, also where an inner
- * scope declares the name again: then the helper rewrites nothing, and the
- * two props it was passed go unused.
+ * Whether the helper `element` gets the binding `name` under its own name,
+ * as an attribute or in the spread of names vue-jsx-vapor would change
+ * (`spread_modifier_names`). A `@for` row's lowering can pass another value
+ * under the same name, which isn't the component's.
  *
- * @param {AST.Node} node
- * @param {string} props_name
+ * @param {ESTreeJSX.JSXElement} element
+ * @param {string} name
  * @returns {boolean}
  */
-function reads_props_children(node, props_name) {
-	let found = false;
-	walk(node, null, {
-		MemberExpression(member, { next }) {
-			if (
-				member.object.type === 'Identifier' &&
-				member.object.name === props_name &&
-				(member.computed
-					? member.property.type === 'Literal' && member.property.value === 'children'
-					: member.property.type === 'Identifier' && member.property.name === 'children')
-			) {
-				found = true;
-			}
-			next();
-		},
+function passes_binding(element, name) {
+	return element.openingElement.attributes.some((attribute) => {
+		if (attribute.type === 'JSXAttribute') {
+			return (
+				attribute.name.type === 'JSXIdentifier' &&
+				attribute.name.name === name &&
+				attribute.value?.type === 'JSXExpressionContainer' &&
+				attribute.value.expression.type === 'Identifier' &&
+				attribute.value.expression.name === name
+			);
+		}
+		const argument = /** @type {AST.Expression} */ (attribute.argument);
+		return (
+			argument.type === 'ObjectExpression' &&
+			!!argument.metadata?.vue_modifier_spread &&
+			argument.properties.some(
+				(property) =>
+					property.type === 'Property' &&
+					!property.computed &&
+					get_static_name(property.key) === name &&
+					property.value.type === 'Identifier' &&
+					property.value.name === name,
+			)
+		);
 	});
-	return found;
+}
+
+/**
+ * Whether the `@catch` helper `helper` reads the children of the component
+ * whose props it gets as `props_name`, where its scope doesn't declare the
+ * name again, also through a helper it renders.
+ *
+ * @param {AST.FunctionExpression} helper
+ * @param {string} props_name
+ * @param {Map<string, AST.FunctionExpression>} helpers
+ * @param {Set<AST.FunctionExpression>} [seen]
+ * @returns {boolean}
+ */
+function catch_helper_reads_children(helper, props_name, helpers, seen = new Set()) {
+	if (seen.has(helper)) return false;
+	seen.add(helper);
+	try {
+		/** @type {ChildrenReadState} */
+		const state = {
+			...children_read_state(props_name, '_', '_'),
+			catch_helpers: helpers,
+			seen_helpers: seen,
+		};
+		rewrite_children_reads(/** @type {AST.Node} */ (helper.body), state);
+		return state.rewrites.count > 0;
+	} finally {
+		seen.delete(helper);
+	}
+}
+
+/**
+ * The state that reads the children of a component, whose props a `@catch`
+ * helper gets as `props_name`, through the slots and `children` prop the
+ * component passes it.
+ *
+ * @param {string} props_name
+ * @param {string} slots_name
+ * @param {string} children_name
+ * @returns {ChildrenReadState}
+ */
+function children_read_state(props_name, slots_name, children_name) {
+	return {
+		props_name,
+		children_names: new Set(),
+		children_defaults: new Map(),
+		shadowed_names: new Set(),
+		slots_id: create_generated_identifier(slots_name),
+		children_prop_id: create_generated_identifier(children_name),
+		catch_helpers: null,
+		catch_helper_children: null,
+		seen_helpers: undefined,
+		rewrites: { count: 0 },
+	};
 }
 
 /**
  * Gives each `@catch` helper that a component passes its children to (see
  * `pass_children_to_catch_helper`) the two props, and reads its children as
- * the component does: `_$_Card_slots.default?.() ?? _$_Card_children`.
+ * the component does: `_$_Card_slots.default?.() ?? _$_Card_children`. A
+ * helper that such a helper passes them on to can come earlier in the
+ * module: it gets them in the next round.
  *
  * @param {AST.Program} program
  * @param {TransformContext} ctx
@@ -1958,39 +2041,77 @@ function reads_props_children(node, props_name) {
  */
 function read_catch_helper_children(program, ctx) {
 	const found = catch_helper_children.get(ctx);
-	if (!found?.size) return;
-	const walked = walk(/** @type {AST.Node} */ (program), null, {
-		FunctionExpression(node, { next }) {
-			const entry = node.metadata?.vue_catch_helper && node.id ? found.get(node.id.name) : null;
-			const param = node.params[0];
-			if (!entry || param?.type !== 'ObjectPattern') return next();
-			/** @type {ChildrenReadState} */
-			const state = {
-				props_name: entry.props_name,
-				children_names: new Set(),
-				children_defaults: new Map(),
-				shadowed_names: new Set(),
-				slots_id: create_generated_identifier(entry.slots_name),
-				children_prop_id: create_generated_identifier(entry.children_name),
-				catch_helpers: null,
-				catch_helper_children: null,
-				rewrites: { count: 0 },
-			};
-			const body = /** @type {AST.BlockStatement} */ (rewrite_children_reads(node.body, state));
-			const added = [entry.slots_name, entry.children_name].map((name) =>
-				b.assignment_prop(b.id(name), b.id(name), false, true),
-			);
-			return /** @type {AST.Node} */ ({
-				...node,
-				params: [
-					{ ...param, properties: [...param.properties, ...added] },
-					...node.params.slice(1),
-				],
-				body,
-			});
-		},
-	});
-	program.body = /** @type {AST.Program} */ (walked).body;
+	const helpers = catch_helpers.get(ctx);
+	if (!found?.size || !helpers) return;
+	/** @type {Set<string>} */
+	const done = new Set();
+	for (;;) {
+		const before = done.size;
+		const walked = walk(/** @type {AST.Node} */ (program), null, {
+			FunctionExpression(node, { next }) {
+				// The helpers declared inside it first.
+				const fn = /** @type {AST.FunctionExpression} */ (next() ?? node);
+				const entries = fn.metadata?.vue_catch_helper && fn.id ? found.get(fn.id.name) : null;
+				let result = fn;
+				for (const entry of entries?.values() ?? []) {
+					const key = fn.id?.name + ' ' + entry.slots_name;
+					if (done.has(key)) continue;
+					done.add(key);
+					result = read_children_in_catch_helper(result, entry, helpers, found);
+				}
+				return result === node ? undefined : result;
+			},
+		});
+		program.body = /** @type {AST.Program} */ (walked).body;
+		if (done.size === before) return;
+	}
+}
+
+/**
+ * `fn`, a `@catch` helper, with the props `entry` names added and its
+ * children read through them.
+ *
+ * @param {AST.FunctionExpression} fn
+ * @param {CatchHelperChildren} entry
+ * @param {Map<string, AST.FunctionExpression>} helpers
+ * @param {Map<string, Map<string, CatchHelperChildren>>} found
+ * @returns {AST.FunctionExpression}
+ */
+function read_children_in_catch_helper(fn, entry, helpers, found) {
+	const param = fn.params[0];
+	if (param?.type !== 'ObjectPattern') return fn;
+	/** @type {ChildrenReadState} */
+	const state = {
+		...children_read_state(entry.props_name, entry.slots_name, entry.children_name),
+		catch_helpers: helpers,
+		catch_helper_children: found,
+	};
+	const body = /** @type {AST.BlockStatement} */ (
+		rewrite_children_reads(/** @type {AST.Node} */ (fn.body), state)
+	);
+	const names = [entry.slots_name, entry.children_name];
+	const properties = [
+		...param.properties,
+		...names.map((name) => b.assignment_prop(b.id(name), b.id(name), false, true)),
+	];
+	// A helper declared inside another function names the type of its props.
+	const annotation = param.typeAnnotation?.typeAnnotation;
+	const typeAnnotation =
+		annotation?.type === 'TSTypeLiteral'
+			? b.ts_type_annotation(
+					b.ts_type_literal([
+						...annotation.members,
+						...names.map((name) =>
+							b.ts_property_signature(b.id(name), b.ts_type_annotation(b.ts_keyword_type('any'))),
+						),
+					]),
+				)
+			: param.typeAnnotation;
+	return {
+		...fn,
+		params: [{ ...param, properties, typeAnnotation }, ...fn.params.slice(1)],
+		body,
+	};
 }
 
 /**
@@ -2002,7 +2123,8 @@ function read_catch_helper_children(program, ctx) {
  *   slots_id: AST.Identifier,
  *   children_prop_id: AST.Identifier | null,
  *   catch_helpers: Map<string, AST.FunctionExpression> | null,
- *   catch_helper_children: Map<string, CatchHelperChildren> | null,
+ *   catch_helper_children: Map<string, Map<string, CatchHelperChildren>> | null,
+ *   seen_helpers?: Set<AST.FunctionExpression>,
  *   rewrites: { count: number },
  * }} ChildrenReadState
  */
