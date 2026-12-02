@@ -1928,6 +1928,37 @@ function collect_prop_reads(node, state) {
 				!state.reads.has(key)
 			) {
 				state.reads.set(key, member.computed);
+			} else if (!state.shadowed_names.has(state.props_name)) {
+				// A read the props macro doesn't see, `(props as any)['data-tone']` or
+				// `` props[`data-tone`] ``: what it names isn't declared, but a name
+				// Vue would camelize still keeps its camelized name undeclared
+				// (`prop_declaration_reads`).
+				let object = /** @type {AST.Node} */ (member.object);
+				while (
+					TS_EXPRESSION_WRAPPERS.has(object.type) ||
+					object.type === 'ParenthesizedExpression'
+				) {
+					object = /** @type {AST.Node} */ (
+						/** @type {{ expression: AST.Node }} */ (object).expression
+					);
+				}
+				const property = /** @type {AST.Node} */ (member.property);
+				const name =
+					key ??
+					(member.computed &&
+					property.type === 'TemplateLiteral' &&
+					property.expressions.length === 0
+						? property.quasis[0].value.cooked
+						: null);
+				if (
+					typeof name === 'string' &&
+					!IDENTIFIER_NAME.test(name) &&
+					object.type === 'Identifier' &&
+					object.name === state.props_name &&
+					!state.reads.has(name)
+				) {
+					state.reads.set(name, true);
+				}
 			}
 			next();
 		},

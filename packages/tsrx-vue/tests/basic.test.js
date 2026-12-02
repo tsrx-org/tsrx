@@ -3507,6 +3507,13 @@ export function Card(${params}: any) @{
 					}
 				</div>
 			}
+			export function Wrapped(props: any) @{
+				<div>
+					@try { <b>{boom()}</b> } @pending { <i /> } @catch (e) {
+						<p>{props.dataTone}{(props as any)['data-tone']}{props[\`aria-label\`]}{props.ariaLabel}</p>
+					}
+				</div>
+			}
 			export function Typed(props: { id: 'target' }) @{
 				<div>
 					@try { <b>{'ok'}</b> } @pending { <i /> } @catch (e) {
