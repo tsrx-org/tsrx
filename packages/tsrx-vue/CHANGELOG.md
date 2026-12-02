@@ -1,5 +1,130 @@
 # @tsrx/vue
 
+## 0.6.0
+
+### Minor Changes
+
+- [#1575](https://github.com/tsrx-org/tsrx/pull/1575)
+  [`6fa84c3`](https://github.com/tsrx-org/tsrx/commit/6fa84c3385702c42f00e38b5ee291cfd08d0df30)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target, a
+  prop that only a `@catch` body beside `@pending` reads is now a declared prop,
+  as it is when the same body has no `@pending`. It no longer falls through to the
+  component's root element as an attribute (`<Card label="L" />` put `label="L"`
+  on the root). vue-jsx-vapor declares the props a component reads in its own
+  body, and that `@catch` body renders through a helper component. The component
+  now reads each such prop once in its setup (`props.label;`), as the same body
+  without `@pending` would have read it inline, so it is declared; the read runs
+  untracked and doesn't render anything again. A prop whose name has a `-`
+  (`props['data-tone']`) is left as an attribute, which the body still reads,
+  since Vue would camelize a declared one; so is its camelized name
+  (`props.dataTone`) when the body reads both. The names Vue reserves (`key`,
+  `ref`), names starting with `$`, Vue's own `__v_` flags and the names every
+  object has (`props.hasOwnProperty('label')`) stay undeclared, as before. Reads
+  inside a type don't count, and `<props.Tag />` does.
+
+  Migration: such a prop no longer reaches the component's root element or
+  `useAttrs()`. If the root, or an element given `{...attrs}`, relied on it, as
+  `class`, `style` or an attribute the component forwards can, pass it explicitly:
+  `class={props.class}`, `placeholder={props.placeholder}`.
+
+- [#1574](https://github.com/tsrx-org/tsrx/pull/1574)
+  [`ce054fe`](https://github.com/tsrx-org/tsrx/commit/ce054feadcd9e9e2f562c7d220bdeb1fcf4cd63b)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target, a
+  component that is a `@try` or `@catch` body's whole output now updates its props
+  in place, as it does anywhere else. The boundary read that component's props as
+  it rendered, so any change of a prop rendered the body again: the component
+  mounted again, its setup ran again and its state (its `ref`s, its children's
+  state) started over. Now a prop change alone keeps the component and its state,
+  on a client-only mount and after hydration, as a component inside an element in
+  the body already did. A body whose own statements read the changing value still
+  renders again as a whole. An error a `@try` body's component throws as it
+  renders still shows the `@catch`. A prop's expression that throws is now handled
+  as a throw from the body's other expressions is.
+
+  Migration: the component's setup no longer runs again when only a prop changes,
+  in a `@try` body or a `@catch` body. So a value its setup works out from a prop
+  (`const label = props.name + '!'`) keeps the value it had when the component
+  mounted, as it would anywhere else: read the prop where the component renders,
+  or in a `computed`. And a component whose setup throws because of a prop's value
+  no longer reaches the `@catch` when that prop changes later; it still does when
+  the value is already there as it first renders. Throw where the prop is read as
+  the component renders, or in a `computed` it renders, instead:
+
+  ```tsrx
+  // Before: the setup throws. It reached the @catch on a later change only
+  // because the component mounted again; now its setup runs once.
+  function Card(props: { failed: boolean }) @{
+    if (props.failed) throw new Error('failed');
+    <p>{'ok'}</p>
+  }
+
+  // After: `okOrThrow` runs each time the component renders `failed`.
+  function okOrThrow(failed: boolean): string {
+    if (failed) throw new Error('failed');
+    return 'ok';
+  }
+  function Card(props: { failed: boolean }) @{
+    <p>{okOrThrow(props.failed)}</p>
+  }
+  ```
+
+### Patch Changes
+
+- [#1572](https://github.com/tsrx-org/tsrx/pull/1572)
+  [`74d9454`](https://github.com/tsrx-org/tsrx/commit/74d94543d5cb5b79c40d7ebd657602a1febf8f20)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target, a
+  `@catch` body of a `@try` that also has `@pending` now renders the component's
+  nested children. That body renders through a helper component, which gets the
+  bindings it reads as props, and `{props.children}` there read the props, not the
+  default slot vue-jsx-vapor passes nested children in: it rendered nothing. A
+  `children` prop read only there also fell through to the component's root
+  element as an attribute. The component now passes the helper its slots and its
+  `children` prop, and the helper reads them as the component does, also when it
+  renders another such helper.
+
+  A binding that body reads whose name has a `_` after its leading underscores, or
+  is only underscores (`my_value`, `_`), now reaches it: vue-jsx-vapor read the
+  `_` as the start of modifiers and passed `my_value` as `my`. A binding named
+  `key`, `ref`, `$x` or `__proto__` still doesn't, and a prop other than
+  `children` read only in that body still falls through to the root element.
+
+  In a component's own body too, `props.children` as the target of a destructuring
+  assignment (`[props.children] = list`), behind a type assertion
+  (`(props.children as any) = value`) or of `delete props?.children` is now left
+  as written; it was rewritten as a read, which isn't a valid target. And a
+  component inside another of the same name no longer hides the outer one's nested
+  children from a read of them inside it: each takes its own name for its slots.
+
+- [#1571](https://github.com/tsrx-org/tsrx/pull/1571)
+  [`32c6dac`](https://github.com/tsrx-org/tsrx/commit/32c6dac87120895e0e8a9e6b78fc7e16154ab876)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target, a
+  `@try` with `@pending` and no `@catch` among an element's children now renders
+  its `Suspense` as a child component, as a `@try` with `@catch` renders its
+  boundary, rather than as an expression child. vue-jsx-vapor renders an
+  expression child through a text placeholder, which can't hydrate a component: a
+  page that server-rendered one stopped with
+  `No current hydration node was found`, and nothing in the component updated
+  afterwards. Among a fragment's children it stays an expression child. Vue's
+  `Suspense` still needs `vaporInteropPlugin` on the app that hydrates.
+
+- [#1570](https://github.com/tsrx-org/tsrx/pull/1570)
+  [`9b1ebb0`](https://github.com/tsrx-org/tsrx/commit/9b1ebb03377108b9ca1d25efe3e6eaef85281591)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target, a
+  host element's child `@switch` in a `@try` body beside `@pending` without
+  `@catch` now renders as `v-if` / `v-else-if` elements with a `computed` that
+  picks the case, as it already did in a `@try` body with `@catch`. That body is
+  `Suspense`'s default slot, which kept the shared lowering, so the case rendered
+  again, components and all, whenever what the `switch` read changed, even when it
+  picked the same case. Now the case stays mounted while it stays picked. As for
+  the other lowered `@switch`es, the element's attribute expressions now run
+  before the `switch` on the client. A body that is only an `@if` or a `@switch`
+  is unchanged.
+- Updated dependencies
+  [[`ee1b914`](https://github.com/tsrx-org/tsrx/commit/ee1b914d770846f3e6f515129a67244926e112ea),
+  [`a0d96ad`](https://github.com/tsrx-org/tsrx/commit/a0d96ad6b4259707e675560a5804794451cb7e4f),
+  [`ce054fe`](https://github.com/tsrx-org/tsrx/commit/ce054feadcd9e9e2f562c7d220bdeb1fcf4cd63b)]:
+  - @tsrx/vue-runtime@0.3.0
+
 ## 0.5.2
 
 ### Patch Changes
