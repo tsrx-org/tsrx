@@ -3418,7 +3418,10 @@ function vue_fragment_names(program) {
  * Whether `element` may be Vue's `Fragment`: `<Fragment>`, a name the module
  * imports it as, `<X.Fragment>`, or the `<__Fragment key>` of a keyed row. A
  * component of that name that isn't Vue's counts too, which only keeps an
- * expression child where it was.
+ * expression child where it was. So does a `<template>` without `v-for` or
+ * `v-slot`: vue-jsx-vapor's server build renders a plain one as an inert
+ * `<template>` element and a `v-if` one as an empty range, which a child
+ * component's hydration then reads past.
  *
  * @param {ESTreeJSX.JSXElement} element
  * @param {Set<string>} fragment_names
@@ -3426,7 +3429,19 @@ function vue_fragment_names(program) {
  */
 function is_fragment_element(element, fragment_names) {
 	const name = element.openingElement.name;
-	if (name.type === 'JSXIdentifier') return fragment_names.has(name.name);
+	if (name.type === 'JSXIdentifier') {
+		if (name.name === 'template') {
+			return !element.openingElement.attributes.some((attribute) => {
+				if (attribute.type !== 'JSXAttribute') return false;
+				const attribute_name =
+					attribute.name.type === 'JSXNamespacedName'
+						? attribute.name.namespace.name
+						: attribute.name.name;
+				return attribute_name === 'v-for' || attribute_name.startsWith('v-slot');
+			});
+		}
+		return fragment_names.has(name.name);
+	}
 	return name.type === 'JSXMemberExpression' && name.property.name === 'Fragment';
 }
 

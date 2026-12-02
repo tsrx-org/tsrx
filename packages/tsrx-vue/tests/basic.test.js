@@ -3029,6 +3029,29 @@ export function Card(${params}: any) @{
 		expect(code).toContain('<Group>{<__Suspense v-slots=');
 	});
 
+	it("keeps a @try with @pending and no @catch among a <template v-if>'s or plain <template>'s children an expression child", () => {
+		for (const attributes of [' v-if={ok}', '']) {
+			const { code } = compile(
+				`function App(props) @{
+					<div>
+						<template${attributes.replace('ok', 'props.ok')}>
+							@try {
+								<Child />
+							} @pending {
+								<p>{'Loading'}</p>
+							}
+							<i />
+						</template>
+						<u />
+					</div>
+				}`,
+				'App.tsrx',
+			);
+
+			expect(code).toContain('{<__Suspense v-slots=');
+		}
+	});
+
 	it("renders a @try with @pending and no @catch among a <template v-for>'s children as a child element", () => {
 		const { code } = compile(
 			`function App() @{
