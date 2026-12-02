@@ -3914,6 +3914,9 @@ function lower_scope_switches(element, transform_context) {
 			? { ...element, openingElement: { ...element.openingElement, attributes } }
 			: element;
 	}
+	if (name.name === SUSPENSE_INTERNAL_NAME) {
+		return lower_suspense_switches(element, transform_context);
+	}
 	if (name.name === ERROR_BOUNDARY_INTERNAL_NAME || name.name === PENDING_BODY_INTERNAL_NAME) {
 		return lower_boundary_switches(
 			element,
@@ -3964,28 +3967,99 @@ function lower_boundary_switches(element, names, transform_context) {
 		) {
 			return attribute;
 		}
-		const fn = /** @type {AST.Expression} */ (attribute.value.expression);
-		if (fn.type !== 'ArrowFunctionExpression' && fn.type !== 'FunctionExpression') {
-			return attribute;
-		}
-		const body = /** @type {AST.Expression | AST.BlockStatement} */ (fn.body);
-		const inner =
-			body.type === 'CallExpression' &&
-			body.arguments.length === 0 &&
-			body.callee.type === 'ArrowFunctionExpression' &&
-			!body.callee.async &&
-			body.callee.params.length === 0 &&
-			body.callee.body.type === 'BlockStatement'
-				? body.callee.body
-				: null;
-		const lowered = lower_setup_switches(
-			inner
-				? /** @type {AST.ArrowFunctionExpression} */ ({ ...fn, expression: false, body: inner })
-				: fn,
+		const lowered = lower_body_switches(
+			/** @type {AST.Expression} */ (attribute.value.expression),
 			transform_context,
 		);
 		return lowered
 			? { ...attribute, value: to_jsx_expression_container(lowered, attribute.value) }
+			: attribute;
+	});
+	return attributes.some(
+		(attribute, index) => attribute !== element.openingElement.attributes[index],
+	)
+		? { ...element, openingElement: { ...element.openingElement, attributes } }
+		: element;
+}
+
+/**
+ * `fn`, a function that renders a body, with the `@switch`es it returns
+ * lowered (`lower_setup_switches`), or `null` when it has none. A body is
+ * `() => (() => { …; return <p /> })()`; the inner function's statements
+ * become the outer's, where the `computed`s are declared.
+ *
+ * @param {AST.Expression} fn
+ * @param {TransformContext} transform_context
+ * @returns {AST.FunctionExpression | AST.ArrowFunctionExpression | null}
+ */
+function lower_body_switches(fn, transform_context) {
+	if (fn.type !== 'ArrowFunctionExpression' && fn.type !== 'FunctionExpression') {
+		return null;
+	}
+	const body = /** @type {AST.Expression | AST.BlockStatement} */ (fn.body);
+	const inner =
+		body.type === 'CallExpression' &&
+		body.arguments.length === 0 &&
+		body.callee.type === 'ArrowFunctionExpression' &&
+		!body.callee.async &&
+		body.callee.params.length === 0 &&
+		body.callee.body.type === 'BlockStatement'
+			? body.callee.body
+			: null;
+	return lower_setup_switches(
+		inner
+			? /** @type {AST.ArrowFunctionExpression} */ ({ ...fn, expression: false, body: inner })
+			: fn,
+		transform_context,
+	);
+}
+
+/**
+ * `element`, the `Suspense` of a `@try` with `@pending`, with the `@switch`es
+ * that its `default` slot returns lowered (`lower_body_switches`). Without a
+ * `@catch`, that slot renders the `@try` body itself; `Suspense` calls it each
+ * time it renders the body, so a `computed` declared in it lives as long as
+ * that render. With a `@catch`, the slot renders a `TsrxErrorBoundary`, whose
+ * `content` is lowered as that element.
+ *
+ * @param {ESTreeJSX.JSXElement} element
+ * @param {TransformContext} transform_context
+ * @returns {ESTreeJSX.JSXElement}
+ */
+function lower_suspense_switches(element, transform_context) {
+	const attributes = element.openingElement.attributes.map((attribute) => {
+		if (
+			attribute.type !== 'JSXAttribute' ||
+			attribute.name.type !== 'JSXIdentifier' ||
+			attribute.name.name !== 'v-slots' ||
+			attribute.value?.type !== 'JSXExpressionContainer' ||
+			attribute.value.expression.type !== 'ObjectExpression'
+		) {
+			return attribute;
+		}
+		const slots = attribute.value.expression;
+		let changed = false;
+		const properties = slots.properties.map((property) => {
+			if (
+				property.type !== 'Property' ||
+				property.computed ||
+				get_static_name(property.key) !== 'default'
+			) {
+				return property;
+			}
+			const lowered = lower_body_switches(
+				/** @type {AST.Expression} */ (property.value),
+				transform_context,
+			);
+			if (!lowered) return property;
+			changed = true;
+			return { ...property, value: lowered };
+		});
+		return changed
+			? {
+					...attribute,
+					value: to_jsx_expression_container({ ...slots, properties }, attribute.value),
+				}
 			: attribute;
 	});
 	return attributes.some(

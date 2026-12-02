@@ -589,6 +589,32 @@ function PendingIfThrowsApp(props: { promise: Loader }) @{
 	}
 }
 
+const body_case = ref(1);
+
+function BodyCounter() @{
+	const count = ref(0);
+	<button class="count" onClick={() => count.value++}>
+		{'count ' + count.value}
+	</button>
+}
+
+function BodySwitchApp() @{
+	@try {
+		<p>
+			@switch (body_case.value) {
+				@case 1: {
+					<i>{'one'}</i>
+				}
+				@default: {
+					<BodyCounter />
+				}
+			}
+		</p>
+	} @pending {
+		<s>{'wait'}</s>
+	}
+}
+
 function row_texts() {
 	return Array.from(
 		container.querySelectorAll('li'),
@@ -967,5 +993,32 @@ describe('tsrx-vue @pending', () => {
 		pending_on.value = true;
 		await flush();
 		expect(html()).toBe('<p class="caught">pending boom</p>');
+	});
+});
+
+describe('tsrx-vue @try body beside @pending, without @catch', () => {
+	// `Suspense` calls the body once, as its default slot.
+	it("keeps an element @switch's case mounted while it stays picked", async () => {
+		body_case.value = 1;
+		await render(BodySwitchApp);
+		expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe('<p><i>one</i></p>');
+
+		body_case.value = 2;
+		await flush();
+		(container.querySelector('.count') as HTMLElement).click();
+		await flush();
+		expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe(
+			'<p><button class="count">count 1</button></p>',
+		);
+
+		body_case.value = 3;
+		await flush();
+		expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe(
+			'<p><button class="count">count 1</button></p>',
+		);
+
+		body_case.value = 1;
+		await flush();
+		expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe('<p><i>one</i></p>');
 	});
 });
