@@ -1763,6 +1763,57 @@ function Card(props: { on: boolean; name: string }) @{
 }
 ```
 
+A `@try` body that has a `@catch`, and that `@catch` body, render as the error
+boundary component, not as your component; a `@catch` body beside `@pending`
+renders as a component of its own. (A `@try` with `@pending` and no `@catch`
+renders in a `Suspense` slot instead.) So the owner calls in such a body act for
+that component:
+
+- `useAttrs()` and `useSlots()` return its attrs and slots, not your
+  component's.
+- `inject()` also sees what your component itself provided.
+- `provide()` and lifecycle hooks register on it. Without `@pending`, the `@try`
+  and `@catch` bodies share it, so what one provides reaches the components the
+  other renders (the `@catch` body's after a `reset`). An `onMounted` registered
+  after the component it registers on has mounted, as when the body renders
+  again, never runs.
+- On the server, a `@try` body, and a `@catch` body without `@pending`, render
+  in a functional component, where `provide()` and lifecycle hooks warn and do
+  nothing.
+
+Read attrs, slots and injections in your component's setup and use what they
+return in the body; register providers and lifecycle hooks in setup too:
+
+```tsx
+// Renders "Ann none" for <Card name="Ann" tone="warm" />: useAttrs() in the
+// body returns the boundary's attrs.
+function Card(props: { name: string }) @{
+  <section>
+    @try {
+      const tone = String(useAttrs().tone ?? 'none');
+      <h2>{props.name + ' ' + tone}</h2>
+    } @catch (error) {
+      <p>{'failed'}</p>
+    }
+  </section>
+}
+```
+
+```tsx
+// Renders "Ann warm" for <Card name="Ann" tone="warm" />.
+function Card(props: { name: string }) @{
+  const attrs = useAttrs();
+  <section>
+    @try {
+      const tone = String(attrs.tone ?? 'none');
+      <h2>{props.name + ' ' + tone}</h2>
+    } @catch (error) {
+      <p>{'failed'}</p>
+    }
+  </section>
+}
+```
+
 ### Octane
 
 Octane compiles TSRX directly to DOM operations without a virtual DOM while
