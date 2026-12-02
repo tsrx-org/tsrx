@@ -3545,9 +3545,10 @@ export function Card(${params}: any) @{
 			'\tprops.étiquette;',
 			'\tprops.count;',
 		]);
-		// Vue's reserved names and `$` names stay attributes (declared, Vue warns
-		// they are reserved), and so do the names every object has (declared,
-		// `hasOwnProperty` would be an own `undefined`).
+		// Vue's reserved names and `$` names stay undeclared (declared, Vue warns
+		// they are reserved), and so do Vue's own flags (Vapor answers `true`)
+		// and the names every object has (`hasOwnProperty` would be an own
+		// `undefined`).
 		const reserved = compile(
 			`export function Card(props: any) @{
 				<div>
@@ -3556,7 +3557,7 @@ export function Card(${params}: any) @{
 							{String(props.key)}{props.ref}{props.ref_for}{props.ref_key}
 							{props.onVnodeMounted}{props.$x}
 							{String(props.hasOwnProperty('label'))}{props.toString}{props.constructor}
-							{props.__proto__}{props.label}
+							{props.__proto__}{props.__v_isReactive}{props.label}
 						</p>
 					}
 				</div>

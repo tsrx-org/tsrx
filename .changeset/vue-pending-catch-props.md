@@ -12,10 +12,11 @@ a helper component. The component now reads each such prop once in its setup
 inline, so it is declared; the read runs untracked and doesn't render anything
 again. A prop whose name has a `-` (`props['data-tone']`) is left as an
 attribute, which the body still reads, since Vue would camelize a declared one;
-so is its camelized name (`props.dataTone`) when the body reads both. So are
-the names Vue reserves (`key`, `ref`, names starting with `$`) and the ones
-every object has (`props.hasOwnProperty('label')`). Reads inside a type don't count,
-and `<props.Tag />` does.
+so is its camelized name (`props.dataTone`) when the body reads both. The names
+Vue reserves (`key`, `ref`), names starting with `$`, Vue's own `__v_` flags
+and the names every object has (`props.hasOwnProperty('label')`) stay
+undeclared, as before. Reads inside a type don't count, and `<props.Tag />`
+does.
 
 Migration: such a prop no longer reaches the component's root element or
 `useAttrs()`. If the root, or an element given `{...attrs}`, relied on it, as
