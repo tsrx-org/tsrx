@@ -41,12 +41,6 @@ export interface VaporRuntime {
 	 * Vue that no longer exports it leaves boundaries on their old routing.
 	 */
 	nextUid?(): number;
-	/**
-	 * Runs `fn` after the next render flush, or, while `suspense` is pending,
-	 * once it resolves. Optional: without it, a boundary keeps the content it
-	 * dropped inside a pending `Suspense` paused until it renders again.
-	 */
-	queuePostRenderEffect?(fn: () => void, id: number | undefined, suspense: unknown): void;
 }
 
 /** The instance and the effect scope that were current, in that order. */

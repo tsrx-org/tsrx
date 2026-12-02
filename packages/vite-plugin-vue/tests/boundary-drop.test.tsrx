@@ -1,5 +1,6 @@
-import { createVaporApp, onUnmounted, ref, template, watch } from 'vue';
+import { createVaporApp, onScopeDispose, onUnmounted, ref, template, watch } from 'vue';
 import { defineVaporComponent } from 'vue-jsx-vapor';
+import { TsrxErrorBoundary } from '@tsrx/vue/error-boundary';
 
 // What a `@try` body set up before it threw, or before a component in it
 // threw, goes with the body: the @catch shows alone.
@@ -118,6 +119,20 @@ function PendingThrows() @{
 	</div>
 }
 
+// A boundary called as a plain function has no instance of its own: what
+// stopping its dropped body throws is reported from the component around it.
+const PlainCallCleanup = defineVaporComponent(() =>
+	TsrxErrorBoundary({
+		content() {
+			onScopeDispose(() => {
+				throw new Error('plain cleanup');
+			});
+			throw new Error('plain body');
+		},
+		fallback: (error: unknown) => <p class="plain-caught">{String(error)}</p>,
+	}),
+);
+
 describe('tsrx-vue a @try body dropped for its @catch', () => {
 	let handled: string[];
 	let app: ReturnType<typeof createVaporApp> | null;
@@ -187,6 +202,8 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		expect(handled).toEqual([]);
 	});
 
+	// Stopping the body would unmount `Slow`, which the Suspense then never
+	// counts down: the body is paused, and stops when the boundary goes.
 	it('lets a pending Suspense count down a component of the dropped body', async () => {
 		start(PendingThrows);
 		await flush();
@@ -205,12 +222,23 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		await flush();
 		expect(container.querySelector('.caught')?.textContent).toBe('Error: pending sibling');
 		expect(container.querySelector('.slow')).toBeNull();
-		expect(log).toEqual(['slow settled', 'slow unmounted']);
+		expect(log).toEqual(['slow settled']);
 		log.length = 0;
 
 		n.value = 3;
 		await flush();
 		expect(log).toEqual([]);
 		expect(handled).toEqual([]);
+
+		app?.unmount();
+		app = null;
+		expect(log).toEqual(['slow unmounted']);
+	});
+
+	it('reports what stopping the body of a boundary called as a plain function throws', async () => {
+		start(PlainCallCleanup);
+		await flush();
+		expect(container.querySelector('.plain-caught')?.textContent).toBe('Error: plain body');
+		expect(handled).toEqual(['Error: plain cleanup']);
 	});
 });
