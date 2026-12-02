@@ -598,6 +598,35 @@ function uses_node(block, node) {
 }
 
 /**
+ * The first node of `block` that is in a parent node, or null. A component
+ * that is still waiting for its async setup holds the server's nodes in
+ * `pendingBlock`, as Vue reads them.
+ *
+ * @param {VaporBlock | undefined} block
+ * @returns {Node | null}
+ */
+function first_node(block) {
+	if (!block) return null;
+	if (block instanceof Node) return block.parentNode ? block : null;
+	if (Array.isArray(block)) {
+		for (const item of block) {
+			const node = first_node(item);
+			if (node) return node;
+		}
+		return null;
+	}
+	if (vapor.isFragment(block)) {
+		// A teleport's nodes are in its target; its placeholder marks where it
+		// is, as Vue's own `getBlockFirstNode` reads it.
+		const placeholder = /** @type {{ placeholder?: unknown }} */ (block).placeholder;
+		if (placeholder instanceof Node) return placeholder.parentNode ? placeholder : null;
+		return first_node(block.nodes) ?? (block.anchor?.parentNode ? block.anchor : null);
+	}
+	if (vapor.isVaporComponent(block)) return first_node(block.pendingBlock || block.block);
+	return null;
+}
+
+/**
  * @param {VaporRenderedBlock | undefined} current
  * @param {unknown} value
  * @param {Node | undefined} anchor
@@ -614,6 +643,15 @@ function resolve_value(current, value, anchor, owner = null) {
 	if (current) {
 		if (vapor.isFragment(current)) {
 			const old_anchor = current.anchor;
+			// Hydrating adopts the server's nodes and inserts none, so the anchor
+			// of a fragment made around a hydrated block, such as a component
+			// that is the content's root, isn't in the document. Put it just
+			// before the block's first node, outside the range that removing the
+			// block takes away, so what replaces the block goes where it was.
+			if (old_anchor && !old_anchor.parentNode) {
+				const first = first_node(current.nodes);
+				if (first?.isConnected) first.parentNode?.insertBefore(old_anchor, first);
+			}
 			if (old_anchor && old_anchor.parentNode) {
 				const parent = old_anchor.parentNode;
 				dropping_for(owner, () => vapor.remove(current.nodes, parent));
