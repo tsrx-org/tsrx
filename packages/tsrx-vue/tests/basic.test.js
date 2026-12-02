@@ -4539,6 +4539,50 @@ describe("@tsrx/vue an element's @switch", () => {
 		expect(compile_to_volar_mappings(source, 'App.tsrx').code).not.toContain('_$_case');
 	});
 
+	it("leaves the default slot of an authored element named like the compiler's Suspense", () => {
+		const { code, errors } = compile(
+			`import { Widget as __Suspense } from './widget';
+			export function App() @{
+				<__Suspense v-slots={{ default: (kind: string) => (() => {
+					const kind = 'a';
+					return <p>
+						@switch (kind) {
+							@case 'a': {
+								<b>{'a'}</b>
+							}
+						}
+					</p>;
+				})() }} />
+			}`,
+			'App.tsrx',
+		);
+
+		expect(errors).toEqual([]);
+		// Unwrapped, the inner \`const kind\` would redeclare the slot's parameter.
+		expect(code).toContain('default: (kind: string) => (() => {');
+		expect(code).not.toContain('_$_instance_computed');
+
+		// The boundary's own bodies take no parameters; one that does keeps its
+		// inner function.
+		const boundary = compile(
+			`import { Widget as __TsrxErrorBoundary } from './widget';
+			export function App() @{
+				<__TsrxErrorBoundary content={(kind: string) => (() => {
+					const kind = 'a';
+					return <p>
+						@switch (kind) {
+							@case 'a': {
+								<b>{'a'}</b>
+							}
+						}
+					</p>;
+				})()} />
+			}`,
+			'App.tsrx',
+		).code;
+		expect(boundary).toContain('content={(kind: string) => (() => {');
+	});
+
 	it('lowers one in an object-form component setup', () => {
 		const { code } = compile(
 			`import { defineVaporComponent } from 'vue-jsx-vapor';

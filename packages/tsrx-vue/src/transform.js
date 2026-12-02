@@ -3914,7 +3914,11 @@ function lower_scope_switches(element, transform_context) {
 			? { ...element, openingElement: { ...element.openingElement, attributes } }
 			: element;
 	}
-	if (name.name === SUSPENSE_INTERNAL_NAME) {
+	if (
+		name.name === SUSPENSE_INTERNAL_NAME &&
+		/** @type {AST.TSRXJSXElement} */ (/** @type {unknown} */ (element)).metadata
+			?.vapor_pending_fallback !== undefined
+	) {
 		return lower_suspense_switches(element, transform_context);
 	}
 	if (name.name === ERROR_BOUNDARY_INTERNAL_NAME || name.name === PENDING_BODY_INTERNAL_NAME) {
@@ -3998,6 +4002,7 @@ function lower_body_switches(fn, transform_context) {
 	}
 	const body = /** @type {AST.Expression | AST.BlockStatement} */ (fn.body);
 	const inner =
+		fn.params.length === 0 &&
 		body.type === 'CallExpression' &&
 		body.arguments.length === 0 &&
 		body.callee.type === 'ArrowFunctionExpression' &&

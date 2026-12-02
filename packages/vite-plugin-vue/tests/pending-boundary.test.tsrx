@@ -591,7 +591,10 @@ function PendingIfThrowsApp(props: { promise: Loader }) @{
 
 const body_case = ref(1);
 
+let body_counter_setups = 0;
+
 function BodyCounter() @{
+	body_counter_setups++;
 	const count = ref(0);
 	<button class="count" onClick={() => count.value++}>
 		{'count ' + count.value}
@@ -1043,16 +1046,21 @@ describe('tsrx-vue @try body beside @pending, without @catch', () => {
 
 	it('keeps the case it picks while the body suspends, and after it resolves', async () => {
 		body_case.value = 2;
+		body_counter_setups = 0;
 		const { promise, resolve } = deferred();
 		await render(BodySwitchSuspendsApp, { promise });
 		expect(html()).toBe('<s>wait</s>');
+		const setups_while_pending = body_counter_setups;
 
 		body_case.value = 3;
 		await flush();
 		expect(html()).toBe('<s>wait</s>');
+		// A same-case change while the body suspends doesn't set the case up again.
+		expect(body_counter_setups).toBe(setups_while_pending);
 
 		resolve(Resolved);
 		await flush();
+		expect(body_counter_setups).toBe(1);
 		(container.querySelector('.count') as HTMLElement).click();
 		await flush();
 		body_case.value = 4;
@@ -1060,6 +1068,7 @@ describe('tsrx-vue @try body beside @pending, without @catch', () => {
 		expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe(
 			'<p><p class="resolved">loaded</p><button class="count">count 1</button></p>',
 		);
+		expect(body_counter_setups).toBe(1);
 
 		body_case.value = 1;
 		await flush();
