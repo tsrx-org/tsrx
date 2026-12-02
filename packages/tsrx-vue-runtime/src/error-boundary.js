@@ -558,6 +558,10 @@ function first_node(block) {
 		return null;
 	}
 	if (vapor.isFragment(block)) {
+		// A teleport's nodes are in its target; its placeholder marks where it
+		// is, as Vue's own `getBlockFirstNode` reads it.
+		const placeholder = /** @type {{ placeholder?: unknown }} */ (block).placeholder;
+		if (placeholder instanceof Node) return placeholder.parentNode ? placeholder : null;
 		return first_node(block.nodes) ?? (block.anchor?.parentNode ? block.anchor : null);
 	}
 	if (vapor.isVaporComponent(block)) return first_node(block.pendingBlock || block.block);
