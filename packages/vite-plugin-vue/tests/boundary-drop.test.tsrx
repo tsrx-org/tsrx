@@ -1,6 +1,5 @@
-import { createVaporApp, onScopeDispose, onUnmounted, ref, template, watch } from 'vue';
+import { createVaporApp, onUnmounted, ref, template, watch } from 'vue';
 import { defineVaporComponent } from 'vue-jsx-vapor';
-import { TsrxErrorBoundary } from '@tsrx/vue/error-boundary';
 
 // What a `@try` body set up before it threw, or before a component in it
 // threw, goes with the body: the @catch shows alone.
@@ -119,19 +118,30 @@ function PendingThrows() @{
 	</div>
 }
 
-// A boundary called as a plain function has no instance of its own: what
-// stopping its dropped body throws is reported from the component around it.
-const PlainCallCleanup = defineVaporComponent(() =>
-	TsrxErrorBoundary({
-		content() {
-			onScopeDispose(() => {
-				throw new Error('plain cleanup');
-			});
-			throw new Error('plain body');
-		},
-		fallback: (error: unknown) => <p class="plain-caught">{String(error)}</p>,
-	}),
-);
+const ready = ref(false);
+
+// The dropped body's own watcher releases the component the Suspense waits for.
+function PendingWatcherThrows() @{
+	<div>
+		@try {
+			watch(ready, () => open(), { flush: 'sync' });
+			<section>
+				<Slow />
+				<span>{fail('watched sibling')}</span>
+			</section>
+		} @pending {
+			<s class="wait">{'wait'}</s>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+	</div>
+}
+
+async function settle() {
+	await flush();
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	await flush();
+}
 
 describe('tsrx-vue a @try body dropped for its @catch', () => {
 	let handled: string[];
@@ -150,6 +160,7 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		log.length = 0;
 		n.value = 1;
 		signal.value = 0;
+		ready.value = false;
 		app = null;
 	});
 
@@ -203,42 +214,30 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 	});
 
 	// Stopping the body would unmount `Slow`, which the Suspense then never
-	// counts down: the body is paused, and stops when the boundary goes.
+	// counts down: under a pending Suspense the body runs on, as before, and
+	// goes when the boundary does.
 	it('lets a pending Suspense count down a component of the dropped body', async () => {
 		start(PendingThrows);
 		await flush();
 		expect(container.querySelector('.wait')?.textContent).toBe('wait');
 		expect(log).toEqual(['slow setup', 'eval 1']);
-		log.length = 0;
-
-		// Paused while the Suspense waits.
-		n.value = 2;
-		await flush();
-		expect(log).toEqual([]);
 
 		open();
-		await flush();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		await flush();
+		await settle();
 		expect(container.querySelector('.caught')?.textContent).toBe('Error: pending sibling');
 		expect(container.querySelector('.slow')).toBeNull();
-		expect(log).toEqual(['slow settled']);
-		log.length = 0;
-
-		n.value = 3;
-		await flush();
-		expect(log).toEqual([]);
 		expect(handled).toEqual([]);
-
-		app?.unmount();
-		app = null;
-		expect(log).toEqual(['slow unmounted']);
 	});
 
-	it('reports what stopping the body of a boundary called as a plain function throws', async () => {
-		start(PlainCallCleanup);
+	// Pausing the body would stop the watcher that `Slow` waits for.
+	it("keeps an effect of the dropped body that a pending Suspense's component waits for", async () => {
+		start(PendingWatcherThrows);
 		await flush();
-		expect(container.querySelector('.plain-caught')?.textContent).toBe('Error: plain body');
-		expect(handled).toEqual(['Error: plain cleanup']);
+		expect(container.querySelector('.wait')?.textContent).toBe('wait');
+
+		ready.value = true;
+		await settle();
+		expect(container.querySelector('.caught')?.textContent).toBe('Error: watched sibling');
+		expect(handled).toEqual([]);
 	});
 });

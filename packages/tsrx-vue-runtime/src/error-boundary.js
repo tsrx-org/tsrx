@@ -769,34 +769,23 @@ export function TsrxErrorBoundary(props, ctx) {
  * fallback until the boundary renders again: a `@switch` in the content went
  * on mounting components into detached DOM as its discriminant changed, and
  * threw again to the app error handler. What stopping it throws goes on, as
- * for any content the fallback replaces; for a boundary called as a plain
- * function, from the component rendering it.
+ * for any content the fallback replaces.
  *
- * Inside a pending `Suspense` the scope is only paused, and stops with the
- * render's scope, as before: stopping unmounts the components the content
- * created, and an async one the `Suspense` counts is then never counted
- * down, which leaves the `Suspense` pending for good. Pausing quiets the
- * content's own effects; its components' own run until then.
+ * Inside a pending `Suspense` it keeps running until the boundary renders
+ * again or goes, as before: stopping it would unmount an async component the
+ * `Suspense` counts, which then never counts it down, and pausing it would
+ * stop an effect that component waits for. A boundary called as a plain
+ * function can't tell which `Suspense` its content renders in (a slot's
+ * owner can be outside it), so it keeps its content the same way.
  *
  * @param {ComponentInternalInstance | null} instance
  * @param {EffectScope} scope
  */
 function drop_content(instance, scope) {
-	const owner = instance ?? vapor.currentInstance;
-	const suspense = /** @type {{ suspense?: SuspenseState | null } | null} */ (owner)?.suspense;
-	if (suspense?.pendingBranch && !suspense.isUnmounted) {
-		scope.pause();
-		return;
-	}
-	if (instance) {
-		dropping_for(instance, () => scope.stop());
-		return;
-	}
-	try {
-		scope.stop();
-	} catch (error) {
-		handleError(error, owner, ErrorCodes.COMPONENT_UPDATE, false);
-	}
+	if (!instance) return;
+	const suspense = /** @type {{ suspense?: SuspenseState | null }} */ (instance).suspense;
+	if (suspense?.pendingBranch && !suspense.isUnmounted) return;
+	dropping_for(instance, () => scope.stop());
 }
 
 /**
