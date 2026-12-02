@@ -615,6 +615,25 @@ function BodySwitchApp() @{
 	}
 }
 
+function BodySwitchSuspendsApp(props: { promise: Loader }) @{
+	const AsyncChild = defineVaporAsyncComponent(() => props.promise);
+	@try {
+		<p>
+			<AsyncChild value="loaded" />
+			@switch (body_case.value) {
+				@case 1: {
+					<i>{'one'}</i>
+				}
+				@default: {
+					<BodyCounter />
+				}
+			}
+		</p>
+	} @pending {
+		<s>{'wait'}</s>
+	}
+}
+
 function row_texts() {
 	return Array.from(
 		container.querySelectorAll('li'),
@@ -1020,5 +1039,32 @@ describe('tsrx-vue @try body beside @pending, without @catch', () => {
 		body_case.value = 1;
 		await flush();
 		expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe('<p><i>one</i></p>');
+	});
+
+	it('keeps the case it picks while the body suspends, and after it resolves', async () => {
+		body_case.value = 2;
+		const { promise, resolve } = deferred();
+		await render(BodySwitchSuspendsApp, { promise });
+		expect(html()).toBe('<s>wait</s>');
+
+		body_case.value = 3;
+		await flush();
+		expect(html()).toBe('<s>wait</s>');
+
+		resolve(Resolved);
+		await flush();
+		(container.querySelector('.count') as HTMLElement).click();
+		await flush();
+		body_case.value = 4;
+		await flush();
+		expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe(
+			'<p><p class="resolved">loaded</p><button class="count">count 1</button></p>',
+		);
+
+		body_case.value = 1;
+		await flush();
+		expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe(
+			'<p><p class="resolved">loaded</p><i>one</i></p>',
+		);
 	});
 });
