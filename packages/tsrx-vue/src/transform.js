@@ -3855,21 +3855,32 @@ function render_element_ifs_as_directives(program, transform_context) {
  * component: Vue stops with "No current hydration node was found", and the
  * body no longer updates. A child component hydrates.
  *
+ * The same goes for the `Suspense` a `@try` with `@pending` and no `@catch`
+ * renders on its own, among an element's children only: vue-jsx-vapor's
+ * client build flattens a fragment (`<>`, or Vue's `Fragment`, as a keyed
+ * row renders) into its parent while its server build keeps the fragment's
+ * `<!--[-->` range, so a component there hydrates but the fragment's later
+ * siblings are removed (as for a boundary), where the expression child keeps
+ * them, frozen. Only a `Suspense` this compiler made moves, not an authored
+ * component of that name.
+ *
  * @param {AST.Program} program
  */
 function place_boundaries_as_children(program) {
 	/**
 	 * @param {ESTreeJSX.JSXElement['children']} children
+	 * @param {boolean} in_element
 	 * @returns {ESTreeJSX.JSXElement['children'] | null}
 	 */
-	const place = (children) => {
+	const place = (children, in_element) => {
 		let changed = false;
 		const placed = children.map((child) => {
 			if (
 				child.type === 'JSXExpressionContainer' &&
 				child.expression.type === 'JSXElement' &&
 				child.expression.openingElement.name.type === 'JSXIdentifier' &&
-				child.expression.openingElement.name.name === ERROR_BOUNDARY_INTERNAL_NAME
+				(child.expression.openingElement.name.name === ERROR_BOUNDARY_INTERNAL_NAME ||
+					(in_element && is_generated_suspense(child.expression)))
 			) {
 				changed = true;
 				return /** @type {ESTreeJSX.JSXElement} */ (child.expression);
@@ -3878,13 +3889,14 @@ function place_boundaries_as_children(program) {
 		});
 		return changed ? placed : null;
 	};
+	const fragment_names = vue_fragment_names(program);
 	const walked = /** @type {AST.Program} */ (
 		walk(/** @type {AST.Node} */ (program), null, {
 			JSXElement(node, { next }) {
 				const element = /** @type {ESTreeJSX.JSXElement} */ (
 					/** @type {unknown} */ (next() ?? node)
 				);
-				const children = place(element.children);
+				const children = place(element.children, !is_fragment_element(element, fragment_names));
 				return children
 					? /** @type {AST.Node} */ (/** @type {unknown} */ ({ ...element, children }))
 					: undefined;
@@ -3893,7 +3905,7 @@ function place_boundaries_as_children(program) {
 				const fragment = /** @type {ESTreeJSX.JSXFragment} */ (
 					/** @type {unknown} */ (next() ?? node)
 				);
-				const children = place(fragment.children);
+				const children = place(fragment.children, false);
 				return children
 					? /** @type {AST.Node} */ (/** @type {unknown} */ ({ ...fragment, children }))
 					: undefined;
@@ -3901,6 +3913,81 @@ function place_boundaries_as_children(program) {
 		})
 	);
 	program.body = walked.body;
+}
+
+/**
+ * The local names the module binds to Vue's `Fragment` (`import { Fragment as
+ * Group } from 'vue'`), besides `Fragment` itself.
+ *
+ * @param {AST.Program} program
+ * @returns {Set<string>}
+ */
+function vue_fragment_names(program) {
+	/** @type {Set<string>} */
+	const names = new Set(['Fragment', FRAGMENT_INTERNAL_NAME]);
+	for (const node of program.body) {
+		if (node.type !== 'ImportDeclaration' || node.source.value !== 'vue') continue;
+		for (const specifier of node.specifiers) {
+			if (specifier.type === 'ImportSpecifier' && imported_name(specifier) === 'Fragment') {
+				names.add(specifier.local.name);
+			}
+		}
+	}
+	return names;
+}
+
+/**
+ * Whether `element` may be Vue's `Fragment`: `<Fragment>`, a name the module
+ * imports it as, `<X.Fragment>`, or the `<__Fragment key>` of a keyed row. A
+ * component of that name that isn't Vue's counts too, which only keeps an
+ * expression child where it was. So does a `<template>` with `v-if`,
+ * `v-else-if` or `v-else`, or without `v-for` or `v-slot`: vue-jsx-vapor's
+ * server build renders a plain one as an inert `<template>` element and a
+ * conditional one as an empty range, which a child component's hydration
+ * then reads past.
+ *
+ * @param {ESTreeJSX.JSXElement} element
+ * @param {Set<string>} fragment_names
+ * @returns {boolean}
+ */
+function is_fragment_element(element, fragment_names) {
+	const name = element.openingElement.name;
+	if (name.type === 'JSXIdentifier') {
+		if (name.name === 'template') {
+			/** @type {string[]} */
+			const names = [];
+			for (const attribute of element.openingElement.attributes) {
+				if (attribute.type !== 'JSXAttribute') continue;
+				names.push(
+					attribute.name.type === 'JSXNamespacedName'
+						? attribute.name.namespace.name
+						: attribute.name.name,
+				);
+			}
+			if (names.some((name) => name === 'v-if' || name === 'v-else-if' || name === 'v-else')) {
+				return true;
+			}
+			return !names.some((name) => name === 'v-for' || name === 'v-slot');
+		}
+		return fragment_names.has(name.name);
+	}
+	return name.type === 'JSXMemberExpression' && name.property.name === 'Fragment';
+}
+
+/**
+ * Whether `element` is the `Suspense` a `@try` with `@pending` renders
+ * (`create_vapor_pending_boundary_from_default_slot` marks it).
+ *
+ * @param {ESTreeJSX.JSXElement | AST.TSRXJSXElement} element
+ * @returns {boolean}
+ */
+function is_generated_suspense(element) {
+	const name = element.openingElement.name;
+	return (
+		name.type === 'JSXIdentifier' &&
+		name.name === SUSPENSE_INTERNAL_NAME &&
+		/** @type {AST.TSRXJSXElement} */ (element).metadata?.vapor_pending_fallback !== undefined
+	);
 }
 
 /**

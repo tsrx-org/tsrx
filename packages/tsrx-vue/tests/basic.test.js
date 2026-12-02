@@ -2947,6 +2947,152 @@ export function Card(${params}: any) @{
 		expect(code).not.toContain('{<__TsrxErrorBoundary');
 	});
 
+	it('renders a @try with @pending and no @catch inside element children as a child element', () => {
+		const { code } = compile(
+			`function App() @{
+				<div class="wrap">
+					{'before'}
+					@try {
+						<Child />
+					} @pending {
+						<p>{'Loading'}</p>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// Like a boundary: an expression child doesn't hydrate a component.
+		expect(code).toContain("{'before'}<__Suspense v-slots=");
+		expect(code).not.toContain('{<__Suspense');
+	});
+
+	it('keeps a @try with @pending and no @catch among fragment children an expression child', () => {
+		const { code } = compile(
+			`function App() @{
+				<>
+					@try {
+						<Child />
+					} @pending {
+						<p>{'Loading'}</p>
+					}
+					<i />
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// vue-jsx-vapor's client build flattens the fragment, its server build
+		// keeps a range: a child component would hydrate and remove `<i />`.
+		expect(code).toContain('<>{<__Suspense v-slots=');
+	});
+
+	it("keeps a @try with @pending and no @catch among Vue Fragment's children an expression child", () => {
+		const { code } = compile(
+			`import { Fragment } from 'vue';
+			function App() @{
+				<div>
+					<Fragment>
+						@try {
+							<Child />
+						} @pending {
+							<p>{'Loading'}</p>
+						}
+						<i />
+					</Fragment>
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<Fragment>{<__Suspense v-slots=');
+	});
+
+	it("keeps a @try with @pending and no @catch among an aliased Fragment's children an expression child", () => {
+		const { code } = compile(
+			`import { Fragment as Group } from 'vue';
+			function App() @{
+				<div>
+					<Group>
+						@try {
+							<Child />
+						} @pending {
+							<p>{'Loading'}</p>
+						}
+						<i />
+					</Group>
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<Group>{<__Suspense v-slots=');
+	});
+
+	it("keeps a @try with @pending and no @catch among a <template v-if>'s or plain <template>'s children an expression child", () => {
+		for (const attributes of [
+			' v-if={ok}',
+			'',
+			' v-if={ok} v-slotfoo',
+			' v-for={n in [1]} v-if={ok}',
+		]) {
+			const { code } = compile(
+				`function App(props) @{
+					<div>
+						<template${attributes.replace('ok', 'props.ok')}>
+							@try {
+								<Child />
+							} @pending {
+								<p>{'Loading'}</p>
+							}
+							<i />
+						</template>
+						<u />
+					</div>
+				}`,
+				'App.tsrx',
+			);
+
+			expect(code).toContain('{<__Suspense v-slots=');
+		}
+	});
+
+	it("renders a @try with @pending and no @catch among a <template v-for>'s children as a child element", () => {
+		const { code } = compile(
+			`function App() @{
+				<div>
+					<template v-for={n in [1]}>
+						@try {
+							<Child />
+						} @pending {
+							<p>{'Loading'}</p>
+						}
+						<i />
+					</template>
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// vue-jsx-vapor renders the template's children in a range both its
+		// builds agree on.
+		expect(code).not.toContain('{<__Suspense');
+	});
+
+	it('leaves an authored component named __Suspense where it is', () => {
+		const { code } = compile(
+			`const __Suspense = Inner;
+			function App() @{
+				<div>
+					{<__Suspense label="x" />}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<div>{<__Suspense label="x" />}</div>');
+	});
+
 	it('does not generate a catch fallback component without @pending', () => {
 		const { code } = compile(
 			`export function App() @{
