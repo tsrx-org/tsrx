@@ -3008,6 +3008,26 @@ export function Card(${params}: any) @{
 		expect(code).toContain('<Fragment>{<__Suspense v-slots=');
 	});
 
+	it("keeps a @try with @pending and no @catch among a <template>'s children an expression child", () => {
+		const { code } = compile(
+			`function App() @{
+				<div>
+					<template>
+						@try {
+							<Child />
+						} @pending {
+							<p>{'Loading'}</p>
+						}
+						<i />
+					</template>
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<template>{<__Suspense v-slots=');
+	});
+
 	it('leaves an authored component named __Suspense where it is', () => {
 		const { code } = compile(
 			`const __Suspense = Inner;

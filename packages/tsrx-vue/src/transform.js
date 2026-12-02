@@ -3395,7 +3395,9 @@ function place_boundaries_as_children(program) {
 /**
  * Whether `element` may be Vue's `Fragment`: `<Fragment>`, `<X.Fragment>`, or
  * the `<__Fragment key>` of a keyed row. A component of that name that isn't
- * Vue's counts too, which only keeps an expression child where it was.
+ * Vue's counts too, which only keeps an expression child where it was. So do
+ * `<template>`, `<slot>` and `<component>`, whose children vue-jsx-vapor
+ * renders through a fragment of its own (see `renders_children_once`).
  *
  * @param {ESTreeJSX.JSXElement} element
  * @returns {boolean}
@@ -3403,7 +3405,11 @@ function place_boundaries_as_children(program) {
 function is_fragment_element(element) {
 	const name = element.openingElement.name;
 	if (name.type === 'JSXIdentifier') {
-		return name.name === 'Fragment' || name.name === FRAGMENT_INTERNAL_NAME;
+		return (
+			name.name === 'Fragment' ||
+			name.name === FRAGMENT_INTERNAL_NAME ||
+			['template', 'slot', 'component'].includes(name.name)
+		);
 	}
 	return name.type === 'JSXMemberExpression' && name.property.name === 'Fragment';
 }
