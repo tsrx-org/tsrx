@@ -180,6 +180,56 @@ function VdomUnmountThrows() @{
 	}
 }
 
+function ThrowsLaterAsItUnmounts() @{
+	onUnmounted(async () => {
+		await 0;
+		throw new Error('async cleanup');
+	});
+	<i />
+}
+
+// An async unmount hook rejects after the flush that ran it.
+function AsyncUnmountThrows() @{
+	@try {
+		<div>
+			@try {
+				<section>
+					<ThrowsLaterAsItUnmounts />
+					<span>{fail('inner body')}</span>
+				</section>
+			} @catch (err) {
+				<b class="inner">{String(err)}</b>
+			}
+		</div>
+	} @catch (err) {
+		<b class="outer">{String(err)}</b>
+	}
+}
+
+function RejectsAtOnce() @{
+	watchEffect(() => Promise.reject(new Error('early')));
+	<i />
+}
+
+// An async effect of the dropped body that has already failed by the time
+// the flush after the drop runs: the body's, as before.
+function EarlyRejection() @{
+	@try {
+		<div>
+			@try {
+				<section>
+					<RejectsAtOnce />
+					<span>{fail('inner body')}</span>
+				</section>
+			} @catch (err) {
+				<b class="inner">{String(err)}</b>
+			}
+		</div>
+	} @catch (err) {
+		<b class="outer">{String(err)}</b>
+	}
+}
+
 let reject_late!: (error: Error) => void;
 
 function RejectsLater() @{
@@ -349,6 +399,21 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		start(VdomUnmountThrows);
 		await flush();
 		expect(container.querySelector('.outer')?.textContent).toBe('Error: vdom cleanup');
+		expect(handled).toEqual([]);
+	});
+
+	it('passes on what an async unmount hook of the dropped body rejects with', async () => {
+		start(AsyncUnmountThrows);
+		await settle();
+		expect(container.querySelector('.outer')?.textContent).toBe('Error: async cleanup');
+		expect(handled).toEqual([]);
+	});
+
+	it('keeps what an async effect of the dropped body rejects with at once in its @catch', async () => {
+		start(EarlyRejection);
+		await settle();
+		expect(container.querySelector('.inner')?.textContent).toBe('Error: early');
+		expect(container.querySelector('.outer')).toBeNull();
 		expect(handled).toEqual([]);
 	});
 

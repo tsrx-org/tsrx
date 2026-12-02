@@ -9,7 +9,6 @@ import {
 	getCurrentInstance,
 	handleError,
 	inject,
-	nextTick,
 	onBeforeUnmount,
 	onErrorCaptured,
 	onScopeDispose,
@@ -48,9 +47,8 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * fallback, a component uid taken as it began: what the content it renders
  * after a reset creates has later ones
  * @property {Array<[number, number]>} dropped for each render that stopped
- * the content it dropped, the uids its components took, until the flush
- * after it ends: what they throw then, from the unmount hooks Vue runs after
- * the render, is a teardown error
+ * the content it dropped, the uids its components took: what their unmount
+ * hooks throw, which Vue runs after the render, is a teardown error
  * @property {boolean} unmounting whether the boundary's teardown has begun
  * @property {unknown} dropped_by the boundary whose render removed this one,
  * as its teardown began: the one around it showing other content, such as
@@ -281,21 +279,37 @@ function torn_down_by_render(error, source, boundary, state) {
 }
 
 /**
- * Whether the error from `source` came from a component of content a render
- * of `boundary` stopped, as Vue unmounted it: Vue runs unmount hooks after
- * the render, in the flush that follows, when `dropping_for` no longer marks
- * the removal. A teardown error, it goes on, as one from content the
- * fallback replaces as it renders. Only until that flush ends: what such a
- * component throws later, such as an async effect it started that rejects,
+ * Whether `info`, the third argument Vue passes an error hook, names an
+ * unmount hook: `beforeUnmount` or `unmounted`, by name in development and as
+ * the error reference's `#runtime-bum` / `#runtime-um` in production.
+ *
+ * @param {unknown} info
+ * @returns {boolean}
+ */
+function from_unmount_hook(info) {
+	return (
+		typeof info === 'string' &&
+		(info === 'unmounted hook' || info === 'beforeUnmount hook' || /#runtime-b?um$/.test(info))
+	);
+}
+
+/**
+ * Whether the error from `source` came from an unmount hook of a component
+ * of content a render of `boundary` dropped and stopped. Vue runs those hooks
+ * after the render (an async one can reject later still), when
+ * `dropping_for` no longer marks the removal. A teardown error, it goes on,
+ * as one from content the fallback replaces as it renders. Anything else
+ * such a component throws, such as an async effect it started that rejects,
  * is the content's, as before.
  *
  * @param {unknown} source
+ * @param {unknown} info
  * @param {ComponentInternalInstance} boundary
  * @param {BoundaryState} state
  * @returns {boolean}
  */
-function torn_down_with_dropped_content(source, boundary, state) {
-	if (state.dropped.length === 0) return false;
+function torn_down_with_dropped_content(source, info, boundary, state) {
+	if (state.dropped.length === 0 || !from_unmount_hook(info)) return false;
 	const chain = chain_to(source, boundary);
 	const top = /** @type {{ uid?: number } | undefined} */ (chain[chain.length - 1]);
 	const uid = top?.uid;
@@ -305,20 +319,13 @@ function torn_down_with_dropped_content(source, boundary, state) {
 
 /**
  * Records that a render of the boundary with `state` stopped the content it
- * dropped, whose components took uids after `from`, until the flush that
- * runs their unmount hooks has ended.
+ * dropped, whose components took uids after `from`.
  *
  * @param {BoundaryState} state
  * @param {number} from
  */
 function record_dropped(state, from) {
-	/** @type {[number, number]} */
-	const range = [from, /** @type {() => number} */ (vapor.nextUid)()];
-	state.dropped.push(range);
-	nextTick(() => {
-		const index = state.dropped.indexOf(range);
-		if (index !== -1) state.dropped.splice(index, 1);
-	});
+	state.dropped.push([from, /** @type {() => number} */ (vapor.nextUid)()]);
 }
 
 /**
@@ -343,10 +350,11 @@ function record_dropped(state, from) {
  *
  * @param {unknown} error
  * @param {unknown} source
+ * @param {unknown} info what Vue passed the error hook as the error's origin
  * @param {ComponentInternalInstance} boundary
  * @returns {boolean}
  */
-function thrown_by_twin_fallback(error, source, boundary) {
+function thrown_by_twin_fallback(error, source, info, boundary) {
 	const chain = chain_to(source, boundary);
 	for (let i = chain.length - 1; i >= 0; i--) {
 		const inner = /** @type {ComponentInternalInstance} */ (/** @type {unknown} */ (chain[i]));
@@ -362,7 +370,7 @@ function thrown_by_twin_fallback(error, source, boundary) {
 			return true;
 		} else if (
 			torn_down_by_render(error, source, inner, state) ||
-			torn_down_with_dropped_content(source, inner, state)
+			torn_down_with_dropped_content(source, info, inner, state)
 		) {
 			// Torn down as the inner one swaps in the same `@catch`, or removes
 			// it after a reset, or drops content it rendered: it went on from
@@ -829,14 +837,16 @@ export function TsrxErrorBoundary(props, ctx) {
  * `Suspense` counts, which then never counts it down, and pausing it would
  * stop an effect that component waits for. A boundary called as a plain
  * function can't tell which `Suspense` its content renders in (a slot's
- * owner can be outside it), so it keeps its content the same way.
+ * owner can be outside it), so it keeps its content the same way. So does a
+ * boundary on a Vue without `nextUid`, which can't tell the unmount errors of
+ * the content it drops from its content's own (`torn_down_with_dropped_content`).
  *
  * @param {ComponentInternalInstance | null} instance
  * @param {EffectScope} scope
  * @returns {boolean} whether it stopped the scope
  */
 function drop_content(instance, scope) {
-	if (!instance) return false;
+	if (!instance || no_uid) return false;
 	const suspense = /** @type {{ suspense?: SuspenseState | null }} */ (instance).suspense;
 	if (suspense?.pendingBranch && !suspense.isUnmounted) return false;
 	dropping_for(instance, () => scope.stop());
@@ -1035,13 +1045,14 @@ function initialize_boundary_state(instance) {
 	/**
 	 * @param {unknown} captured_error
 	 * @param {unknown} source
+	 * @param {unknown} [info]
 	 * @returns {false | undefined}
 	 */
-	const capture = (captured_error, source) => {
+	const capture = (captured_error, source, info) => {
 		if (passes_to_twin(instance)) return;
 		// The boundary inside this one that renders the same `@catch` let this
 		// error from that `@catch` go on: let it go on too.
-		if (thrown_by_twin_fallback(captured_error, source, instance)) return;
+		if (thrown_by_twin_fallback(captured_error, source, info, instance)) return;
 		// An error from the fallback is for a boundary further out: one
 		// rendering around this one takes it here.
 		const from_fallback = thrown_by_fallback(source, instance);
@@ -1066,7 +1077,7 @@ function initialize_boundary_state(instance) {
 		if (
 			(is_gone(instance, state) && !replaced_by_twin(instance, state)) ||
 			torn_down_by_render(captured_error, source, instance, state) ||
-			torn_down_with_dropped_content(source, instance, state)
+			torn_down_with_dropped_content(source, info, instance, state)
 		) {
 			return;
 		}
@@ -1195,14 +1206,14 @@ function initialize_boundary_state(instance) {
  *
  * @param {ComponentInternalInstance} instance
  * @param {BoundaryState} state
- * @param {(captured_error: unknown, source: unknown) => false | undefined} capture
+ * @param {(captured_error: unknown, source: unknown, info?: unknown) => false | undefined} capture
  */
 function take_own_errors(instance, state, capture) {
 	const parent = /** @type {{ ec?: Function[] | null } | null} */ (
 		/** @type {unknown} */ (instance.parent)
 	);
 	if (!parent) return;
-	onErrorCaptured((captured_error, proxy) => {
+	onErrorCaptured((captured_error, proxy, info) => {
 		// Vue passes the instance's public proxy, or the instance itself when
 		// it has none, as a Vapor one doesn't.
 		const source = /** @type {unknown} */ (proxy);
@@ -1213,7 +1224,7 @@ function take_own_errors(instance, state, capture) {
 		// a new one loads: a component that appeared there in the new round,
 		// inside an element, is counted too, and the boundary can't find it.
 		if (suspense?.pendingBranch && !suspense.isUnmounted) return;
-		return capture(captured_error, instance);
+		return capture(captured_error, instance, info);
 	}, /** @type {ComponentInternalInstance} */ (/** @type {unknown} */ (parent)));
 	const hooks = /** @type {Function[]} */ (parent.ec);
 	const hook = /** @type {Function} */ (hooks.pop());
