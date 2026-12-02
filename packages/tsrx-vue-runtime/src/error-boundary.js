@@ -670,13 +670,19 @@ function create_boundary_nodes(render, instance) {
 	// still places it when this couldn't (`resolve_value`).
 	const rendered = nodes[0];
 	if (rendered && vapor.isFragment(rendered) && rendered.anchor && !rendered.anchor.parentNode) {
-		let dropped = false;
+		// Held only until it runs or the boundary's scope stops: Vue keeps a
+		// mounted hook, and this shouldn't keep a body the boundary replaced.
+		/** @type {{ nodes: typeof nodes, rendered: VaporFragment } | null} */
+		let held = { nodes, rendered };
 		onScopeDispose(() => {
-			dropped = true;
+			held = null;
 		}, true);
 		const place = () => {
-			const current = nodes[0];
-			if (dropped || current !== rendered || !current.anchor || current.anchor.parentNode) return;
+			const target = held;
+			held = null;
+			if (!target) return;
+			const current = target.nodes[0];
+			if (current !== target.rendered || !current.anchor || current.anchor.parentNode) return;
 			const first = first_node(current.nodes);
 			if (first?.parentNode) first.parentNode.insertBefore(current.anchor, first);
 		};
