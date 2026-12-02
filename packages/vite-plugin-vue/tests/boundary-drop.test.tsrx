@@ -1,4 +1,13 @@
-import { createVaporApp, onUnmounted, ref, template, watch } from 'vue';
+import {
+	createVaporApp,
+	defineComponent,
+	h,
+	onUnmounted,
+	ref,
+	template,
+	watch,
+	watchEffect,
+} from 'vue';
 import { defineVaporComponent } from 'vue-jsx-vapor';
 
 // What a `@try` body set up before it threw, or before a component in it
@@ -144,6 +153,94 @@ function UnmountThrows() @{
 	}
 }
 
+const LegacyThrowsAsItUnmounts = defineComponent({
+	setup() {
+		onUnmounted(() => {
+			throw new Error('vdom cleanup');
+		});
+		return () => h('i');
+	},
+});
+
+// The same with a VDOM component, which Vue unmounts on its own schedule.
+function VdomUnmountThrows() @{
+	@try {
+		<div>
+			@try {
+				<section>
+					<LegacyThrowsAsItUnmounts />
+					<span>{fail('inner body')}</span>
+				</section>
+			} @catch (err) {
+				<b class="inner">{String(err)}</b>
+			}
+		</div>
+	} @catch (err) {
+		<b class="outer">{String(err)}</b>
+	}
+}
+
+let reject_late!: (error: Error) => void;
+
+function RejectsLater() @{
+	watchEffect(async () => {
+		await new Promise((_resolve, reject) => (reject_late = reject));
+	});
+	<i />
+}
+
+// An async effect of the dropped body that fails after its teardown: the
+// body's, as before.
+function LateRejection() @{
+	@try {
+		<div>
+			@try {
+				<section>
+					<RejectsLater />
+					<span>{fail('inner body')}</span>
+				</section>
+			} @catch (err) {
+				<b class="inner">{String(err)}</b>
+			}
+		</div>
+	} @catch (err) {
+		<b class="outer">{String(err)}</b>
+	}
+}
+
+const with_child = ref(false);
+
+// `reset` renders the body again beside @pending, through the boundary in the
+// Suspense, whose twin around it must let the teardown error go on too.
+function TwinUnmountThrows() @{
+	@try {
+		<div>
+			@try {
+				<section>
+					@if (with_child.value) {
+						<ThrowsAsItUnmounts />
+					}
+					<span>{fail('twin body')}</span>
+				</section>
+			} @pending {
+				<s>{'wait'}</s>
+			} @catch (err, reset) {
+				<button
+					class="inner"
+					onClick={() => {
+						with_child.value = true;
+						reset();
+					}}
+				>
+					{String(err)}
+				</button>
+			}
+		</div>
+	} @catch (err) {
+		<b class="outer">{String(err)}</b>
+	}
+}
+
 const ready = ref(false);
 
 // The dropped body's own watcher releases the component the Suspense waits for.
@@ -187,6 +284,7 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		n.value = 1;
 		signal.value = 0;
 		ready.value = false;
+		with_child.value = false;
 		app = null;
 	});
 
@@ -244,6 +342,34 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		await flush();
 		expect(container.querySelector('.outer')?.textContent).toBe('Error: cleanup');
 		expect(container.querySelector('.inner')).toBeNull();
+		expect(handled).toEqual([]);
+	});
+
+	it('passes on what a VDOM component of the dropped body throws as it unmounts', async () => {
+		start(VdomUnmountThrows);
+		await flush();
+		expect(container.querySelector('.outer')?.textContent).toBe('Error: vdom cleanup');
+		expect(handled).toEqual([]);
+	});
+
+	it('keeps what an async effect of the dropped body throws later in its @catch', async () => {
+		start(LateRejection);
+		await flush();
+		expect(container.querySelector('.inner')?.textContent).toBe('Error: inner body');
+		reject_late(new Error('late'));
+		await flush();
+		expect(container.querySelector('.inner')?.textContent).toBe('Error: late');
+		expect(container.querySelector('.outer')).toBeNull();
+		expect(handled).toEqual([]);
+	});
+
+	it('passes on an unmount error of a body that reset rendered beside @pending', async () => {
+		start(TwinUnmountThrows);
+		await flush();
+		expect(container.querySelector('.inner')?.textContent).toBe('Error: twin body');
+		(container.querySelector('.inner') as HTMLElement).click();
+		await flush();
+		expect(container.querySelector('.outer')?.textContent).toBe('Error: cleanup');
 		expect(handled).toEqual([]);
 	});
 
