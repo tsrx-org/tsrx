@@ -72,6 +72,30 @@ export function App() @{
 	</div>
 }`,
 
+	'pending-catch-children.tsrx': `function boom(): string {
+	throw new Error('boom');
+}
+function Card(props: any) @{
+	const my_value = 'mine';
+	<div class="card">
+		@try {
+			<p>{boom()}</p>
+		} @pending {
+			<i>{'wait'}</i>
+		} @catch (e) {
+			<p>{my_value}{props.children}</p>
+		}
+	</div>
+}
+export function App() @{
+	<>
+		<Card>
+			<b>{'nested'}</b>
+		</Card>
+		<Card children="prop" />
+	</>
+}`,
+
 	'clone-slot.tsrx': `import { cloneVNode } from 'vue';
 const Clone = {
 	setup(_: unknown, { slots }: any) {
@@ -201,6 +225,16 @@ describe.each(/** @type {const} */ (['node', 'bundler']))(
 		it('renders the body of a @try with @pending', async () => {
 			expect(await render(build, 'pending.tsrx')).toEqual({
 				html: '<div><p>body</p></div>',
+				handled: [],
+			});
+		});
+
+		// The @catch body renders through a helper component there, which gets
+		// the component's slots and `children` prop, and the names of the
+		// bindings it reads, as the component has them.
+		it('renders the children and bindings a @catch body beside @pending reads', async () => {
+			expect(await render(build, 'pending-catch-children.tsrx')).toEqual({
+				html: '<!--[--><div class="card"><p>mine<!--[--><b>nested</b><!--]--></p></div><div class="card"><p>mineprop</p></div><!--]-->',
 				handled: [],
 			});
 		});
