@@ -1833,14 +1833,14 @@ function rewrite_children_reads(body, state) {
 			ChainExpression(node, { path, state, next }) {
 				if (
 					node.expression.type === 'MemberExpression' &&
-					is_props_children_read(node.expression, path.at(-1), state, path.at(-2))
+					is_props_children_read(node.expression, path, state)
 				) {
 					return read_children_or_default_slot(node, path.at(-1), state);
 				}
 				return next();
 			},
 			MemberExpression(node, { path, state, next }) {
-				if (is_props_children_read(node, path.at(-1), state, path.at(-2))) {
+				if (is_props_children_read(node, path, state)) {
 					return read_children_or_default_slot(node, path.at(-1), state);
 				}
 				return next();
@@ -1867,7 +1867,7 @@ function rewrite_children_reads(body, state) {
 					is_children_binding(node, state) &&
 					parent &&
 					is_runtime_reference(node, parent) &&
-					!is_assignment_target(node, parent, path.at(-2)) &&
+					!is_written(node, path) &&
 					!is_binding_position(node, parent, path.at(-2))
 				) {
 					return read_children_or_default_slot(node, parent, state);
@@ -1926,6 +1926,9 @@ function pass_children_to_catch_helper(node, state) {
 		!state.catch_helpers ||
 		!props_name ||
 		state.shadowed_names.has(props_name) ||
+		// Inside a component of the same name, which reads its own slots
+		// through the same name.
+		state.shadowed_names.has(state.slots_id.name) ||
 		name.type !== 'JSXIdentifier'
 	) {
 		return null;
@@ -2251,12 +2254,11 @@ function is_binding_position(node, parent, grandparent) {
 
 /**
  * @param {AST.MemberExpression} node
- * @param {AST.Node | undefined} parent
+ * @param {AST.Node[]} path the nodes around `node`, innermost last
  * @param {ChildrenReadState} state
- * @param {AST.Node | undefined} [grandparent]
  * @returns {boolean}
  */
-function is_props_children_read(node, parent, state, grandparent) {
+function is_props_children_read(node, path, state) {
 	return (
 		!!state.props_name &&
 		!state.shadowed_names.has(state.props_name) &&
@@ -2265,8 +2267,7 @@ function is_props_children_read(node, parent, state, grandparent) {
 		(node.computed
 			? node.property.type === 'Literal' && node.property.value === 'children'
 			: node.property.type === 'Identifier' && node.property.name === 'children') &&
-		!is_assignment_target(node, parent, grandparent) &&
-		!(parent?.type === 'UnaryExpression' && parent.operator === 'delete')
+		!is_written(node, path)
 	);
 }
 
@@ -2277,6 +2278,38 @@ function is_props_children_read(node, parent, state, grandparent) {
  */
 function is_children_binding(node, state) {
 	return state.children_names.has(node.name) && !state.shadowed_names.has(node.name);
+}
+
+/** Expressions an assignment's target can be wrapped in. */
+const TRANSPARENT_TARGET_WRAPPERS = new Set([
+	'TSAsExpression',
+	'TSSatisfiesExpression',
+	'TSNonNullExpression',
+	'TSTypeAssertion',
+	'ParenthesizedExpression',
+]);
+
+/**
+ * Whether `node` is written rather than read: an assignment's or update's
+ * target, a destructuring target or the operand of `delete`, also through
+ * the wrappers TypeScript allows on a target (`(props.children as any) = x`).
+ *
+ * @param {AST.Node} node
+ * @param {AST.Node[]} path the nodes around `node`, innermost last
+ * @returns {boolean}
+ */
+function is_written(node, path) {
+	let target = node;
+	let index = path.length - 1;
+	while (index >= 0 && TRANSPARENT_TARGET_WRAPPERS.has(path[index].type)) {
+		target = path[index];
+		index -= 1;
+	}
+	const parent = path[index];
+	return (
+		is_assignment_target(target, parent, path[index - 1]) ||
+		(parent?.type === 'UnaryExpression' && parent.operator === 'delete')
+	);
 }
 
 /**

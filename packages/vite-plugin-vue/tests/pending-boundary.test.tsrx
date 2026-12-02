@@ -724,6 +724,30 @@ function SameName(outer: any) @{
 	</section>
 }
 
+function SameNameSlots(outer: any) @{
+	function SameNameSlots(inner: any) @{
+		<div>
+			<b class="own">{inner.children}</b>
+			@try {
+				<span>{throw_now()}</span>
+			} @pending {
+				<i />
+			} @catch (e) {
+				<u class="outer">{outer.children}</u>
+			}
+		</div>
+	}
+	<section>
+		<SameNameSlots>
+			<i>{'inner'}</i>
+		</SameNameSlots>
+	</section>
+}
+
+function SameNameSlotsApp() @{
+	<SameNameSlots children="outer" />
+}
+
 function SameNameApp() @{
 	<SameName children="outer" />
 }
@@ -1191,6 +1215,12 @@ describe('tsrx-vue @catch beside @pending', () => {
 	it('keeps the children of a component apart from those of one of the same name inside it', async () => {
 		await render(SameNameApp);
 		expect(container.querySelector('.same')?.textContent).toBe('outerinner');
+	});
+
+	it('reads the outer children, not the slots of an inner component of the same name', async () => {
+		await render(SameNameSlotsApp);
+		expect(container.querySelector('.own')?.textContent).toBe('inner');
+		expect(container.querySelector('.outer')?.textContent).toBe('outer');
 	});
 
 	it('gets a binding named `_`', async () => {
