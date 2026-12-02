@@ -589,6 +589,364 @@ function PendingIfThrowsApp(props: { promise: Loader }) @{
 	}
 }
 
+const body_case = ref(1);
+
+let body_counter_setups = 0;
+
+function BodyCounter() @{
+	body_counter_setups++;
+	const count = ref(0);
+	<button class="count" onClick={() => count.value++}>
+		{'count ' + count.value}
+	</button>
+}
+
+function BodySwitchApp() @{
+	@try {
+		<p>
+			@switch (body_case.value) {
+				@case 1: {
+					<i>{'one'}</i>
+				}
+				@default: {
+					<BodyCounter />
+				}
+			}
+		</p>
+	} @pending {
+		<s>{'wait'}</s>
+	}
+}
+
+function BodySwitchSuspendsApp(props: { promise: Loader }) @{
+	const AsyncChild = defineVaporAsyncComponent(() => props.promise);
+	@try {
+		<p>
+			<AsyncChild value="loaded" />
+			@switch (body_case.value) {
+				@case 1: {
+					<i>{'one'}</i>
+				}
+				@default: {
+					<BodyCounter />
+				}
+			}
+		</p>
+	} @pending {
+		<s>{'wait'}</s>
+	}
+}
+
+const kid_count = ref(0);
+
+function throw_now(): string {
+	throw new Error('caught');
+}
+
+function Kid() @{
+	<b class="kid">{'kid ' + kid_count.value}</b>
+}
+
+function ChildrenCatch(props: any) @{
+	const my_value = 'mine';
+	<div class="card">
+		@try {
+			<p>{throw_now()}</p>
+		} @pending {
+			<i>{'wait'}</i>
+		} @catch (e) {
+			<p class="caught">
+				{my_value}
+				{props.children ? <u>{props.children}</u> : 'none'}
+			</p>
+		}
+	</div>
+}
+
+function AliasCatch(props: any) @{
+	const { children: kids } = props;
+	@try {
+		<b>{throw_now()}</b>
+	} @pending {
+		<i />
+	} @catch (e) {
+		<section>
+			<i class="alias">{kids}</i>
+			<b class="member">{props.children}</b>
+		</section>
+	}
+}
+
+function NestedCatch(props: any) @{
+	@try {
+		<b>{throw_now()}</b>
+	} @pending {
+		<i />
+	} @catch (outer_error) {
+		@try {
+			<b>{throw_now()}</b>
+		} @pending {
+			<i />
+		} @catch (inner_error) {
+			<p class="inner">{props.children}</p>
+		}
+	}
+}
+
+function RowCatch(props: any) @{
+	<ul>
+		@for (const { id, details: props } of props.rows; key id) {
+			<li>
+				@try {
+					<b>{throw_now()}</b>
+				} @pending {
+					<i />
+				} @catch (e) {
+					<span>{props.children}</span>
+				}
+			</li>
+		}
+	</ul>
+}
+
+function UnderscoreCatch() @{
+	@try {
+		<b>{throw_now()}</b>
+	} @pending {
+		<i />
+	} @catch (_) {
+		<p>{(_ as Error).message}</p>
+	}
+}
+
+function make_local_catch() {
+	function LocalCatch(props: any) @{
+		@try {
+			<b>{throw_now()}</b>
+		} @pending {
+			<i />
+		} @catch (e) {
+			function InnerCatch(p: any) @{
+				@try {
+					<b>{throw_now()}</b>
+				} @pending {
+					<i />
+				} @catch (inner_error) {
+					<b class="inner">{p.children}</b>
+				}
+			}
+			<section>
+				{props.children}
+				<InnerCatch>
+					<u>{'inner'}</u>
+				</InnerCatch>
+			</section>
+		}
+	}
+	return LocalCatch;
+}
+
+const LocalCatch = make_local_catch();
+
+function LocalCatchApp() @{
+	<LocalCatch>
+		<u>{'outer'}</u>
+	</LocalCatch>
+}
+
+function SameName(outer: any) @{
+	function SameName(inner: any) @{
+		@try {
+			<b>{throw_now()}</b>
+		} @pending {
+			<i />
+		} @catch (e) {
+			<p class="same">
+				{outer.children}
+				{inner.children}
+			</p>
+		}
+	}
+	<section>
+		<SameName children="inner" />
+	</section>
+}
+
+function SameNameSlots(outer: any) @{
+	function SameNameSlots(inner: any) @{
+		<div>
+			<b class="own">{inner.children}</b>
+			@try {
+				<span>{throw_now()}</span>
+			} @pending {
+				<i />
+			} @catch (e) {
+				<u class="outer">{outer.children}</u>
+			}
+		</div>
+	}
+	<section>
+		<SameNameSlots>
+			<i>{'inner'}</i>
+		</SameNameSlots>
+	</section>
+}
+
+function SameNameSlotsApp() @{
+	<SameNameSlots children="outer" />
+}
+
+function UnderscoreNested(props: any) @{
+	@try {
+		<b>{throw_now()}</b>
+	} @pending {
+		<i />
+	} @catch (outer_error) {
+		@try {
+			<b>{throw_now()}</b>
+		} @pending {
+			<i />
+		} @catch (_) {
+			<p class="under">{props.children}</p>
+		}
+	}
+}
+
+function UnderscoreNestedApp() @{
+	<UnderscoreNested>
+		<u>{'kid'}</u>
+	</UnderscoreNested>
+}
+
+function SameNameDirect(outer: any) @{
+	const initial = outer.children;
+	@try {
+		<b>
+			{initial}
+			{throw_now()}
+		</b>
+	} @pending {
+		<i />
+	} @catch (e) {
+		function SameNameDirect(inner: any) @{
+			<section>
+				<b class="own">{inner.children}</b>
+				<u class="outer">{outer.children}</u>
+			</section>
+		}
+		<SameNameDirect>
+			<i>{'inner'}</i>
+		</SameNameDirect>
+	}
+}
+
+function SameNameDirectApp() @{
+	<SameNameDirect children="outer" />
+}
+
+function SameNameBody(outer: any) @{
+	function SameNameBody(inner: any) @{
+		<section>
+			<b class="own">{inner.children}</b>
+			<u class="outer">{outer.children}</u>
+		</section>
+	}
+	<SameNameBody>
+		<i>{'inner'}</i>
+	</SameNameBody>
+}
+
+function SameNameBodyApp() @{
+	<SameNameBody>
+		<i>{'outer'}</i>
+	</SameNameBody>
+}
+
+function SameNameApp() @{
+	<SameName children="outer" />
+}
+
+const catch_label = ref('L0');
+let label_card_mounts = 0;
+
+function LabelCatch(props: any) @{
+	onMounted(() => label_card_mounts++);
+	<div class="labelled">
+		@try {
+			<b>{throw_now()}</b>
+		} @pending {
+			<i />
+		} @catch (e) {
+			@try {
+				<b>{throw_now()}</b>
+			} @pending {
+				<i />
+			} @catch (inner) {
+				<p class="label">{props.label}</p>
+			}
+		}
+	</div>
+}
+
+function LabelCatchApp() @{
+	<LabelCatch label={catch_label.value} />
+}
+
+// Reads a method every object has, and names Vue reserves.
+function ReservedCatch(props: any) @{
+	<div class="reserved">
+		@try {
+			<b>{throw_now()}</b>
+		} @pending {
+			<i />
+		} @catch (e) {
+			<p class="label">
+				{String(props.hasOwnProperty('label')) +
+					'|' +
+					props.label +
+					'|' +
+					String(props.key) +
+					'|' +
+					String(props.$x)}
+			</p>
+		}
+	</div>
+}
+
+function ReservedCatchApp() @{
+	<ReservedCatch label={catch_label.value} />
+}
+
+function AliasCatchApp() @{
+	<AliasCatch>
+		<u>{'kid'}</u>
+	</AliasCatch>
+}
+
+function NestedCatchApp() @{
+	<NestedCatch>
+		<u>{'kid'}</u>
+	</NestedCatch>
+}
+
+function RowCatchApp() @{
+	<RowCatch rows={[{ id: 1, details: { children: 'row' } }]} children="outer" />
+}
+
+function NestedChildrenCatchApp() @{
+	<ChildrenCatch>
+		<Kid />
+	</ChildrenCatch>
+}
+
+function PropChildrenCatchApp() @{
+	<ChildrenCatch children="prop" />
+}
+
+function NoChildrenCatchApp() @{
+	<ChildrenCatch />
+}
+
 function row_texts() {
 	return Array.from(
 		container.querySelectorAll('li'),
@@ -967,5 +1325,178 @@ describe('tsrx-vue @pending', () => {
 		pending_on.value = true;
 		await flush();
 		expect(html()).toBe('<p class="caught">pending boom</p>');
+	});
+});
+
+describe('tsrx-vue @try body beside @pending, without @catch', () => {
+	// `Suspense` calls the body once, as its default slot.
+	it("keeps an element @switch's case mounted while it stays picked", async () => {
+		body_case.value = 1;
+		await render(BodySwitchApp);
+		expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe('<p><i>one</i></p>');
+
+		body_case.value = 2;
+		await flush();
+		(container.querySelector('.count') as HTMLElement).click();
+		await flush();
+		expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe(
+			'<p><button class="count">count 1</button></p>',
+		);
+
+		body_case.value = 3;
+		await flush();
+		expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe(
+			'<p><button class="count">count 1</button></p>',
+		);
+
+		body_case.value = 1;
+		await flush();
+		expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe('<p><i>one</i></p>');
+	});
+
+	it('keeps the case it picks while the body suspends, and after it resolves', async () => {
+		body_case.value = 2;
+		body_counter_setups = 0;
+		const { promise, resolve } = deferred();
+		await render(BodySwitchSuspendsApp, { promise });
+		expect(html()).toBe('<s>wait</s>');
+		const setups_while_pending = body_counter_setups;
+
+		body_case.value = 3;
+		await flush();
+		expect(html()).toBe('<s>wait</s>');
+		// A same-case change while the body suspends doesn't set the case up again.
+		expect(body_counter_setups).toBe(setups_while_pending);
+
+		resolve(Resolved);
+		await flush();
+		expect(body_counter_setups).toBe(1);
+		(container.querySelector('.count') as HTMLElement).click();
+		await flush();
+		body_case.value = 4;
+		await flush();
+		expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe(
+			'<p><p class="resolved">loaded</p><button class="count">count 1</button></p>',
+		);
+		expect(body_counter_setups).toBe(1);
+
+		body_case.value = 1;
+		await flush();
+		expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe(
+			'<p><p class="resolved">loaded</p><i>one</i></p>',
+		);
+	});
+});
+
+describe('tsrx-vue @catch beside @pending', () => {
+	// The @catch body renders through a helper component, which reads the
+	// component's children and bindings as the component does.
+	it('renders the nested children the @catch body reads, and follows them', async () => {
+		kid_count.value = 0;
+		await render(NestedChildrenCatchApp);
+		expect(html()).toBe(
+			'<div class="card"><p class="caught">mine<u><b class="kid">kid 0</b></u></p></div>',
+		);
+
+		kid_count.value = 1;
+		await flush();
+		expect(html()).toBe(
+			'<div class="card"><p class="caught">mine<u><b class="kid">kid 1</b></u></p></div>',
+		);
+	});
+
+	it('renders a children prop the @catch body reads, which stays off the root element', async () => {
+		await render(PropChildrenCatchApp);
+		expect(html()).toBe('<div class="card"><p class="caught">mine<u>prop</u></p></div>');
+	});
+
+	it('renders the @catch body without children', async () => {
+		await render(NoChildrenCatchApp);
+		expect(html()).toBe('<div class="card"><p class="caught">minenone</p></div>');
+	});
+
+	it('renders the children through a destructured alias and a props read side by side', async () => {
+		await render(AliasCatchApp);
+		expect(html()).toBe(
+			'<section><i class="alias"><u>kid</u></i><b class="member"><u>kid</u></b></section>',
+		);
+	});
+
+	it('passes the children on to a @catch beside @pending inside one', async () => {
+		await render(NestedCatchApp);
+		expect(html()).toBe('<p class="inner"><u>kid</u></p>');
+	});
+
+	it("reads a @for row's own binding named like the component's props", async () => {
+		await render(RowCatchApp);
+		expect(container.querySelector('span')?.textContent).toBe('row');
+	});
+
+	it('reads the children in a helper declared inside another, in a component inside a function', async () => {
+		await render(LocalCatchApp);
+		expect(html()).toBe('<section><u>outer</u><b class="inner"><u>inner</u></b></section>');
+	});
+
+	it('keeps the children of a component apart from those of one of the same name inside it', async () => {
+		await render(SameNameApp);
+		expect(container.querySelector('.same')?.textContent).toBe('outerinner');
+	});
+
+	it('reads the outer children, not the slots of an inner component of the same name', async () => {
+		await render(SameNameSlotsApp);
+		expect(container.querySelector('.own')?.textContent).toBe('inner');
+		expect(container.querySelector('.outer')?.textContent).toBe('outer');
+	});
+
+	it('passes the children on through a @catch whose parameter is `_`', async () => {
+		await render(UnderscoreNestedApp);
+		expect(container.querySelector('.under')?.innerHTML).toBe('<u>kid</u>');
+	});
+
+	it('reads the outer children in a component of the same name declared in the @catch', async () => {
+		await render(SameNameDirectApp);
+		expect(container.querySelector('.outer')?.textContent).toBe('outer');
+	});
+
+	it("reads a component's children in a component of the same name inside it", async () => {
+		await render(SameNameBodyApp);
+		expect(container.querySelector('.own')?.textContent).toBe('inner');
+		expect(container.querySelector('.outer')?.textContent).toBe('outer');
+	});
+
+	it('keeps a prop only a nested @catch body reads off the root element, and follows it', async () => {
+		catch_label.value = 'L0';
+		label_card_mounts = 0;
+		await render(LabelCatchApp);
+		expect(html()).toBe('<div class="labelled"><p class="label">L0</p></div>');
+
+		catch_label.value = 'L1';
+		await flush();
+		expect(html()).toBe('<div class="labelled"><p class="label">L1</p></div>');
+		// Read once in setup, untracked: the component isn't set up again.
+		expect(label_card_mounts).toBe(1);
+	});
+
+	it('leaves the names every object has and the ones Vue reserves undeclared', async () => {
+		catch_label.value = 'L0';
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			await render(ReservedCatchApp);
+			expect(html()).toBe(
+				'<div class="reserved"><p class="label">true|L0|undefined|undefined</p></div>',
+			);
+
+			catch_label.value = 'L1';
+			await flush();
+			expect(container.querySelector('.label')?.textContent).toBe('true|L1|undefined|undefined');
+			expect(warn.mock.calls.map((args) => String(args[0]))).toEqual([]);
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
+	it('gets a binding named `_`', async () => {
+		await render(UnderscoreCatch);
+		expect(html()).toBe('<p>caught</p>');
 	});
 });

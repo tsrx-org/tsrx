@@ -459,24 +459,6 @@ function create_fragment(nodes, anchor = document.createTextNode('')) {
 }
 
 /**
- * @param {Record<string, unknown> | null | undefined} value
- * @returns {void}
- */
-function track_dynamic_values(value) {
-	if (!value || typeof value !== 'object') return;
-
-	for (const key of Object.keys(value)) {
-		const child = value[key];
-		if (key === 'content' || key === 'fallback' || key === 'children' || key === 'default')
-			continue;
-		if (key === '$' || key.startsWith('on')) continue;
-		if (typeof child === 'function') {
-			child();
-		}
-	}
-}
-
-/**
  * The wrapper `normalize_block` gave each fragment that had no anchor.
  *
  * @type {WeakMap<VaporFragment, VaporFragment>}
@@ -503,12 +485,10 @@ function normalize_block(node, anchor) {
 		}
 		return wrapper;
 	}
-	if (vapor.isVaporComponent(node)) {
-		if (!(node.rawProps && 'content' in node.rawProps && 'fallback' in node.rawProps)) {
-			track_dynamic_values(node.rawProps);
-		}
-		return create_fragment(node, anchor);
-	}
+	// A component updates its own props, in its own effect: the boundary
+	// doesn't read them, so a change doesn't render the body again, which
+	// would mount the component again and lose its state.
+	if (vapor.isVaporComponent(node)) return create_fragment(node, anchor);
 	if (Array.isArray(node))
 		return create_fragment(
 			node.map((item) => normalize_block(item, undefined)),
