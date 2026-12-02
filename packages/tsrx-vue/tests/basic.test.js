@@ -3472,6 +3472,33 @@ export function Card(${params}: any) @{
 		expect(code).toContain('<p>{_$_Card_slots.default?.() ?? _$_Card_children}</p>');
 	});
 
+	it('reads in setup the props only a try/pending/catch catch helper reads', () => {
+		const { code } = compile(
+			`export function Card(props) @{
+				<div title={props.title}>
+					@try {
+						<span>{'Loaded'}</span>
+					} @pending {
+						<span>{'Loading'}</span>
+					} @catch (error) {
+						const read = (props) => props.hidden;
+						<span>{props.label}{props['aria-label']}{props.title}{read({})}</span>
+					}
+				</div>
+			}`,
+			'Card.tsrx',
+		);
+
+		// vue-jsx-vapor declares the props a component reads in its own body.
+		expect(code).toContain(
+			'export const Card = defineVaporComponent(function Card(props) {\n\tprops.label;\n',
+		);
+		expect(code.match(/^\tprops\.\w+;$/gm)).toEqual(['\tprops.label;']);
+		// A hyphenated name stays an attribute (Vue would camelize a declared one),
+		// and so does what a function in the catch body reads on its own props.
+		expect(code).not.toContain("props['aria-label'];");
+	});
+
 	it('leaves a try/pending/catch catch helper that reads no children as it is', () => {
 		const { code } = compile(
 			`export function Card(props) @{

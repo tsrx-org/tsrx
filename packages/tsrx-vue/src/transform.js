@@ -1765,6 +1765,7 @@ function read_children_from_default_slot(fn, name, ctx) {
 		catch_helpers: catch_helpers.get(ctx) ?? null,
 		catch_helper_children: null,
 		seen_helpers: undefined,
+		helper_prop_reads: param?.type === 'Identifier' ? new Map() : null,
 		// Shared by reference: the scope visitors copy the state for each scope.
 		rewrites: { count: 0 },
 	};
@@ -1797,24 +1798,201 @@ function read_children_from_default_slot(fn, name, ctx) {
 	}
 
 	const body = rewrite_children_reads(/** @type {AST.Node} */ (fn.body), state);
-	if (state.rewrites.count === 0) {
+	const declarations = prop_declaration_reads(body, state);
+	if (state.rewrites.count === 0 && declarations.length === 0) {
 		return fn;
 	}
 
-	ctx.needs_use_slots = true;
-	// `const _$_Card_slots = _$_useSlots();`
-	const slot_declaration = b.const(state.slots_id, b.call(USE_SLOTS_INTERNAL_NAME));
+	/** @type {AST.Statement[]} */
+	const setup = [];
+	if (state.rewrites.count > 0) {
+		ctx.needs_use_slots = true;
+		// `const _$_Card_slots = _$_useSlots();`
+		setup.push(b.const(state.slots_id, b.call(USE_SLOTS_INTERNAL_NAME)));
+	}
 	const statements =
 		body.type === 'BlockStatement' ? body.body : [b.return(/** @type {AST.Expression} */ (body))];
 	return /** @type {AST.Function} */ ({
 		...fn,
 		params,
 		body: b.block(
-			[slot_declaration, ...statements],
+			[...setup, ...declarations, ...statements],
 			body.type === 'BlockStatement' && has_location(body) ? body : undefined,
 		),
 		...(fn.type === 'ArrowFunctionExpression' ? { expression: false } : null),
 	});
+}
+
+/**
+ * vue-jsx-vapor declares the props a component reads in its own body
+ * (`props.label`) and passes it every other one as an attribute, which falls
+ * through to its root element. A `@catch` body beside `@pending` renders
+ * through a helper component, so the props only it reads weren't declared:
+ * `<Card label="L" />` put `label="L"` on the root. For each prop the
+ * component's `@catch` helpers read and its own body doesn't, the component
+ * gets a bare read, `props.label;`, which vue-jsx-vapor's props macro sees as
+ * it does the read the same body without `@pending` would have. It runs once
+ * in setup, which Vue runs untracked, so it adds no dependency, and it is
+ * added after the children are rewritten, so `props.children;` stays a plain
+ * read.
+ *
+ * @param {AST.BlockStatement | AST.Expression} body the component's body, rewritten
+ * @param {ChildrenReadState} state
+ * @returns {AST.Statement[]}
+ */
+function prop_declaration_reads(body, state) {
+	const props_name = state.props_name;
+	const wanted = state.helper_prop_reads;
+	if (!props_name || !wanted?.size) return [];
+	/** @type {PropReadState} */
+	const own = {
+		props_name,
+		shadowed_names: new Set(),
+		reads: new Map(),
+		catch_helpers: null,
+		seen_helpers: new Set(),
+	};
+	collect_prop_reads(/** @type {AST.Node} */ (body), own);
+	/** @type {AST.Statement[]} */
+	const reads = [];
+	for (const [key, computed] of wanted) {
+		// Vue camelizes a declared prop's name, so a declared `'data-tone'`
+		// would be read as `dataTone`, and `props['data-tone']` would stop
+		// finding the attribute it finds now.
+		if (own.reads.has(key) || !/^[A-Za-z_$][\w$]*$/.test(key)) continue;
+		reads.push(
+			b.stmt(
+				computed
+					? b.member(b.id(props_name), b.literal(key), true)
+					: b.member(b.id(props_name), key),
+			),
+		);
+	}
+	return reads;
+}
+
+/**
+ * @typedef {{
+ *   props_name: string,
+ *   shadowed_names: Set<string>,
+ *   reads: Map<string, boolean>,
+ *   catch_helpers: Map<string, AST.FunctionExpression> | null,
+ *   seen_helpers: Set<AST.FunctionExpression>,
+ * }} PropReadState
+ */
+
+/**
+ * Collects into `state.reads` the props read by name on `state.props_name`
+ * (`props.label`, `props['aria-label']`, with whether the key was a string),
+ * where no inner scope declares the name again, as vue-jsx-vapor's props
+ * macro finds them. With `state.catch_helpers`, also what the `@catch`
+ * helpers rendered with those props read.
+ *
+ * @param {AST.Node} node
+ * @param {PropReadState} state
+ * @returns {void}
+ */
+function collect_prop_reads(node, state) {
+	walk(node, state, {
+		MemberExpression(member, { state, next }) {
+			const key = member.computed
+				? member.property.type === 'Literal' && typeof member.property.value === 'string'
+					? member.property.value
+					: null
+				: member.property.type === 'Identifier'
+					? member.property.name
+					: null;
+			if (
+				key !== null &&
+				member.object.type === 'Identifier' &&
+				member.object.name === state.props_name &&
+				!state.shadowed_names.has(state.props_name) &&
+				!state.reads.has(key)
+			) {
+				state.reads.set(key, member.computed);
+			}
+			next();
+		},
+		JSXElement(element, { state, next }) {
+			const name = element.openingElement.name;
+			const helper =
+				state.catch_helpers && name.type === 'JSXIdentifier'
+					? state.catch_helpers.get(name.name)
+					: undefined;
+			if (
+				helper &&
+				!state.shadowed_names.has(state.props_name) &&
+				passes_binding(/** @type {ESTreeJSX.JSXElement} */ (element), state.props_name)
+			) {
+				for (const [key, computed] of catch_helper_prop_reads(
+					helper,
+					state.props_name,
+					state.catch_helpers,
+					state.seen_helpers,
+				)) {
+					if (!state.reads.has(key)) state.reads.set(key, computed);
+				}
+			}
+			next();
+		},
+		FunctionDeclaration: rewrite_function_shadowed_refs,
+		FunctionExpression: rewrite_function_shadowed_refs,
+		ArrowFunctionExpression: rewrite_function_shadowed_refs,
+		CatchClause: rewrite_head_shadowed_refs,
+		ForStatement: rewrite_head_shadowed_refs,
+		ForInStatement: rewrite_head_shadowed_refs,
+		ForOfStatement: rewrite_head_shadowed_refs,
+		SwitchStatement: rewrite_switch_shadowed_refs,
+		ClassExpression: rewrite_class_shadowed_refs,
+		StaticBlock: rewrite_static_block_shadowed_refs,
+		TSEnumDeclaration: rewrite_enum_shadowed_refs,
+		BlockStatement(block, context) {
+			if (context.path.length === 0) return context.next();
+			return rewrite_block_shadowed_refs(block, context);
+		},
+	});
+}
+
+/**
+ * What `catch_helper_prop_reads` found for each helper, by the name of the
+ * props it reads: a helper renders a nested one from both of its boundaries.
+ *
+ * @type {WeakMap<AST.FunctionExpression, Map<string, Map<string, boolean>>>}
+ */
+const catch_helper_prop_read_cache = new WeakMap();
+
+/**
+ * The props a `@catch` helper reads on the component's props it gets as
+ * `props_name`, also through a helper it renders with them.
+ *
+ * @param {AST.FunctionExpression} helper
+ * @param {string} props_name
+ * @param {Map<string, AST.FunctionExpression>} helpers
+ * @param {Set<AST.FunctionExpression>} seen
+ * @returns {Map<string, boolean>}
+ */
+function catch_helper_prop_reads(helper, props_name, helpers, seen) {
+	let known = catch_helper_prop_read_cache.get(helper);
+	const cached = known?.get(props_name);
+	if (cached) return cached;
+	if (seen.has(helper)) return new Map();
+	seen.add(helper);
+	try {
+		/** @type {PropReadState} */
+		const state = {
+			props_name,
+			shadowed_names: new Set(),
+			reads: new Map(),
+			catch_helpers: helpers,
+			seen_helpers: seen,
+		};
+		collect_prop_reads(/** @type {AST.Node} */ (helper.body), state);
+		if (!known) catch_helper_prop_read_cache.set(helper, (known = new Map()));
+		known.set(props_name, state.reads);
+		return state.reads;
+	} finally {
+		seen.delete(helper);
+	}
 }
 
 /**
@@ -1901,6 +2079,7 @@ function rewrite_children_reads(body, state) {
 			},
 			JSXElement(node, { state, next }) {
 				const walked = /** @type {ESTreeJSX.JSXElement} */ (next() ?? node);
+				note_catch_helper_prop_reads(walked, state);
 				return (
 					pass_children_to_catch_helper(walked, state) ?? (walked === node ? undefined : walked)
 				);
@@ -1996,6 +2175,34 @@ function pass_children_to_catch_helper(node, state) {
 			]),
 		},
 	};
+}
+
+/**
+ * Records in `state.helper_prop_reads` the props a `@catch` helper that
+ * `element` renders reads on the component's props (`prop_declaration_reads`).
+ *
+ * @param {ESTreeJSX.JSXElement} element
+ * @param {ChildrenReadState} state
+ * @returns {void}
+ */
+function note_catch_helper_prop_reads(element, state) {
+	const name = element.openingElement.name;
+	const props_name = state.props_name;
+	const helpers = state.catch_helpers;
+	const helper = helpers && name.type === 'JSXIdentifier' ? helpers.get(name.name) : undefined;
+	if (
+		!helpers ||
+		!helper ||
+		!props_name ||
+		!state.helper_prop_reads ||
+		state.shadowed_names.has(props_name) ||
+		!passes_binding(element, props_name)
+	) {
+		return;
+	}
+	for (const [key, computed] of catch_helper_prop_reads(helper, props_name, helpers, new Set())) {
+		if (!state.helper_prop_reads.has(key)) state.helper_prop_reads.set(key, computed);
+	}
 }
 
 /**
@@ -2205,6 +2412,7 @@ function read_children_in_catch_helper(fn, entry, helpers, found) {
  *   catch_helpers: Map<string, AST.FunctionExpression> | null,
  *   catch_helper_children: Map<string, Map<string, CatchHelperChildren>> | null,
  *   seen_helpers?: Set<AST.FunctionExpression>,
+ *   helper_prop_reads?: Map<string, boolean> | null,
  *   rewrites: { count: number },
  * }} ChildrenReadState
  */

@@ -96,6 +96,24 @@ export function App() @{
 	</>
 }`,
 
+	'pending-catch-props.tsrx': `function boom(): string {
+	throw new Error('boom');
+}
+function Card(props: any) @{
+	<div class="card">
+		@try {
+			<p>{boom()}</p>
+		} @pending {
+			<i>{'wait'}</i>
+		} @catch (e) {
+			<p>{props.label}|{props['data-tone']}</p>
+		}
+	</div>
+}
+export function App() @{
+	<Card label="L" data-tone="warm" />
+}`,
+
 	'clone-slot.tsrx': `import { cloneVNode } from 'vue';
 const Clone = {
 	setup(_: unknown, { slots }: any) {
@@ -235,6 +253,16 @@ describe.each(/** @type {const} */ (['node', 'bundler']))(
 		it('renders the children and bindings a @catch body beside @pending reads', async () => {
 			expect(await render(build, 'pending-catch-children.tsrx')).toEqual({
 				html: '<!--[--><div class="card"><p>mine<!--[--><b>nested</b><!--]--></p></div><div class="card"><p>mineprop</p></div><!--]-->',
+				handled: [],
+			});
+		});
+
+		// The component reads `props.label` for the helper, so vue-jsx-vapor
+		// declares it and it stays off the root element; a hyphenated name, which
+		// Vue would camelize, stays an attribute the helper reads as before.
+		it('keeps a prop only a @catch body beside @pending reads off the root element', async () => {
+			expect(await render(build, 'pending-catch-props.tsrx')).toEqual({
+				html: '<div class="card" data-tone="warm"><p>L|warm</p></div>',
 				handled: [],
 			});
 		});
