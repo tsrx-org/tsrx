@@ -1,4 +1,4 @@
-import { createVaporSSRApp, ref } from 'vue';
+import { createVaporSSRApp, defineComponent, h, ref, Suspense, vaporInteropPlugin } from 'vue';
 
 // In its own file: vue-jsx-vapor caches the component proxies it makes with
 // the instance of the first app that renders them (see
@@ -42,14 +42,48 @@ function RootComponentBody() @{
 	}
 }
 
+// A VDOM component whose output starts with a fragment: its range runs from
+// the fragment's opening comment to its closing one.
+const Throws = defineComponent({
+	setup: () => () => [
+		h(
+			'button',
+			{
+				class: 'throws',
+				onClick() {
+					throw new Error('clicked');
+				},
+			},
+			'fail',
+		),
+		h('i', 'tail'),
+	],
+});
+
+const SuspenseHost = defineComponent({
+	setup: () => () => h(Suspense, null, { default: () => h(Throws) }),
+});
+
+function VdomBody() @{
+	<div>
+		@try {
+			<SuspenseHost />
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+		<em>{'after'}</em>
+	</div>
+}
+
 function text(selector: string): string | null | undefined {
 	return container.querySelector(selector)?.textContent;
 }
 
-async function hydrate(component: any, html: string) {
+async function hydrate(component: any, html: string, interop = false) {
 	container.innerHTML = html;
 	const handled: string[] = [];
 	const app = createVaporSSRApp(component);
+	if (interop) app.use(vaporInteropPlugin);
 	app.config.errorHandler = (error) => {
 		handled.push(String(error));
 	};
@@ -91,7 +125,7 @@ describe('tsrx-vue a component that is a @try body’s whole output, after hydra
 		} finally {
 			app.unmount();
 		}
-		expect(container.innerHTML).toBe('');
+		expect(container.childNodes.length).toBe(0);
 	});
 
 	it('follows its props at the root of the component', async () => {
@@ -109,6 +143,25 @@ describe('tsrx-vue a component that is a @try body’s whole output, after hydra
 		} finally {
 			app.unmount();
 		}
-		expect(container.innerHTML).toBe('');
+		expect(container.childNodes.length).toBe(0);
+	});
+
+	it('replaces a VDOM component whose output is a fragment', async () => {
+		const { app, handled } = await hydrate(
+			VdomBody,
+			'<div><!--[--><button class="throws">fail</button><i>tail</i><!--]--><em>after</em></div>',
+			true,
+		);
+		try {
+			(container.querySelector('.throws') as HTMLElement).click();
+			await flush();
+			expect(container.innerHTML).toBe(
+				'<div><b class="caught">Error: clicked</b><em>after</em></div>',
+			);
+			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+		expect(container.childNodes.length).toBe(0);
 	});
 });

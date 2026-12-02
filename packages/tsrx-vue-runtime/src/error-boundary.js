@@ -540,25 +540,27 @@ function uses_node(block, node) {
 }
 
 /**
- * The last node of `block` that is in a parent node, or null.
+ * The first node of `block` that is in a parent node, or null. A component
+ * that is still waiting for its async setup holds the server's nodes in
+ * `pendingBlock`, as Vue reads them.
  *
  * @param {VaporBlock | undefined} block
  * @returns {Node | null}
  */
-function last_node(block) {
+function first_node(block) {
 	if (!block) return null;
 	if (block instanceof Node) return block.parentNode ? block : null;
 	if (Array.isArray(block)) {
-		for (let i = block.length - 1; i >= 0; i--) {
-			const node = last_node(block[i]);
+		for (const item of block) {
+			const node = first_node(item);
 			if (node) return node;
 		}
 		return null;
 	}
 	if (vapor.isFragment(block)) {
-		return block.anchor?.parentNode ? block.anchor : last_node(block.nodes);
+		return first_node(block.nodes) ?? (block.anchor?.parentNode ? block.anchor : null);
 	}
-	if (vapor.isVaporComponent(block)) return last_node(block.block);
+	if (vapor.isVaporComponent(block)) return first_node(block.pendingBlock || block.block);
 	return null;
 }
 
@@ -581,11 +583,12 @@ function resolve_value(current, value, anchor, owner = null) {
 			const old_anchor = current.anchor;
 			// Hydrating adopts the server's nodes and inserts none, so the anchor
 			// of a fragment made around a hydrated block, such as a component
-			// that is the content's root, isn't in the document: put it after
-			// the block's nodes, where inserting it would have put it.
+			// that is the content's root, isn't in the document. Put it just
+			// before the block's first node, outside the range that removing the
+			// block takes away, so what replaces the block goes where it was.
 			if (old_anchor && !old_anchor.parentNode) {
-				const last = last_node(current.nodes);
-				last?.parentNode?.insertBefore(old_anchor, last.nextSibling);
+				const first = first_node(current.nodes);
+				if (first?.isConnected) first.parentNode?.insertBefore(old_anchor, first);
 			}
 			if (old_anchor && old_anchor.parentNode) {
 				const parent = old_anchor.parentNode;
