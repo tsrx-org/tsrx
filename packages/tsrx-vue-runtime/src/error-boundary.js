@@ -790,7 +790,7 @@ function drop_content(instance, scope) {
 			vapor.queuePostRenderEffect(
 				() => dropping_for(instance, () => scope.stop()),
 				undefined,
-				/** @type {never} */ (suspense),
+				suspense,
 			);
 		}
 		return;
