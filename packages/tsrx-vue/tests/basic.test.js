@@ -2947,6 +2947,45 @@ export function Card(${params}: any) @{
 		expect(code).not.toContain('{<__TsrxErrorBoundary');
 	});
 
+	it('renders a @try with @pending and no @catch inside element children as a child element', () => {
+		const { code } = compile(
+			`function App() @{
+				<div class="wrap">
+					{'before'}
+					@try {
+						<Child />
+					} @pending {
+						<p>{'Loading'}</p>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// Like a boundary: an expression child doesn't hydrate a component.
+		expect(code).toContain("{'before'}<__Suspense v-slots=");
+		expect(code).not.toContain('{<__Suspense');
+	});
+
+	it('renders a @try with @pending and no @catch among fragment children as a child element', () => {
+		const { code } = compile(
+			`function App() @{
+				<>
+					@try {
+						<Child />
+					} @pending {
+						<p>{'Loading'}</p>
+					}
+					<i />
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<><__Suspense v-slots=');
+		expect(code).not.toContain('{<__Suspense');
+	});
+
 	it('does not generate a catch fallback component without @pending', () => {
 		const { code } = compile(
 			`export function App() @{

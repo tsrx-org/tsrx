@@ -3331,7 +3331,8 @@ function render_element_ifs_as_directives(program, transform_context) {
  * expression container (`{<__TsrxErrorBoundary … />}`). vue-jsx-vapor renders
  * an expression child through a text placeholder, which can't hydrate a
  * component: Vue stops with "No current hydration node was found", and the
- * body no longer updates. A child component hydrates.
+ * body no longer updates. A child component hydrates. The same goes for the
+ * `Suspense` a `@try` with `@pending` and no `@catch` renders on its own.
  *
  * @param {AST.Program} program
  */
@@ -3347,7 +3348,8 @@ function place_boundaries_as_children(program) {
 				child.type === 'JSXExpressionContainer' &&
 				child.expression.type === 'JSXElement' &&
 				child.expression.openingElement.name.type === 'JSXIdentifier' &&
-				child.expression.openingElement.name.name === ERROR_BOUNDARY_INTERNAL_NAME
+				(child.expression.openingElement.name.name === ERROR_BOUNDARY_INTERNAL_NAME ||
+					child.expression.openingElement.name.name === SUSPENSE_INTERNAL_NAME)
 			) {
 				changed = true;
 				return /** @type {ESTreeJSX.JSXElement} */ (child.expression);
