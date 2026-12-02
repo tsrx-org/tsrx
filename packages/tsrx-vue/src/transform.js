@@ -1765,6 +1765,7 @@ function read_children_from_default_slot(fn, name, ctx) {
 		catch_helpers: catch_helpers.get(ctx) ?? null,
 		catch_helper_children: null,
 		seen_helpers: undefined,
+		helper_prop_reads: param?.type === 'Identifier' ? new Map() : null,
 		// Shared by reference: the scope visitors copy the state for each scope.
 		rewrites: { count: 0 },
 	};
@@ -1797,24 +1798,323 @@ function read_children_from_default_slot(fn, name, ctx) {
 	}
 
 	const body = rewrite_children_reads(/** @type {AST.Node} */ (fn.body), state);
-	if (state.rewrites.count === 0) {
+	const declarations = prop_declaration_reads(body, state);
+	if (state.rewrites.count === 0 && declarations.length === 0) {
 		return fn;
 	}
 
-	ctx.needs_use_slots = true;
-	// `const _$_Card_slots = _$_useSlots();`
-	const slot_declaration = b.const(state.slots_id, b.call(USE_SLOTS_INTERNAL_NAME));
+	/** @type {AST.Statement[]} */
+	const setup = [];
+	if (state.rewrites.count > 0) {
+		ctx.needs_use_slots = true;
+		// `const _$_Card_slots = _$_useSlots();`
+		setup.push(b.const(state.slots_id, b.call(USE_SLOTS_INTERNAL_NAME)));
+	}
 	const statements =
 		body.type === 'BlockStatement' ? body.body : [b.return(/** @type {AST.Expression} */ (body))];
 	return /** @type {AST.Function} */ ({
 		...fn,
 		params,
 		body: b.block(
-			[slot_declaration, ...statements],
+			[...setup, ...declarations, ...statements],
 			body.type === 'BlockStatement' && has_location(body) ? body : undefined,
 		),
 		...(fn.type === 'ArrowFunctionExpression' ? { expression: false } : null),
 	});
+}
+
+/**
+ * vue-jsx-vapor declares the props a component reads in its own body
+ * (`props.label`) and passes it every other one as an attribute, which falls
+ * through to its root element. A `@catch` body beside `@pending` renders
+ * through a helper component, so the props only it reads weren't declared:
+ * `<Card label="L" />` put `label="L"` on the root. For each prop the
+ * component's `@catch` helpers read and its own body doesn't, the component
+ * gets a bare read, `props.label;`, which vue-jsx-vapor's props macro sees as
+ * it does the read the same body without `@pending` would have. It runs once
+ * in setup, which Vue runs untracked, so it adds no dependency, and it is
+ * added after the children are rewritten, so `props.children;` stays a plain
+ * read.
+ *
+ * @param {AST.BlockStatement | AST.Expression} body the component's body, rewritten
+ * @param {ChildrenReadState} state
+ * @returns {AST.Statement[]}
+ */
+function prop_declaration_reads(body, state) {
+	const props_name = state.props_name;
+	const wanted = state.helper_prop_reads;
+	if (!props_name || !wanted?.size) return [];
+	/** @type {PropReadState} */
+	const own = {
+		props_name,
+		shadowed_names: new Set(),
+		reads: new Map(),
+		catch_helpers: null,
+		seen_helpers: new Set(),
+	};
+	collect_prop_reads(/** @type {AST.Node} */ (body), own);
+	/** @type {AST.Statement[]} */
+	const reads = [];
+	// Vue camelizes a declared prop's name, so a declared `'data-tone'` would
+	// be read as `dataTone`, and `props['data-tone']` would stop finding the
+	// attribute it finds now; so would a declared `dataTone` beside it.
+	/** @type {Set<string>} */
+	const kept_attributes = new Set();
+	for (const key of [...wanted.keys(), ...own.reads.keys()]) {
+		if (!IDENTIFIER_NAME.test(key)) kept_attributes.add(camelize_prop_name(key));
+	}
+	for (const [key, computed] of wanted) {
+		if (
+			own.reads.has(key) ||
+			!IDENTIFIER_NAME.test(key) ||
+			kept_attributes.has(key) ||
+			!is_declarable_prop_name(key)
+		) {
+			continue;
+		}
+		reads.push(
+			b.stmt(
+				computed
+					? b.member(b.id(props_name), b.literal(key), true)
+					: b.member(b.id(props_name), key),
+			),
+		);
+	}
+	return reads;
+}
+
+/** A name a property can be read by without a string key. */
+const IDENTIFIER_NAME = /^[\p{ID_Start}$_][\p{ID_Continue}$\u200C\u200D]*$/u;
+
+/**
+ * The names Vue reserves (it warns that a declared one "is a reserved
+ * property" and leaves it an attribute), as `@vue/shared`'s `isReservedProp`
+ * lists them.
+ */
+const RESERVED_PROP_NAMES = new Set([
+	'key',
+	'ref',
+	'ref_for',
+	'ref_key',
+	'onVnodeBeforeMount',
+	'onVnodeMounted',
+	'onVnodeBeforeUpdate',
+	'onVnodeUpdated',
+	'onVnodeBeforeUnmount',
+	'onVnodeUnmounted',
+]);
+
+/**
+ * Whether declaring `name` as a prop keeps what the body reads by it. Not a
+ * name Vue reserves, or one starting with `$`, which Vue won't declare either.
+ * Not one of Vue's own flags (`__v_isReactive`), which Vapor's props proxy
+ * answers `true` for, whatever is passed. Not one every object has
+ * (`hasOwnProperty`, `toString`): declared and not passed, it is an own
+ * `undefined` in the props the body reads, which hides the method the body
+ * calls.
+ *
+ * @param {string} name
+ * @returns {boolean}
+ */
+function is_declarable_prop_name(name) {
+	return (
+		!RESERVED_PROP_NAMES.has(name) &&
+		!name.startsWith('$') &&
+		!name.startsWith('__v_') &&
+		!Object.prototype.hasOwnProperty.call(Object.prototype, name)
+	);
+}
+
+/**
+ * The name Vue gives a declared prop (`data-tone` → `dataTone`).
+ *
+ * @param {string} name
+ * @returns {string}
+ */
+function camelize_prop_name(name) {
+	return name.replace(/-(\w)/g, (_, letter) => letter.toUpperCase());
+}
+
+/**
+ * @typedef {{
+ *   props_name: string,
+ *   shadowed_names: Set<string>,
+ *   reads: Map<string, boolean>,
+ *   catch_helpers: Map<string, AST.FunctionExpression> | null,
+ *   seen_helpers: Set<AST.FunctionExpression>,
+ * }} PropReadState
+ */
+
+/**
+ * Collects into `state.reads` the props read by name on `state.props_name`
+ * (`props.label`, `props['aria-label']`, with whether the key was a string),
+ * where no inner scope declares the name again, as vue-jsx-vapor's props
+ * macro finds them. With `state.catch_helpers`, also what the `@catch`
+ * helpers rendered with those props read.
+ *
+ * @param {AST.Node} node
+ * @param {PropReadState} state
+ * @returns {void}
+ */
+function collect_prop_reads(node, state) {
+	walk(node, state, {
+		MemberExpression(member, { state, next }) {
+			const key = member.computed
+				? member.property.type === 'Literal' && typeof member.property.value === 'string'
+					? member.property.value
+					: null
+				: member.property.type === 'Identifier'
+					? member.property.name
+					: null;
+			if (
+				key !== null &&
+				member.object.type === 'Identifier' &&
+				member.object.name === state.props_name &&
+				!state.shadowed_names.has(state.props_name) &&
+				!state.reads.has(key)
+			) {
+				state.reads.set(key, member.computed);
+			} else if (!state.shadowed_names.has(state.props_name)) {
+				// A read the props macro doesn't see, `(props as any)['data-tone']` or
+				// `` props[`data-tone`] ``: what it names isn't declared, but a name
+				// Vue would camelize still keeps its camelized name undeclared
+				// (`prop_declaration_reads`).
+				let object = /** @type {AST.Node} */ (member.object);
+				while (
+					TS_EXPRESSION_WRAPPERS.has(object.type) ||
+					object.type === 'ParenthesizedExpression'
+				) {
+					object = /** @type {AST.Node} */ (
+						/** @type {{ expression: AST.Node }} */ (object).expression
+					);
+				}
+				const property = /** @type {AST.Node} */ (member.property);
+				const name =
+					key ??
+					(member.computed &&
+					property.type === 'TemplateLiteral' &&
+					property.expressions.length === 0
+						? property.quasis[0].value.cooked
+						: null);
+				if (
+					typeof name === 'string' &&
+					!IDENTIFIER_NAME.test(name) &&
+					object.type === 'Identifier' &&
+					object.name === state.props_name &&
+					!state.reads.has(name)
+				) {
+					state.reads.set(name, true);
+				}
+			}
+			next();
+		},
+		// `<props.Tag />`, which the props macro reads as `props.Tag`.
+		JSXMemberExpression(member, { state, next }) {
+			if (
+				member.object.type === 'JSXIdentifier' &&
+				member.object.name === state.props_name &&
+				!state.shadowed_names.has(state.props_name) &&
+				!state.reads.has(member.property.name)
+			) {
+				state.reads.set(member.property.name, false);
+			}
+			next();
+		},
+		// A type, which the props macro skips and the output erases, except the
+		// expressions TypeScript wraps (`as`, `!`, `satisfies`, `<T>x`, `f<T>`).
+		_(node, { next }) {
+			if (node.type.startsWith('TS') && !TS_EXPRESSION_WRAPPERS.has(node.type)) return;
+			next();
+		},
+		JSXElement(element, { state, next }) {
+			const name = element.openingElement.name;
+			const helper =
+				state.catch_helpers && name.type === 'JSXIdentifier'
+					? state.catch_helpers.get(name.name)
+					: undefined;
+			if (
+				helper &&
+				!state.shadowed_names.has(state.props_name) &&
+				passes_binding(/** @type {ESTreeJSX.JSXElement} */ (element), state.props_name)
+			) {
+				for (const [key, computed] of catch_helper_prop_reads(
+					helper,
+					state.props_name,
+					state.catch_helpers,
+					state.seen_helpers,
+				)) {
+					if (!state.reads.has(key)) state.reads.set(key, computed);
+				}
+			}
+			next();
+		},
+		FunctionDeclaration: rewrite_function_shadowed_refs,
+		FunctionExpression: rewrite_function_shadowed_refs,
+		ArrowFunctionExpression: rewrite_function_shadowed_refs,
+		CatchClause: rewrite_head_shadowed_refs,
+		ForStatement: rewrite_head_shadowed_refs,
+		ForInStatement: rewrite_head_shadowed_refs,
+		ForOfStatement: rewrite_head_shadowed_refs,
+		SwitchStatement: rewrite_switch_shadowed_refs,
+		ClassExpression: rewrite_class_shadowed_refs,
+		StaticBlock: rewrite_static_block_shadowed_refs,
+		TSEnumDeclaration: rewrite_enum_shadowed_refs,
+		BlockStatement(block, context) {
+			if (context.path.length === 0) return context.next();
+			return rewrite_block_shadowed_refs(block, context);
+		},
+	});
+}
+
+/** The TypeScript nodes that wrap an expression, which a type walk goes into. */
+const TS_EXPRESSION_WRAPPERS = new Set([
+	'TSAsExpression',
+	'TSSatisfiesExpression',
+	'TSNonNullExpression',
+	'TSTypeAssertion',
+	'TSInstantiationExpression',
+]);
+
+/**
+ * What `catch_helper_prop_reads` found for each helper, by the name of the
+ * props it reads: a helper renders a nested one from both of its boundaries.
+ *
+ * @type {WeakMap<AST.FunctionExpression, Map<string, Map<string, boolean>>>}
+ */
+const catch_helper_prop_read_cache = new WeakMap();
+
+/**
+ * The props a `@catch` helper reads on the component's props it gets as
+ * `props_name`, also through a helper it renders with them.
+ *
+ * @param {AST.FunctionExpression} helper
+ * @param {string} props_name
+ * @param {Map<string, AST.FunctionExpression>} helpers
+ * @param {Set<AST.FunctionExpression>} seen
+ * @returns {Map<string, boolean>}
+ */
+function catch_helper_prop_reads(helper, props_name, helpers, seen) {
+	let known = catch_helper_prop_read_cache.get(helper);
+	const cached = known?.get(props_name);
+	if (cached) return cached;
+	if (seen.has(helper)) return new Map();
+	seen.add(helper);
+	try {
+		/** @type {PropReadState} */
+		const state = {
+			props_name,
+			shadowed_names: new Set(),
+			reads: new Map(),
+			catch_helpers: helpers,
+			seen_helpers: seen,
+		};
+		collect_prop_reads(/** @type {AST.Node} */ (helper.body), state);
+		if (!known) catch_helper_prop_read_cache.set(helper, (known = new Map()));
+		known.set(props_name, state.reads);
+		return state.reads;
+	} finally {
+		seen.delete(helper);
+	}
 }
 
 /**
@@ -1901,6 +2201,7 @@ function rewrite_children_reads(body, state) {
 			},
 			JSXElement(node, { state, next }) {
 				const walked = /** @type {ESTreeJSX.JSXElement} */ (next() ?? node);
+				note_catch_helper_prop_reads(walked, state);
 				return (
 					pass_children_to_catch_helper(walked, state) ?? (walked === node ? undefined : walked)
 				);
@@ -1996,6 +2297,34 @@ function pass_children_to_catch_helper(node, state) {
 			]),
 		},
 	};
+}
+
+/**
+ * Records in `state.helper_prop_reads` the props a `@catch` helper that
+ * `element` renders reads on the component's props (`prop_declaration_reads`).
+ *
+ * @param {ESTreeJSX.JSXElement} element
+ * @param {ChildrenReadState} state
+ * @returns {void}
+ */
+function note_catch_helper_prop_reads(element, state) {
+	const name = element.openingElement.name;
+	const props_name = state.props_name;
+	const helpers = state.catch_helpers;
+	const helper = helpers && name.type === 'JSXIdentifier' ? helpers.get(name.name) : undefined;
+	if (
+		!helpers ||
+		!helper ||
+		!props_name ||
+		!state.helper_prop_reads ||
+		state.shadowed_names.has(props_name) ||
+		!passes_binding(element, props_name)
+	) {
+		return;
+	}
+	for (const [key, computed] of catch_helper_prop_reads(helper, props_name, helpers, new Set())) {
+		if (!state.helper_prop_reads.has(key)) state.helper_prop_reads.set(key, computed);
+	}
 }
 
 /**
@@ -2205,6 +2534,7 @@ function read_children_in_catch_helper(fn, entry, helpers, found) {
  *   catch_helpers: Map<string, AST.FunctionExpression> | null,
  *   catch_helper_children: Map<string, Map<string, CatchHelperChildren>> | null,
  *   seen_helpers?: Set<AST.FunctionExpression>,
+ *   helper_prop_reads?: Map<string, boolean> | null,
  *   rewrites: { count: number },
  * }} ChildrenReadState
  */
@@ -3855,21 +4185,32 @@ function render_element_ifs_as_directives(program, transform_context) {
  * component: Vue stops with "No current hydration node was found", and the
  * body no longer updates. A child component hydrates.
  *
+ * The same goes for the `Suspense` a `@try` with `@pending` and no `@catch`
+ * renders on its own, among an element's children only: vue-jsx-vapor's
+ * client build flattens a fragment (`<>`, or Vue's `Fragment`, as a keyed
+ * row renders) into its parent while its server build keeps the fragment's
+ * `<!--[-->` range, so a component there hydrates but the fragment's later
+ * siblings are removed (as for a boundary), where the expression child keeps
+ * them, frozen. Only a `Suspense` this compiler made moves, not an authored
+ * component of that name.
+ *
  * @param {AST.Program} program
  */
 function place_boundaries_as_children(program) {
 	/**
 	 * @param {ESTreeJSX.JSXElement['children']} children
+	 * @param {boolean} in_element
 	 * @returns {ESTreeJSX.JSXElement['children'] | null}
 	 */
-	const place = (children) => {
+	const place = (children, in_element) => {
 		let changed = false;
 		const placed = children.map((child) => {
 			if (
 				child.type === 'JSXExpressionContainer' &&
 				child.expression.type === 'JSXElement' &&
 				child.expression.openingElement.name.type === 'JSXIdentifier' &&
-				child.expression.openingElement.name.name === ERROR_BOUNDARY_INTERNAL_NAME
+				(child.expression.openingElement.name.name === ERROR_BOUNDARY_INTERNAL_NAME ||
+					(in_element && is_generated_suspense(child.expression)))
 			) {
 				changed = true;
 				return /** @type {ESTreeJSX.JSXElement} */ (child.expression);
@@ -3878,13 +4219,14 @@ function place_boundaries_as_children(program) {
 		});
 		return changed ? placed : null;
 	};
+	const fragment_names = vue_fragment_names(program);
 	const walked = /** @type {AST.Program} */ (
 		walk(/** @type {AST.Node} */ (program), null, {
 			JSXElement(node, { next }) {
 				const element = /** @type {ESTreeJSX.JSXElement} */ (
 					/** @type {unknown} */ (next() ?? node)
 				);
-				const children = place(element.children);
+				const children = place(element.children, !is_fragment_element(element, fragment_names));
 				return children
 					? /** @type {AST.Node} */ (/** @type {unknown} */ ({ ...element, children }))
 					: undefined;
@@ -3893,7 +4235,7 @@ function place_boundaries_as_children(program) {
 				const fragment = /** @type {ESTreeJSX.JSXFragment} */ (
 					/** @type {unknown} */ (next() ?? node)
 				);
-				const children = place(fragment.children);
+				const children = place(fragment.children, false);
 				return children
 					? /** @type {AST.Node} */ (/** @type {unknown} */ ({ ...fragment, children }))
 					: undefined;
@@ -3901,6 +4243,81 @@ function place_boundaries_as_children(program) {
 		})
 	);
 	program.body = walked.body;
+}
+
+/**
+ * The local names the module binds to Vue's `Fragment` (`import { Fragment as
+ * Group } from 'vue'`), besides `Fragment` itself.
+ *
+ * @param {AST.Program} program
+ * @returns {Set<string>}
+ */
+function vue_fragment_names(program) {
+	/** @type {Set<string>} */
+	const names = new Set(['Fragment', FRAGMENT_INTERNAL_NAME]);
+	for (const node of program.body) {
+		if (node.type !== 'ImportDeclaration' || node.source.value !== 'vue') continue;
+		for (const specifier of node.specifiers) {
+			if (specifier.type === 'ImportSpecifier' && imported_name(specifier) === 'Fragment') {
+				names.add(specifier.local.name);
+			}
+		}
+	}
+	return names;
+}
+
+/**
+ * Whether `element` may be Vue's `Fragment`: `<Fragment>`, a name the module
+ * imports it as, `<X.Fragment>`, or the `<__Fragment key>` of a keyed row. A
+ * component of that name that isn't Vue's counts too, which only keeps an
+ * expression child where it was. So does a `<template>` with `v-if`,
+ * `v-else-if` or `v-else`, or without `v-for` or `v-slot`: vue-jsx-vapor's
+ * server build renders a plain one as an inert `<template>` element and a
+ * conditional one as an empty range, which a child component's hydration
+ * then reads past.
+ *
+ * @param {ESTreeJSX.JSXElement} element
+ * @param {Set<string>} fragment_names
+ * @returns {boolean}
+ */
+function is_fragment_element(element, fragment_names) {
+	const name = element.openingElement.name;
+	if (name.type === 'JSXIdentifier') {
+		if (name.name === 'template') {
+			/** @type {string[]} */
+			const names = [];
+			for (const attribute of element.openingElement.attributes) {
+				if (attribute.type !== 'JSXAttribute') continue;
+				names.push(
+					attribute.name.type === 'JSXNamespacedName'
+						? attribute.name.namespace.name
+						: attribute.name.name,
+				);
+			}
+			if (names.some((name) => name === 'v-if' || name === 'v-else-if' || name === 'v-else')) {
+				return true;
+			}
+			return !names.some((name) => name === 'v-for' || name === 'v-slot');
+		}
+		return fragment_names.has(name.name);
+	}
+	return name.type === 'JSXMemberExpression' && name.property.name === 'Fragment';
+}
+
+/**
+ * Whether `element` is the `Suspense` a `@try` with `@pending` renders
+ * (`create_vapor_pending_boundary_from_default_slot` marks it).
+ *
+ * @param {ESTreeJSX.JSXElement | AST.TSRXJSXElement} element
+ * @returns {boolean}
+ */
+function is_generated_suspense(element) {
+	const name = element.openingElement.name;
+	return (
+		name.type === 'JSXIdentifier' &&
+		name.name === SUSPENSE_INTERNAL_NAME &&
+		/** @type {AST.TSRXJSXElement} */ (element).metadata?.vapor_pending_fallback !== undefined
+	);
 }
 
 /**
@@ -4436,6 +4853,13 @@ function lower_scope_switches(element, transform_context) {
 			? { ...element, openingElement: { ...element.openingElement, attributes } }
 			: element;
 	}
+	if (
+		name.name === SUSPENSE_INTERNAL_NAME &&
+		/** @type {AST.TSRXJSXElement} */ (/** @type {unknown} */ (element)).metadata
+			?.vapor_pending_fallback !== undefined
+	) {
+		return lower_suspense_switches(element, transform_context);
+	}
 	if (name.name === ERROR_BOUNDARY_INTERNAL_NAME || name.name === PENDING_BODY_INTERNAL_NAME) {
 		return lower_boundary_switches(
 			element,
@@ -4486,28 +4910,100 @@ function lower_boundary_switches(element, names, transform_context) {
 		) {
 			return attribute;
 		}
-		const fn = /** @type {AST.Expression} */ (attribute.value.expression);
-		if (fn.type !== 'ArrowFunctionExpression' && fn.type !== 'FunctionExpression') {
-			return attribute;
-		}
-		const body = /** @type {AST.Expression | AST.BlockStatement} */ (fn.body);
-		const inner =
-			body.type === 'CallExpression' &&
-			body.arguments.length === 0 &&
-			body.callee.type === 'ArrowFunctionExpression' &&
-			!body.callee.async &&
-			body.callee.params.length === 0 &&
-			body.callee.body.type === 'BlockStatement'
-				? body.callee.body
-				: null;
-		const lowered = lower_setup_switches(
-			inner
-				? /** @type {AST.ArrowFunctionExpression} */ ({ ...fn, expression: false, body: inner })
-				: fn,
+		const lowered = lower_body_switches(
+			/** @type {AST.Expression} */ (attribute.value.expression),
 			transform_context,
 		);
 		return lowered
 			? { ...attribute, value: to_jsx_expression_container(lowered, attribute.value) }
+			: attribute;
+	});
+	return attributes.some(
+		(attribute, index) => attribute !== element.openingElement.attributes[index],
+	)
+		? { ...element, openingElement: { ...element.openingElement, attributes } }
+		: element;
+}
+
+/**
+ * `fn`, a function that renders a body, with the `@switch`es it returns
+ * lowered (`lower_setup_switches`), or `null` when it has none. A body is
+ * `() => (() => { …; return <p /> })()`; the inner function's statements
+ * become the outer's, where the `computed`s are declared.
+ *
+ * @param {AST.Expression} fn
+ * @param {TransformContext} transform_context
+ * @returns {AST.FunctionExpression | AST.ArrowFunctionExpression | null}
+ */
+function lower_body_switches(fn, transform_context) {
+	if (fn.type !== 'ArrowFunctionExpression' && fn.type !== 'FunctionExpression') {
+		return null;
+	}
+	const body = /** @type {AST.Expression | AST.BlockStatement} */ (fn.body);
+	const inner =
+		fn.params.length === 0 &&
+		body.type === 'CallExpression' &&
+		body.arguments.length === 0 &&
+		body.callee.type === 'ArrowFunctionExpression' &&
+		!body.callee.async &&
+		body.callee.params.length === 0 &&
+		body.callee.body.type === 'BlockStatement'
+			? body.callee.body
+			: null;
+	return lower_setup_switches(
+		inner
+			? /** @type {AST.ArrowFunctionExpression} */ ({ ...fn, expression: false, body: inner })
+			: fn,
+		transform_context,
+	);
+}
+
+/**
+ * `element`, the `Suspense` of a `@try` with `@pending`, with the `@switch`es
+ * that its `default` slot returns lowered (`lower_body_switches`). Without a
+ * `@catch`, that slot renders the `@try` body itself; `Suspense` calls it each
+ * time it renders the body, so a `computed` declared in it lives as long as
+ * that render. With a `@catch`, the slot renders a `TsrxErrorBoundary`, whose
+ * `content` is lowered as that element.
+ *
+ * @param {ESTreeJSX.JSXElement} element
+ * @param {TransformContext} transform_context
+ * @returns {ESTreeJSX.JSXElement}
+ */
+function lower_suspense_switches(element, transform_context) {
+	const attributes = element.openingElement.attributes.map((attribute) => {
+		if (
+			attribute.type !== 'JSXAttribute' ||
+			attribute.name.type !== 'JSXIdentifier' ||
+			attribute.name.name !== 'v-slots' ||
+			attribute.value?.type !== 'JSXExpressionContainer' ||
+			attribute.value.expression.type !== 'ObjectExpression'
+		) {
+			return attribute;
+		}
+		const slots = attribute.value.expression;
+		let changed = false;
+		const properties = slots.properties.map((property) => {
+			if (
+				property.type !== 'Property' ||
+				property.computed ||
+				get_static_name(property.key) !== 'default'
+			) {
+				return property;
+			}
+			const lowered = lower_body_switches(
+				/** @type {AST.Expression} */ (property.value),
+				transform_context,
+			);
+			if (!lowered) return property;
+			changed = true;
+			return { ...property, value: lowered };
+		});
+		return changed
+			? {
+					...attribute,
+					value: to_jsx_expression_container({ ...slots, properties }, attribute.value),
+				}
 			: attribute;
 	});
 	return attributes.some(

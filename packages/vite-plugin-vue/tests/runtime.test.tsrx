@@ -928,11 +928,75 @@ function ErrorBoundaryApp() @{
 	}
 }
 
-function MaybeThrow(props: { shouldThrow: boolean }) @{
+// Its setup runs once: a later prop change updates the prop in place.
+function MaybeThrowInSetup(props: { shouldThrow: boolean }) @{
 	if (props.shouldThrow) {
-		throw new Error('conditional boom');
+		throw new Error('setup boom');
 	}
 	<p class="ok">{'no error'}</p>
+}
+
+function conditional_boom(): string {
+	throw new Error('conditional boom');
+}
+
+function MaybeThrow(props: { shouldThrow: boolean }) @{
+	<p class="ok">{props.shouldThrow ? conditional_boom() : 'no error'}</p>
+}
+
+function SetupToggleApp() @{
+	const fail = ref(false);
+	<>
+		@try {
+			<MaybeThrowInSetup shouldThrow={fail.value} />
+		} @catch (err) {
+			<p class="caught">{(err as Error).message}</p>
+		}
+		<button class="trigger-error" onClick={() => (fail.value = true)}>
+			{'break'}
+		</button>
+	</>
+}
+
+const root_props_n = ref(1);
+
+function RootCounter(props: { n: number }) @{
+	const count = ref(0);
+	<button class="root-counter" onClick={() => count.value++}>
+		{props.n + ':' + count.value}
+	</button>
+}
+
+function RootPropsApp() @{
+	@try {
+		<RootCounter n={root_props_n.value} />
+	} @catch (err) {
+		<p class="caught">{(err as Error).message}</p>
+	}
+}
+
+function root_checked(value: number): number {
+	if (value === 9) throw new Error('nine');
+	return value;
+}
+
+function RootPairApp() @{
+	@try {
+		<>
+			<RootCounter n={root_checked(root_props_n.value)} />
+			<RootCounter n={root_props_n.value + 1} />
+		</>
+	} @catch (err, reset) {
+		<button
+			class="pair-reset"
+			onClick={() => {
+				root_props_n.value = 1;
+				reset();
+			}}
+		>
+			{(err as Error).message}
+		</button>
+	}
 }
 
 function ErrorToggleApp() @{
@@ -1859,6 +1923,43 @@ describe('tsrx-vue runtime', () => {
 		expect(text('.watcher-caught')).toBe('watcher boom');
 		expect(text('.writer')).toBe('writer');
 		expect(container.querySelector('.writer-caught')).toBeNull();
+	});
+
+	it("updates the props of a @try body's root component in place, keeping its state", async () => {
+		root_props_n.value = 1;
+		await render(RootPropsApp);
+		await click('.root-counter');
+		expect(text('.root-counter')).toBe('1:1');
+
+		root_props_n.value = 2;
+		await flush();
+		expect(text('.root-counter')).toBe('2:1');
+	});
+
+	it("updates the props of components in a @try body's root fragment in place", async () => {
+		root_props_n.value = 1;
+		await render(RootPairApp);
+		(container.querySelectorAll('.root-counter')[1] as HTMLElement).click();
+		await flush();
+		root_props_n.value = 2;
+		await flush();
+		expect(texts('.root-counter')).toEqual(['2:0', '3:1']);
+
+		root_props_n.value = 9;
+		await flush();
+		expect(text('.pair-reset')).toBe('nine');
+
+		await click('.pair-reset');
+		expect(texts('.root-counter')).toEqual(['1:0', '2:0']);
+	});
+
+	it("doesn't run a @try body's root component's setup again when its props change", async () => {
+		await render(SetupToggleApp);
+		expect(text('.ok')).toBe('no error');
+
+		await click('.trigger-error');
+		expect(text('.ok')).toBe('no error');
+		expect(container.querySelector('.caught')).toBeNull();
 	});
 
 	it('recovers from error via reset and re-triggers on state change', async () => {

@@ -23,6 +23,23 @@ function Shown(props: { n: number }) @{
 	<p class="shown">{String(props.n)}</p>
 }
 
+function Counted(props: { n: number }) @{
+	const count = ref(0);
+	<button class="counted" onClick={() => count.value++}>
+		{props.n + ':' + count.value}
+	</button>
+}
+
+function CountedBody() @{
+	<div>
+		@try {
+			<Counted n={checked(hydrated_n.value)} />
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+	</div>
+}
+
 function ComponentBody() @{
 	<div>
 		@try {
@@ -218,6 +235,30 @@ describe('tsrx-vue a component that is a @try body’s whole output, after hydra
 		} finally {
 			app.unmount();
 			target.remove();
+		}
+	});
+
+	it('updates its props in place, keeping its state', async () => {
+		hydrated_n.value = 1;
+		const { app, handled } = await hydrate(
+			CountedBody,
+			'<div><button class="counted">1:0</button></div>',
+		);
+		const button = container.querySelector('.counted');
+		try {
+			(button as HTMLElement).click();
+			await flush();
+			hydrated_n.value = 2;
+			await flush();
+			expect(container.innerHTML).toBe('<div><button class="counted">2:1</button></div>');
+			expect(container.querySelector('.counted')).toBe(button);
+
+			hydrated_n.value = 9;
+			await flush();
+			expect(container.innerHTML).toBe('<div><b class="caught">Error: nine</b></div>');
+			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
 		}
 	});
 });

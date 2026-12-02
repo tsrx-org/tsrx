@@ -2947,6 +2947,152 @@ export function Card(${params}: any) @{
 		expect(code).not.toContain('{<__TsrxErrorBoundary');
 	});
 
+	it('renders a @try with @pending and no @catch inside element children as a child element', () => {
+		const { code } = compile(
+			`function App() @{
+				<div class="wrap">
+					{'before'}
+					@try {
+						<Child />
+					} @pending {
+						<p>{'Loading'}</p>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// Like a boundary: an expression child doesn't hydrate a component.
+		expect(code).toContain("{'before'}<__Suspense v-slots=");
+		expect(code).not.toContain('{<__Suspense');
+	});
+
+	it('keeps a @try with @pending and no @catch among fragment children an expression child', () => {
+		const { code } = compile(
+			`function App() @{
+				<>
+					@try {
+						<Child />
+					} @pending {
+						<p>{'Loading'}</p>
+					}
+					<i />
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// vue-jsx-vapor's client build flattens the fragment, its server build
+		// keeps a range: a child component would hydrate and remove `<i />`.
+		expect(code).toContain('<>{<__Suspense v-slots=');
+	});
+
+	it("keeps a @try with @pending and no @catch among Vue Fragment's children an expression child", () => {
+		const { code } = compile(
+			`import { Fragment } from 'vue';
+			function App() @{
+				<div>
+					<Fragment>
+						@try {
+							<Child />
+						} @pending {
+							<p>{'Loading'}</p>
+						}
+						<i />
+					</Fragment>
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<Fragment>{<__Suspense v-slots=');
+	});
+
+	it("keeps a @try with @pending and no @catch among an aliased Fragment's children an expression child", () => {
+		const { code } = compile(
+			`import { Fragment as Group } from 'vue';
+			function App() @{
+				<div>
+					<Group>
+						@try {
+							<Child />
+						} @pending {
+							<p>{'Loading'}</p>
+						}
+						<i />
+					</Group>
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<Group>{<__Suspense v-slots=');
+	});
+
+	it("keeps a @try with @pending and no @catch among a <template v-if>'s or plain <template>'s children an expression child", () => {
+		for (const attributes of [
+			' v-if={ok}',
+			'',
+			' v-if={ok} v-slotfoo',
+			' v-for={n in [1]} v-if={ok}',
+		]) {
+			const { code } = compile(
+				`function App(props) @{
+					<div>
+						<template${attributes.replace('ok', 'props.ok')}>
+							@try {
+								<Child />
+							} @pending {
+								<p>{'Loading'}</p>
+							}
+							<i />
+						</template>
+						<u />
+					</div>
+				}`,
+				'App.tsrx',
+			);
+
+			expect(code).toContain('{<__Suspense v-slots=');
+		}
+	});
+
+	it("renders a @try with @pending and no @catch among a <template v-for>'s children as a child element", () => {
+		const { code } = compile(
+			`function App() @{
+				<div>
+					<template v-for={n in [1]}>
+						@try {
+							<Child />
+						} @pending {
+							<p>{'Loading'}</p>
+						}
+						<i />
+					</template>
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// vue-jsx-vapor renders the template's children in a range both its
+		// builds agree on.
+		expect(code).not.toContain('{<__Suspense');
+	});
+
+	it('leaves an authored component named __Suspense where it is', () => {
+		const { code } = compile(
+			`const __Suspense = Inner;
+			function App() @{
+				<div>
+					{<__Suspense label="x" />}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<div>{<__Suspense label="x" />}</div>');
+	});
+
 	it('does not generate a catch fallback component without @pending', () => {
 		const { code } = compile(
 			`export function App() @{
@@ -3470,6 +3616,101 @@ export function Card(${params}: any) @{
 			18,
 		);
 		expect(code).toContain('<p>{_$_Card_slots.default?.() ?? _$_Card_children}</p>');
+	});
+
+	it('reads in setup the props only a try/pending/catch catch helper reads', () => {
+		const { code } = compile(
+			`export function Card(props) @{
+				<div title={props.title}>
+					@try {
+						<span>{'Loaded'}</span>
+					} @pending {
+						<span>{'Loading'}</span>
+					} @catch (error) {
+						const read = (props) => props.hidden;
+						<span>{props.label}{props['aria-label']}{props.title}{read({})}</span>
+					}
+				</div>
+			}`,
+			'Card.tsrx',
+		);
+
+		// vue-jsx-vapor declares the props a component reads in its own body.
+		expect(code).toContain(
+			'export const Card = defineVaporComponent(function Card(props) {\n\tprops.label;\n',
+		);
+		expect(code.match(/^\tprops\.\w+;$/gm)).toEqual(['\tprops.label;']);
+		// A hyphenated name stays an attribute (Vue would camelize a declared one),
+		// and so does what a function in the catch body reads on its own props.
+		expect(code).not.toContain("props['aria-label'];");
+
+		const shapes = compile(
+			`function boom(): string { throw new Error('boom'); }
+			export function Camel(props: any) @{
+				<div>
+					@try { <b>{boom()}</b> } @pending { <i /> } @catch (e) {
+						<p>{props.dataTone}{props['data-tone']}</p>
+					}
+				</div>
+			}
+			export function Wrapped(props: any) @{
+				<div>
+					@try { <b>{boom()}</b> } @pending { <i /> } @catch (e) {
+						<p>{props.dataTone}{(props as any)['data-tone']}{props[\`aria-label\`]}{props.ariaLabel}</p>
+					}
+				</div>
+			}
+			export function Typed(props: { id: 'target' }) @{
+				<div>
+					@try { <b>{'ok'}</b> } @pending { <i /> } @catch (e) {
+						type Shape = { [props.id]: string };
+						<p>{'failed'}</p>
+					}
+				</div>
+			}
+			export function Tagged(props: any) @{
+				<div>
+					@try { <b>{'ok'}</b> } @pending { <i /> } @catch (e) {
+						<props.Tag />
+					}
+				</div>
+			}
+			export function Named(props: any) @{
+				<div>
+					@try { <b>{'ok'}</b> } @pending { <i /> } @catch (e) {
+						<p>{props.étiquette}{props.count!}</p>
+					}
+				</div>
+			}`,
+			'Shapes.tsrx',
+		).code;
+		// \`dataTone\` would take the \`data-tone\` attribute the body reads too; a
+		// read inside a type isn't one; a JSX member tag is; any identifier name.
+		expect(shapes.match(/^\tprops\.[^;]+;$/gm)).toEqual([
+			'\tprops.Tag;',
+			'\tprops.étiquette;',
+			'\tprops.count;',
+		]);
+		// Vue's reserved names and `$` names stay undeclared (declared, Vue warns
+		// they are reserved), and so do Vue's own flags (Vapor answers `true`)
+		// and the names every object has (`hasOwnProperty` would be an own
+		// `undefined`).
+		const reserved = compile(
+			`export function Card(props: any) @{
+				<div>
+					@try { <b>{'ok'}</b> } @pending { <i /> } @catch (e) {
+						<p>
+							{String(props.key)}{props.ref}{props.ref_for}{props.ref_key}
+							{props.onVnodeMounted}{props.$x}
+							{String(props.hasOwnProperty('label'))}{props.toString}{props.constructor}
+							{props.__proto__}{props.__v_isReactive}{props.label}
+						</p>
+					}
+				</div>
+			}`,
+			'Card.tsrx',
+		).code;
+		expect(reserved.match(/^\tprops\.[^;]+;$/gm)).toEqual(['\tprops.label;']);
 	});
 
 	it('leaves a try/pending/catch catch helper that reads no children as it is', () => {
@@ -4649,6 +4890,80 @@ describe("@tsrx/vue an element's @switch", () => {
 		// fragment's own child, as a component's whole output.
 		expect(code.match(/return null;/g)).toHaveLength(1);
 		expect(compile_to_volar_mappings(source, 'App.tsrx').code).not.toContain('_$_case');
+	});
+
+	it("lowers one in a @try body beside @pending without @catch, in Suspense's default slot", () => {
+		const source = `export function App(props: { kind: string }) @{
+			<div>
+				@try {
+					const label = props.kind + '!';
+					<p title={label}>
+						@switch (props.kind) {
+							@case 'a': {
+								<b>{'body'}</b>
+							}
+						}
+					</p>
+				} @pending {
+					<i>{'wait'}</i>
+				}
+			</div>
+		}`;
+		const { code, errors } = compile(source, 'App.tsrx');
+
+		expect(errors).toEqual([]);
+		expect(flat(code)).toContain(
+			flat(`default: () => {
+				const label = props.kind + '!';
+				const _$_case_`),
+		);
+		expect(code.match(/_\$_instance_computed\(/g)).toHaveLength(1);
+		expect(code).toMatch(/<b v-if=\{[^]*?\}>\{'body'\}<\/b>/);
+		expect(compile_to_volar_mappings(source, 'App.tsrx').code).not.toContain('_$_case');
+	});
+
+	it("leaves the default slot of an authored element named like the compiler's Suspense", () => {
+		const { code, errors } = compile(
+			`import { Widget as __Suspense } from './widget';
+			export function App() @{
+				<__Suspense v-slots={{ default: (kind: string) => (() => {
+					const kind = 'a';
+					return <p>
+						@switch (kind) {
+							@case 'a': {
+								<b>{'a'}</b>
+							}
+						}
+					</p>;
+				})() }} />
+			}`,
+			'App.tsrx',
+		);
+
+		expect(errors).toEqual([]);
+		// Unwrapped, the inner \`const kind\` would redeclare the slot's parameter.
+		expect(code).toContain('default: (kind: string) => (() => {');
+		expect(code).not.toContain('_$_instance_computed');
+
+		// The boundary's own bodies take no parameters; one that does keeps its
+		// inner function.
+		const boundary = compile(
+			`import { Widget as __TsrxErrorBoundary } from './widget';
+			export function App() @{
+				<__TsrxErrorBoundary content={(kind: string) => (() => {
+					const kind = 'a';
+					return <p>
+						@switch (kind) {
+							@case 'a': {
+								<b>{'a'}</b>
+							}
+						}
+					</p>;
+				})()} />
+			}`,
+			'App.tsrx',
+		).code;
+		expect(boundary).toContain('content={(kind: string) => (() => {');
 	});
 
 	it('lowers one in an object-form component setup', () => {
