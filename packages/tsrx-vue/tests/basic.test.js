@@ -3030,7 +3030,12 @@ export function Card(${params}: any) @{
 	});
 
 	it("keeps a @try with @pending and no @catch among a <template v-if>'s or plain <template>'s children an expression child", () => {
-		for (const attributes of [' v-if={ok}', '', ' v-if={ok} v-slotfoo']) {
+		for (const attributes of [
+			' v-if={ok}',
+			'',
+			' v-if={ok} v-slotfoo',
+			' v-for={n in [1]} v-if={ok}',
+		]) {
 			const { code } = compile(
 				`function App(props) @{
 					<div>
