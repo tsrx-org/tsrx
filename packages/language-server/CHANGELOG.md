@@ -1,5 +1,12 @@
 # @tsrx/language-server
 
+## 0.7.21
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @tsrx/typescript-plugin@0.7.21
+
 ## 0.7.20
 
 ### Patch Changes
