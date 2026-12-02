@@ -540,6 +540,29 @@ function uses_node(block, node) {
 }
 
 /**
+ * The last node of `block` that is in a parent node, or null.
+ *
+ * @param {VaporBlock | undefined} block
+ * @returns {Node | null}
+ */
+function last_node(block) {
+	if (!block) return null;
+	if (block instanceof Node) return block.parentNode ? block : null;
+	if (Array.isArray(block)) {
+		for (let i = block.length - 1; i >= 0; i--) {
+			const node = last_node(block[i]);
+			if (node) return node;
+		}
+		return null;
+	}
+	if (vapor.isFragment(block)) {
+		return block.anchor?.parentNode ? block.anchor : last_node(block.nodes);
+	}
+	if (vapor.isVaporComponent(block)) return last_node(block.block);
+	return null;
+}
+
+/**
  * @param {VaporRenderedBlock | undefined} current
  * @param {unknown} value
  * @param {Node | undefined} anchor
@@ -556,6 +579,14 @@ function resolve_value(current, value, anchor, owner = null) {
 	if (current) {
 		if (vapor.isFragment(current)) {
 			const old_anchor = current.anchor;
+			// Hydrating adopts the server's nodes and inserts none, so the anchor
+			// of a fragment made around a hydrated block, such as a component
+			// that is the content's root, isn't in the document: put it after
+			// the block's nodes, where inserting it would have put it.
+			if (old_anchor && !old_anchor.parentNode) {
+				const last = last_node(current.nodes);
+				last?.parentNode?.insertBefore(old_anchor, last.nextSibling);
+			}
 			if (old_anchor && old_anchor.parentNode) {
 				const parent = old_anchor.parentNode;
 				dropping_for(owner, () => vapor.remove(current.nodes, parent));
