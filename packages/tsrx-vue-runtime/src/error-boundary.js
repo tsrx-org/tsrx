@@ -280,8 +280,10 @@ function torn_down_by_render(error, source, boundary, state) {
 
 /**
  * Whether `info`, the third argument Vue passes an error hook, names an
- * unmount hook: `beforeUnmount` or `unmounted`, by name in development and as
- * the error reference's `#runtime-bum` / `#runtime-um` in production.
+ * unmount hook: `beforeUnmount` or `unmounted`, or `deactivated` (a `KeepAlive`
+ * deactivates a cached child where it would unmount it), by name in
+ * development and as the error reference's `#runtime-bum` / `#runtime-um` /
+ * `#runtime-da` in production.
  *
  * @param {unknown} info
  * @returns {boolean}
@@ -289,7 +291,10 @@ function torn_down_by_render(error, source, boundary, state) {
 function from_unmount_hook(info) {
 	return (
 		typeof info === 'string' &&
-		(info === 'unmounted hook' || info === 'beforeUnmount hook' || /#runtime-b?um$/.test(info))
+		(info === 'unmounted hook' ||
+			info === 'beforeUnmount hook' ||
+			info === 'deactivated hook' ||
+			/#runtime-(?:b?um|da)$/.test(info))
 	);
 }
 
@@ -325,7 +330,9 @@ function torn_down_with_dropped_content(source, info, boundary, state) {
  * @param {number} from
  */
 function record_dropped(state, from) {
-	state.dropped.push([from, /** @type {() => number} */ (vapor.nextUid)()]);
+	const to = /** @type {() => number} */ (vapor.nextUid)();
+	// No component between the two uids taken: nothing to route.
+	if (to - from > 1) state.dropped.push([from, to]);
 }
 
 /**
@@ -870,6 +877,12 @@ export function TsrxErrorBoundary(props, ctx) {
  * threw again to the app error handler. What stopping it throws goes on, as
  * for any content the fallback replaces.
  *
+ * It stops the scope in the flush after the render, once the mounted hooks
+ * of the components the content inserted into its elements have run, so
+ * each of them unmounts after it mounted, as before: one that sets up in
+ * `onMounted` and tears down in `onUnmounted` would otherwise get only the
+ * second. Until then the content's effects can still run, as before.
+ *
  * Inside a pending `Suspense` it keeps running until the boundary renders
  * again or goes, as before: stopping it would unmount an async component the
  * `Suspense` counts, which then never counts it down, and pausing it would
@@ -877,17 +890,31 @@ export function TsrxErrorBoundary(props, ctx) {
  * function can't tell which `Suspense` its content renders in (a slot's
  * owner can be outside it), so it keeps its content the same way. So does a
  * boundary on a Vue without `nextUid`, which can't tell the unmount errors of
- * the content it drops from its content's own (`torn_down_with_dropped_content`).
+ * the content it drops from its content's own (`torn_down_with_dropped_content`),
+ * or without `queuePostFlushCb`.
  *
  * @param {ComponentInternalInstance | null} instance
  * @param {EffectScope} scope
- * @returns {boolean} whether it stopped the scope
+ * @returns {boolean} whether it stops the scope
  */
 function drop_content(instance, scope) {
-	if (!instance || no_uid) return false;
+	if (!instance || no_uid || typeof vapor.queuePostFlushCb !== 'function') return false;
 	const suspense = /** @type {{ suspense?: SuspenseState | null }} */ (instance).suspense;
 	if (suspense?.pendingBranch && !suspense.isUnmounted) return false;
-	dropping_for(instance, () => scope.stop());
+	const state = boundary_states.get(instance);
+	vapor.queuePostFlushCb(() => {
+		// The boundary rendering again, or going, has stopped it already.
+		if (!scope.active) return;
+		// What stopping it throws goes on, as when a render swaps in the
+		// fallback (`torn_down_by_render`).
+		const outer = state?.removes_for_catch ?? false;
+		if (state) state.removes_for_catch = true;
+		try {
+			dropping_for(instance, () => scope.stop());
+		} finally {
+			if (state) state.removes_for_catch = outer;
+		}
+	});
 	return true;
 }
 

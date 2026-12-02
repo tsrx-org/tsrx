@@ -2,9 +2,13 @@ import {
 	createVaporApp,
 	defineComponent,
 	h,
+	onDeactivated,
+	onMounted,
 	onUnmounted,
 	ref,
 	template,
+	VaporKeepAlive,
+	VaporTeleport,
 	watch,
 	watchEffect,
 } from 'vue';
@@ -291,6 +295,84 @@ function TwinUnmountThrows() @{
 	}
 }
 
+// Sets up in onMounted and tears down in onUnmounted, as a chart or an
+// observer does: the dropped body unmounts it only after it mounted.
+function Paired() @{
+	let handle: { stop(): void } | undefined;
+	onMounted(() => {
+		log.push('mount paired');
+		handle = { stop: () => log.push('stop paired') };
+	});
+	onUnmounted(() => {
+		log.push('unmount paired');
+		handle!.stop();
+	});
+	<i />
+}
+
+function PairedDropped() @{
+	@try {
+		<div>
+			@try {
+				<section>
+					<Paired />
+					<span>{fail('inner body')}</span>
+				</section>
+			} @catch (err, reset) {
+				<button class="inner" onClick={reset}>
+					{String(err)}
+				</button>
+			}
+		</div>
+	} @catch (err) {
+		<b class="outer">{String(err)}</b>
+	}
+}
+
+function DeactivateThrows() @{
+	onDeactivated(() => {
+		throw new Error('deactivate');
+	});
+	<i />
+}
+
+// A KeepAlive in the dropped body deactivates its cached child rather than
+// unmounting it: what that throws is a teardown error too.
+function KeepAliveDropped() @{
+	@try {
+		<div>
+			@try {
+				<section>
+					<VaporKeepAlive>
+						<DeactivateThrows />
+					</VaporKeepAlive>
+					<span>{fail('inner body')}</span>
+				</section>
+			} @catch (err) {
+				<b class="inner">{String(err)}</b>
+			}
+		</div>
+	} @catch (err) {
+		<b class="outer">{String(err)}</b>
+	}
+}
+
+// What the dropped body teleported leaves the target with it.
+function TeleportDropped() @{
+	<div>
+		@try {
+			<section>
+				<VaporTeleport to="#drop-target">
+					<i class="teleported">{'tele ' + n.value}</i>
+				</VaporTeleport>
+				<span>{fail('teleport body')}</span>
+			</section>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+	</div>
+}
+
 const ready = ref(false);
 
 // The dropped body's own watcher releases the component the Suspense waits for.
@@ -384,6 +466,42 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		await flush();
 		expect(html('.body')).toBe('<b>one</b>');
 		expect(log).toEqual(['eval 1', 'unmount other']);
+		expect(handled).toEqual([]);
+	});
+
+	it('mounts a component of the dropped body before it unmounts it', async () => {
+		start(PairedDropped);
+		await flush();
+		expect(container.querySelector('.inner')?.textContent).toBe('Error: inner body');
+		expect(container.querySelector('.outer')).toBeNull();
+		expect(log).toEqual(['mount paired', 'unmount paired', 'stop paired']);
+		expect(handled).toEqual([]);
+	});
+
+	it('takes what the dropped body teleported out of the target', async () => {
+		const target = document.createElement('div');
+		target.id = 'drop-target';
+		document.body.append(target);
+		try {
+			start(TeleportDropped);
+			await flush();
+			expect(container.querySelector('.caught')?.textContent).toBe('Error: teleport body');
+			expect(target.querySelector('.teleported')).toBeNull();
+			n.value = 2;
+			await flush();
+			expect(target.querySelector('.teleported')).toBeNull();
+			expect(handled).toEqual([]);
+		} finally {
+			app?.unmount();
+			app = null;
+			target.remove();
+		}
+	});
+
+	it('passes on what a KeepAlive child of the dropped body throws as it deactivates', async () => {
+		start(KeepAliveDropped);
+		await flush();
+		expect(container.querySelector('.outer')?.textContent).toBe('Error: deactivate');
 		expect(handled).toEqual([]);
 	});
 

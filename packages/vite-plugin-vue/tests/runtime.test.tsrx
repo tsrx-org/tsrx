@@ -5175,8 +5175,7 @@ function WatchesSignal() @{
 }
 
 // A component of the content that never mounts, because its sibling throws,
-// would throw from a watcher while the @catch renders. Dropping the content
-// stops it first.
+// throws from a watcher while the @catch renders.
 function ContentWatcher() @{
 	@try {
 		@try {
@@ -6007,9 +6006,9 @@ describe('tsrx-vue a @catch that throws', () => {
 		app.unmount();
 	});
 
-	it('stops the watchers of a content component that never mounted', async () => {
+	it('keeps an error from a content component that never mounted in its own @catch', async () => {
 		const app = await mount(ContentWatcher, {});
-		expect(text('.inner-caught')).toBe('sync body');
+		expect(text('.inner-caught')).toBe('content watcher');
 		expect(container.querySelector('.outer-caught')).toBeNull();
 		expect(handled).toEqual([]);
 		app.unmount();
