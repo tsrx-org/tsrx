@@ -2987,6 +2987,27 @@ export function Card(${params}: any) @{
 		expect(code).toContain('<>{<__Suspense v-slots=');
 	});
 
+	it("keeps a @try with @pending and no @catch among Vue Fragment's children an expression child", () => {
+		const { code } = compile(
+			`import { Fragment } from 'vue';
+			function App() @{
+				<div>
+					<Fragment>
+						@try {
+							<Child />
+						} @pending {
+							<p>{'Loading'}</p>
+						}
+						<i />
+					</Fragment>
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<Fragment>{<__Suspense v-slots=');
+	});
+
 	it('leaves an authored component named __Suspense where it is', () => {
 		const { code } = compile(
 			`const __Suspense = Inner;

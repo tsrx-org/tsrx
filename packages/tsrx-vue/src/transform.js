@@ -3335,11 +3335,12 @@ function render_element_ifs_as_directives(program, transform_context) {
  *
  * The same goes for the `Suspense` a `@try` with `@pending` and no `@catch`
  * renders on its own, among an element's children only: vue-jsx-vapor's
- * client build flattens a fragment into its parent while its server build
- * keeps the fragment's `<!--[-->` range, so a component there hydrates but
- * the fragment's later siblings are removed (as for a boundary), where the
- * expression child keeps them, frozen. Only a `Suspense` this compiler made
- * moves, not an authored component of that name.
+ * client build flattens a fragment (`<>`, or Vue's `Fragment`, as a keyed
+ * row renders) into its parent while its server build keeps the fragment's
+ * `<!--[-->` range, so a component there hydrates but the fragment's later
+ * siblings are removed (as for a boundary), where the expression child keeps
+ * them, frozen. Only a `Suspense` this compiler made moves, not an authored
+ * component of that name.
  *
  * @param {AST.Program} program
  */
@@ -3372,7 +3373,7 @@ function place_boundaries_as_children(program) {
 				const element = /** @type {ESTreeJSX.JSXElement} */ (
 					/** @type {unknown} */ (next() ?? node)
 				);
-				const children = place(element.children, true);
+				const children = place(element.children, !is_fragment_element(element));
 				return children
 					? /** @type {AST.Node} */ (/** @type {unknown} */ ({ ...element, children }))
 					: undefined;
@@ -3389,6 +3390,22 @@ function place_boundaries_as_children(program) {
 		})
 	);
 	program.body = walked.body;
+}
+
+/**
+ * Whether `element` may be Vue's `Fragment`: `<Fragment>`, `<X.Fragment>`, or
+ * the `<__Fragment key>` of a keyed row. A component of that name that isn't
+ * Vue's counts too, which only keeps an expression child where it was.
+ *
+ * @param {ESTreeJSX.JSXElement} element
+ * @returns {boolean}
+ */
+function is_fragment_element(element) {
+	const name = element.openingElement.name;
+	if (name.type === 'JSXIdentifier') {
+		return name.name === 'Fragment' || name.name === FRAGMENT_INTERNAL_NAME;
+	}
+	return name.type === 'JSXMemberExpression' && name.property.name === 'Fragment';
 }
 
 /**
