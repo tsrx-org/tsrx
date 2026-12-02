@@ -866,6 +866,57 @@ function SameNameApp() @{
 	<SameName children="outer" />
 }
 
+const catch_label = ref('L0');
+let label_card_mounts = 0;
+
+function LabelCatch(props: any) @{
+	onMounted(() => label_card_mounts++);
+	<div class="labelled">
+		@try {
+			<b>{throw_now()}</b>
+		} @pending {
+			<i />
+		} @catch (e) {
+			@try {
+				<b>{throw_now()}</b>
+			} @pending {
+				<i />
+			} @catch (inner) {
+				<p class="label">{props.label}</p>
+			}
+		}
+	</div>
+}
+
+function LabelCatchApp() @{
+	<LabelCatch label={catch_label.value} />
+}
+
+// Reads a method every object has, and names Vue reserves.
+function ReservedCatch(props: any) @{
+	<div class="reserved">
+		@try {
+			<b>{throw_now()}</b>
+		} @pending {
+			<i />
+		} @catch (e) {
+			<p class="label">
+				{String(props.hasOwnProperty('label')) +
+					'|' +
+					props.label +
+					'|' +
+					String(props.key) +
+					'|' +
+					String(props.$x)}
+			</p>
+		}
+	</div>
+}
+
+function ReservedCatchApp() @{
+	<ReservedCatch label={catch_label.value} />
+}
+
 function AliasCatchApp() @{
 	<AliasCatch>
 		<u>{'kid'}</u>
@@ -1411,6 +1462,37 @@ describe('tsrx-vue @catch beside @pending', () => {
 		await render(SameNameBodyApp);
 		expect(container.querySelector('.own')?.textContent).toBe('inner');
 		expect(container.querySelector('.outer')?.textContent).toBe('outer');
+	});
+
+	it('keeps a prop only a nested @catch body reads off the root element, and follows it', async () => {
+		catch_label.value = 'L0';
+		label_card_mounts = 0;
+		await render(LabelCatchApp);
+		expect(html()).toBe('<div class="labelled"><p class="label">L0</p></div>');
+
+		catch_label.value = 'L1';
+		await flush();
+		expect(html()).toBe('<div class="labelled"><p class="label">L1</p></div>');
+		// Read once in setup, untracked: the component isn't set up again.
+		expect(label_card_mounts).toBe(1);
+	});
+
+	it('leaves the names every object has and the ones Vue reserves undeclared', async () => {
+		catch_label.value = 'L0';
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			await render(ReservedCatchApp);
+			expect(html()).toBe(
+				'<div class="reserved"><p class="label">true|L0|undefined|undefined</p></div>',
+			);
+
+			catch_label.value = 'L1';
+			await flush();
+			expect(container.querySelector('.label')?.textContent).toBe('true|L1|undefined|undefined');
+			expect(warn.mock.calls.map((args) => String(args[0]))).toEqual([]);
+		} finally {
+			warn.mockRestore();
+		}
 	});
 
 	it('gets a binding named `_`', async () => {

@@ -3618,6 +3618,101 @@ export function Card(${params}: any) @{
 		expect(code).toContain('<p>{_$_Card_slots.default?.() ?? _$_Card_children}</p>');
 	});
 
+	it('reads in setup the props only a try/pending/catch catch helper reads', () => {
+		const { code } = compile(
+			`export function Card(props) @{
+				<div title={props.title}>
+					@try {
+						<span>{'Loaded'}</span>
+					} @pending {
+						<span>{'Loading'}</span>
+					} @catch (error) {
+						const read = (props) => props.hidden;
+						<span>{props.label}{props['aria-label']}{props.title}{read({})}</span>
+					}
+				</div>
+			}`,
+			'Card.tsrx',
+		);
+
+		// vue-jsx-vapor declares the props a component reads in its own body.
+		expect(code).toContain(
+			'export const Card = defineVaporComponent(function Card(props) {\n\tprops.label;\n',
+		);
+		expect(code.match(/^\tprops\.\w+;$/gm)).toEqual(['\tprops.label;']);
+		// A hyphenated name stays an attribute (Vue would camelize a declared one),
+		// and so does what a function in the catch body reads on its own props.
+		expect(code).not.toContain("props['aria-label'];");
+
+		const shapes = compile(
+			`function boom(): string { throw new Error('boom'); }
+			export function Camel(props: any) @{
+				<div>
+					@try { <b>{boom()}</b> } @pending { <i /> } @catch (e) {
+						<p>{props.dataTone}{props['data-tone']}</p>
+					}
+				</div>
+			}
+			export function Wrapped(props: any) @{
+				<div>
+					@try { <b>{boom()}</b> } @pending { <i /> } @catch (e) {
+						<p>{props.dataTone}{(props as any)['data-tone']}{props[\`aria-label\`]}{props.ariaLabel}</p>
+					}
+				</div>
+			}
+			export function Typed(props: { id: 'target' }) @{
+				<div>
+					@try { <b>{'ok'}</b> } @pending { <i /> } @catch (e) {
+						type Shape = { [props.id]: string };
+						<p>{'failed'}</p>
+					}
+				</div>
+			}
+			export function Tagged(props: any) @{
+				<div>
+					@try { <b>{'ok'}</b> } @pending { <i /> } @catch (e) {
+						<props.Tag />
+					}
+				</div>
+			}
+			export function Named(props: any) @{
+				<div>
+					@try { <b>{'ok'}</b> } @pending { <i /> } @catch (e) {
+						<p>{props.étiquette}{props.count!}</p>
+					}
+				</div>
+			}`,
+			'Shapes.tsrx',
+		).code;
+		// \`dataTone\` would take the \`data-tone\` attribute the body reads too; a
+		// read inside a type isn't one; a JSX member tag is; any identifier name.
+		expect(shapes.match(/^\tprops\.[^;]+;$/gm)).toEqual([
+			'\tprops.Tag;',
+			'\tprops.étiquette;',
+			'\tprops.count;',
+		]);
+		// Vue's reserved names and `$` names stay undeclared (declared, Vue warns
+		// they are reserved), and so do Vue's own flags (Vapor answers `true`)
+		// and the names every object has (`hasOwnProperty` would be an own
+		// `undefined`).
+		const reserved = compile(
+			`export function Card(props: any) @{
+				<div>
+					@try { <b>{'ok'}</b> } @pending { <i /> } @catch (e) {
+						<p>
+							{String(props.key)}{props.ref}{props.ref_for}{props.ref_key}
+							{props.onVnodeMounted}{props.$x}
+							{String(props.hasOwnProperty('label'))}{props.toString}{props.constructor}
+							{props.__proto__}{props.__v_isReactive}{props.label}
+						</p>
+					}
+				</div>
+			}`,
+			'Card.tsrx',
+		).code;
+		expect(reserved.match(/^\tprops\.[^;]+;$/gm)).toEqual(['\tprops.label;']);
+	});
+
 	it('leaves a try/pending/catch catch helper that reads no children as it is', () => {
 		const { code } = compile(
 			`export function Card(props) @{
