@@ -11,6 +11,7 @@ import {
 	inject,
 	onBeforeUnmount,
 	onErrorCaptured,
+	onMounted,
 	onScopeDispose,
 	shallowRef,
 	ssrContextKey,
@@ -660,20 +661,32 @@ function create_boundary_nodes(render, instance) {
 
 	// Hydrating adopts the server's nodes and inserts none, so the anchor of a
 	// fragment made around a hydrated block isn't in the document. Put it in
-	// right after the mount, while those nodes are still where the server put
+	// as the boundary mounts, while those nodes are still where the server put
 	// them: a later swap can find them moved (into a deactivated `KeepAlive`'s
-	// storage) or gone from a cache (a VDOM host whose child changed its root).
-	// A client-only mount has inserted the anchor by then. A container that
-	// isn't in the document is fine: the anchor goes where the nodes are. The
-	// first swap still places it when this couldn't (`resolve_value`).
+	// storage) or gone from a cache (a VDOM host whose child changed its root),
+	// and an update a mounted hook queues runs after this. A client-only mount
+	// has inserted the anchor by then, and a container that isn't in the
+	// document is fine: the anchor goes where the nodes are. The first swap
+	// still places it when this couldn't (`resolve_value`).
 	const rendered = nodes[0];
 	if (rendered && vapor.isFragment(rendered) && rendered.anchor && !rendered.anchor.parentNode) {
-		queueMicrotask(() => {
+		let dropped = false;
+		onScopeDispose(() => {
+			dropped = true;
+		}, true);
+		const place = () => {
 			const current = nodes[0];
-			if (current !== rendered || !current.anchor || current.anchor.parentNode) return;
+			if (dropped || current !== rendered || !current.anchor || current.anchor.parentNode) return;
 			const first = first_node(current.nodes);
 			if (first?.parentNode) first.parentNode.insertBefore(current.anchor, first);
-		});
+		};
+		// The boundary's instance, or the component a plain-function call
+		// renders in, which may have mounted already.
+		const mounting = /** @type {{ isMounted?: boolean } | null} */ (
+			/** @type {unknown} */ (vapor.currentInstance)
+		);
+		if (mounting && !mounting.isMounted) onMounted(place);
+		else queueMicrotask(place);
 	}
 
 	return nodes;

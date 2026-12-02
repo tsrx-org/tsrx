@@ -2,6 +2,7 @@ import {
 	createVaporSSRApp,
 	defineComponent,
 	h,
+	onMounted,
 	ref,
 	Suspense,
 	VaporKeepAlive,
@@ -147,6 +148,35 @@ const StaleHost = defineComponent({
 	props: ['n'],
 	setup: () => () => h(SwitchingChild),
 });
+
+// The same, with the child changing its root as it mounts.
+const mounted_root_p = ref(true);
+
+const MountSwitchingChild = defineComponent({
+	setup() {
+		onMounted(() => {
+			mounted_root_p.value = false;
+		});
+		return () =>
+			mounted_root_p.value ? h('p', { class: 'vp' }, 'P') : h('span', { class: 'vs' }, 'S');
+	},
+});
+
+const MountStaleHost = defineComponent({
+	props: ['n'],
+	setup: () => () => h(MountSwitchingChild),
+});
+
+function MountStaleBody() @{
+	<div>
+		@try {
+			<MountStaleHost n={checked(hydrated_n.value)} />
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+		<em>{'after'}</em>
+	</div>
+}
 
 function StaleBody() @{
 	<div>
@@ -318,6 +348,29 @@ describe('tsrx-vue a component that is a @try body’s whole output, after hydra
 		try {
 			child_root_p.value = false;
 			await flush();
+			expect(container.innerHTML).toBe('<div><span class="vs">S</span><em>after</em></div>');
+
+			hydrated_n.value = 9;
+			await flush();
+			expect(container.innerHTML).toBe(
+				'<div><b class="caught">Error: nine</b><em>after</em></div>',
+			);
+			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+		expect(container.childNodes.length).toBe(0);
+	});
+
+	it('replaces a VDOM host whose child changes its root as it mounts', async () => {
+		hydrated_n.value = 1;
+		mounted_root_p.value = true;
+		const { app, handled } = await hydrate(
+			MountStaleBody,
+			'<div><p class="vp">P</p><em>after</em></div>',
+			true,
+		);
+		try {
 			expect(container.innerHTML).toBe('<div><span class="vs">S</span><em>after</em></div>');
 
 			hydrated_n.value = 9;
