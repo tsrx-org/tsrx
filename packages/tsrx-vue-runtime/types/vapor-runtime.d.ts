@@ -75,4 +75,9 @@ export interface VaporComponentInstance {
 	rawProps?: Record<string, unknown> | null;
 	/** What the component rendered. */
 	block?: VaporBlock;
+	/**
+	 * While hydrating a component whose async setup hasn't settled, the
+	 * server's nodes it adopted.
+	 */
+	pendingBlock?: VaporBlock | null;
 }
