@@ -3427,6 +3427,45 @@ export function Card(${params}: any) @{
 		expect(code).not.toContain('_children');
 	});
 
+	it("leaves a catch helper's destructuring writes to props.children as they are", () => {
+		const { code } = compile(
+			`export function Card(props) @{
+				@try {
+					<span>{'Loaded'}</span>
+				} @pending {
+					<span>{'Loading'}</span>
+				} @catch (error) {
+					const assign = (next) => {
+						[props.children] = next;
+						({ a: props.children } = next);
+						for (props.children of next) {}
+					};
+					<span>{props.children}</span>
+				}
+			}`,
+			'Card.tsrx',
+		);
+
+		expect(code).toContain('[props.children] = next;');
+		expect(code).toContain('({ a: props.children } = next);');
+		expect(code).toContain('for (props.children of next)');
+		expect(code).toContain('<span>{_$_Card_slots.default?.() ?? _$_Card_children}</span>');
+	});
+
+	it('passes the children through nested catch helpers in linear time', () => {
+		let body = '<p>{props.children}</p>';
+		for (let i = 0; i < 18; i++) {
+			body = `@try { <b>{'x'}</b> } @pending { <i /> } @catch (e${i}) { ${body} }`;
+		}
+		const { code } = compile(`export function Card(props) @{ <div>${body}</div> }`, 'Card.tsrx');
+
+		// Each helper renders the next one from both of its boundaries.
+		expect(code.match(/_\$_Card_slots: _\$_Card_slots|_\$_Card_slots,/g)?.length).toBeGreaterThan(
+			18,
+		);
+		expect(code).toContain('<p>{_$_Card_slots.default?.() ?? _$_Card_children}</p>');
+	});
+
 	it('leaves a try/pending/catch catch helper that reads no children as it is', () => {
 		const { code } = compile(
 			`export function Card(props) @{

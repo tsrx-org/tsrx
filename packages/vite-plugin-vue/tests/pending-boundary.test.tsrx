@@ -706,6 +706,28 @@ function LocalCatchApp() @{
 	</LocalCatch>
 }
 
+function SameName(outer: any) @{
+	function SameName(inner: any) @{
+		@try {
+			<b>{throw_now()}</b>
+		} @pending {
+			<i />
+		} @catch (e) {
+			<p class="same">
+				{outer.children}
+				{inner.children}
+			</p>
+		}
+	}
+	<section>
+		<SameName children="inner" />
+	</section>
+}
+
+function SameNameApp() @{
+	<SameName children="outer" />
+}
+
 function AliasCatchApp() @{
 	<AliasCatch>
 		<u>{'kid'}</u>
@@ -1164,6 +1186,11 @@ describe('tsrx-vue @catch beside @pending', () => {
 	it('reads the children in a helper declared inside another, in a component inside a function', async () => {
 		await render(LocalCatchApp);
 		expect(html()).toBe('<section><u>outer</u><b class="inner"><u>inner</u></b></section>');
+	});
+
+	it('keeps the children of a component apart from those of one of the same name inside it', async () => {
+		await render(SameNameApp);
+		expect(container.querySelector('.same')?.textContent).toBe('outerinner');
 	});
 
 	it('gets a binding named `_`', async () => {
