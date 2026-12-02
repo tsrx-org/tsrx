@@ -975,6 +975,30 @@ function RootPropsApp() @{
 	}
 }
 
+function root_checked(value: number): number {
+	if (value === 9) throw new Error('nine');
+	return value;
+}
+
+function RootPairApp() @{
+	@try {
+		<>
+			<RootCounter n={root_checked(root_props_n.value)} />
+			<RootCounter n={root_props_n.value + 1} />
+		</>
+	} @catch (err, reset) {
+		<button
+			class="pair-reset"
+			onClick={() => {
+				root_props_n.value = 1;
+				reset();
+			}}
+		>
+			{(err as Error).message}
+		</button>
+	}
+}
+
 function ErrorToggleApp() @{
 	const fail = ref(false);
 	<>
@@ -1910,6 +1934,23 @@ describe('tsrx-vue runtime', () => {
 		root_props_n.value = 2;
 		await flush();
 		expect(text('.root-counter')).toBe('2:1');
+	});
+
+	it("updates the props of components in a @try body's root fragment in place", async () => {
+		root_props_n.value = 1;
+		await render(RootPairApp);
+		(container.querySelectorAll('.root-counter')[1] as HTMLElement).click();
+		await flush();
+		root_props_n.value = 2;
+		await flush();
+		expect(texts('.root-counter')).toEqual(['2:0', '3:1']);
+
+		root_props_n.value = 9;
+		await flush();
+		expect(text('.pair-reset')).toBe('nine');
+
+		await click('.pair-reset');
+		expect(texts('.root-counter')).toEqual(['1:0', '2:0']);
 	});
 
 	it("doesn't run a @try body's root component's setup again when its props change", async () => {
