@@ -3437,7 +3437,7 @@ function is_fragment_element(element, fragment_names) {
 					attribute.name.type === 'JSXNamespacedName'
 						? attribute.name.namespace.name
 						: attribute.name.name;
-				return attribute_name === 'v-for' || attribute_name.startsWith('v-slot');
+				return attribute_name === 'v-for' || attribute_name === 'v-slot';
 			});
 		}
 		return fragment_names.has(name.name);
