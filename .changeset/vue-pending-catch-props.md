@@ -10,4 +10,6 @@ a helper component. The component now reads each such prop once in its setup
 (`props.label;`), as the same body without `@pending` would have read it
 inline, so it is declared; the read runs untracked and doesn't render anything
 again. A prop whose name has a `-` (`props['data-tone']`) is left as an
-attribute, which the body still reads, since Vue would camelize a declared one.
+attribute, which the body still reads, since Vue would camelize a declared one;
+so is its camelized name (`props.dataTone`) when the body reads both. Reads
+inside a type don't count, and `<props.Tag />` does.

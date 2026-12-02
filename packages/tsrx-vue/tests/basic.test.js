@@ -3497,6 +3497,47 @@ export function Card(${params}: any) @{
 		// A hyphenated name stays an attribute (Vue would camelize a declared one),
 		// and so does what a function in the catch body reads on its own props.
 		expect(code).not.toContain("props['aria-label'];");
+
+		const shapes = compile(
+			`function boom(): string { throw new Error('boom'); }
+			export function Camel(props: any) @{
+				<div>
+					@try { <b>{boom()}</b> } @pending { <i /> } @catch (e) {
+						<p>{props.dataTone}{props['data-tone']}</p>
+					}
+				</div>
+			}
+			export function Typed(props: { id: 'target' }) @{
+				<div>
+					@try { <b>{'ok'}</b> } @pending { <i /> } @catch (e) {
+						type Shape = { [props.id]: string };
+						<p>{'failed'}</p>
+					}
+				</div>
+			}
+			export function Tagged(props: any) @{
+				<div>
+					@try { <b>{'ok'}</b> } @pending { <i /> } @catch (e) {
+						<props.Tag />
+					}
+				</div>
+			}
+			export function Named(props: any) @{
+				<div>
+					@try { <b>{'ok'}</b> } @pending { <i /> } @catch (e) {
+						<p>{props.étiquette}{props.count!}</p>
+					}
+				</div>
+			}`,
+			'Shapes.tsrx',
+		).code;
+		// \`dataTone\` would take the \`data-tone\` attribute the body reads too; a
+		// read inside a type isn't one; a JSX member tag is; any identifier name.
+		expect(shapes.match(/^\tprops\.[^;]+;$/gm)).toEqual([
+			'\tprops.Tag;',
+			'\tprops.étiquette;',
+			'\tprops.count;',
+		]);
 	});
 
 	it('leaves a try/pending/catch catch helper that reads no children as it is', () => {

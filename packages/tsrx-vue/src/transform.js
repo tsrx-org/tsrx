@@ -1855,11 +1855,16 @@ function prop_declaration_reads(body, state) {
 	collect_prop_reads(/** @type {AST.Node} */ (body), own);
 	/** @type {AST.Statement[]} */
 	const reads = [];
+	// Vue camelizes a declared prop's name, so a declared `'data-tone'` would
+	// be read as `dataTone`, and `props['data-tone']` would stop finding the
+	// attribute it finds now; so would a declared `dataTone` beside it.
+	/** @type {Set<string>} */
+	const kept_attributes = new Set();
+	for (const key of [...wanted.keys(), ...own.reads.keys()]) {
+		if (!IDENTIFIER_NAME.test(key)) kept_attributes.add(camelize_prop_name(key));
+	}
 	for (const [key, computed] of wanted) {
-		// Vue camelizes a declared prop's name, so a declared `'data-tone'`
-		// would be read as `dataTone`, and `props['data-tone']` would stop
-		// finding the attribute it finds now.
-		if (own.reads.has(key) || !/^[A-Za-z_$][\w$]*$/.test(key)) continue;
+		if (own.reads.has(key) || !IDENTIFIER_NAME.test(key) || kept_attributes.has(key)) continue;
 		reads.push(
 			b.stmt(
 				computed
@@ -1869,6 +1874,19 @@ function prop_declaration_reads(body, state) {
 		);
 	}
 	return reads;
+}
+
+/** A name a property can be read by without a string key. */
+const IDENTIFIER_NAME = /^[\p{ID_Start}$_][\p{ID_Continue}$\u200C\u200D]*$/u;
+
+/**
+ * The name Vue gives a declared prop (`data-tone` → `dataTone`).
+ *
+ * @param {string} name
+ * @returns {string}
+ */
+function camelize_prop_name(name) {
+	return name.replace(/-(\w)/g, (_, letter) => letter.toUpperCase());
 }
 
 /**
@@ -1913,6 +1931,24 @@ function collect_prop_reads(node, state) {
 			}
 			next();
 		},
+		// `<props.Tag />`, which the props macro reads as `props.Tag`.
+		JSXMemberExpression(member, { state, next }) {
+			if (
+				member.object.type === 'JSXIdentifier' &&
+				member.object.name === state.props_name &&
+				!state.shadowed_names.has(state.props_name) &&
+				!state.reads.has(member.property.name)
+			) {
+				state.reads.set(member.property.name, false);
+			}
+			next();
+		},
+		// A type, which the props macro skips and the output erases, except the
+		// expressions TypeScript wraps (`as`, `!`, `satisfies`, `<T>x`, `f<T>`).
+		_(node, { next }) {
+			if (node.type.startsWith('TS') && !TS_EXPRESSION_WRAPPERS.has(node.type)) return;
+			next();
+		},
 		JSXElement(element, { state, next }) {
 			const name = element.openingElement.name;
 			const helper =
@@ -1952,6 +1988,15 @@ function collect_prop_reads(node, state) {
 		},
 	});
 }
+
+/** The TypeScript nodes that wrap an expression, which a type walk goes into. */
+const TS_EXPRESSION_WRAPPERS = new Set([
+	'TSAsExpression',
+	'TSSatisfiesExpression',
+	'TSNonNullExpression',
+	'TSTypeAssertion',
+	'TSInstantiationExpression',
+]);
 
 /**
  * What `catch_helper_prop_reads` found for each helper, by the name of the
