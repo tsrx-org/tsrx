@@ -1,5 +1,12 @@
 # @tsrx/mcp
 
+## 0.1.43
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @tsrx/prettier-plugin@0.7.23
+
 ## 0.1.42
 
 ### Patch Changes
