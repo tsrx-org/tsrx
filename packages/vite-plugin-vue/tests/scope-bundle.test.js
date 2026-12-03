@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { build } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import ts from 'typescript';
 import { tsrxVue } from '../src/index.js';
 
 // `TsrxScope`, `TsrxFragmentScope` and `scope_content` live in a module of
@@ -136,4 +137,32 @@ describe('@tsrx/vue/scope', () => {
 		// No DOM to render Vapor into.
 		expect(scope.TsrxScope.__vapor).toBe(false);
 	});
+
+	it('types the scopes from both subpaths under NodeNext resolution', () => {
+		const file = join(dir, 'imports.mts');
+		writeFileSync(
+			file,
+			`import { TsrxFragmentScope, TsrxScope, scope_content } from '@tsrx/vue/error-boundary';
+import * as scope from '@tsrx/vue/scope';
+export const checks: [boolean, string[], unknown, unknown] = [
+	TsrxFragmentScope.__multiRoot,
+	TsrxScope.props,
+	scope_content(() => 1),
+	scope.TsrxScope,
+];
+`,
+		);
+		const program = ts.createProgram([file], {
+			module: ts.ModuleKind.NodeNext,
+			moduleResolution: ts.ModuleResolutionKind.NodeNext,
+			strict: true,
+			noEmit: true,
+			skipLibCheck: true,
+			types: [],
+		});
+		const messages = ts
+			.getPreEmitDiagnostics(program)
+			.map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'));
+		expect(messages).toEqual([]);
+	}, 30_000);
 });

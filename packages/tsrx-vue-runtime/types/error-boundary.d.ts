@@ -63,4 +63,4 @@ export interface TsrxPendingBodyComponent {
 export const TsrxPendingBody: TsrxPendingBodyComponent;
 
 // The scopes are declared in `./scope`; this module re-exports them.
-export * from './scope';
+export * from './scope.js';
