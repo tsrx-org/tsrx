@@ -7611,4 +7611,100 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		// child's error, where Vue skips that hook for the component's own.
 		expect(code).not.toContain('__TsrxFragmentScope');
 	});
+
+	it("keeps main's lowering where scoping a fragment branch would leave another choice a createIf, and scopes a dynamic tag beside a @try as main does", () => {
+		const { code } = compile(
+			`export function App(props: { on: boolean; tag: string; name: string }) @{
+				<>
+					<div>
+						@if (props.on) {
+							<>
+								<b>{'several'}</b>
+								<i />
+							</>
+						}
+						{props.on ? <em>{'yes'}</em> : null}
+						{props.name}
+					</div>
+					<p>
+						@if (props.on) {
+							<{props.tag}>{'tag'}</{props.tag}>
+						}
+						@if (props.on) {
+							<>
+								<b>{'several'}</b>
+								<i />
+							</>
+						}
+						{props.name}
+					</p>
+					<section>
+						@if (props.on) {
+							<{props.tag}>{'tag'}</{props.tag}>
+						}
+						@try {
+							<b>{props.name}</b>
+						} @catch (e) {
+							<i />
+						}
+					</section>
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// Converted, the fragment branch's `v-if` would make the authored
+		// ternary, or the dynamic tag `@if` that isn't beside the expression
+		// child, a `createIf` whose empty branch throws `insertBefore` on
+		// server-off markup and stops the rest of the component hydrating.
+		expect(flat(code)).toContain(
+			flat(
+				`<div>{props.on ? <><b>{'several'}</b><i /></> : null}{props.on ? <em>{'yes'}</em> : null}{props.name}</div>`,
+			),
+		);
+		expect(flat(code)).toContain(
+			flat(`: null}{props.on ? <><b>{'several'}</b><i /></> : null}{props.name}</p>`),
+		);
+		// Beside a `@try`, an element tag hydrates from every server state in
+		// the scope, as on main.
+		expect(flat(code)).toContain(flat(`<section><__TsrxFragmentScope v-if={props.on}`));
+	});
+
+	it('keeps scoping a dynamic tag branch as main does past the fragment guards', () => {
+		const { code } = compile(
+			`function unrelated() {
+				const Child = 'unused';
+				return Child;
+			}
+			function Child() @{
+				<b>{'child'}</b>
+			}
+			export function App(props: { on: boolean; tag: string; name: string }) @{
+				<>
+					<div>
+						@if (props.on) {
+							<{props.tag}>
+								<Child />
+							</{props.tag}>
+						}
+						{props.name}
+					</div>
+					<p>
+						@if (props.on) {
+							<{props.tag} ref={(el: unknown, _refs: unknown) => void el}>{'ref'}</{props.tag}>
+						}
+						{props.name}
+					</p>
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// The string-valued tag and two-parameter callback guards are for
+		// fragment branches; a dynamic tag branch keeps #1589's rule, so a
+		// same-named string elsewhere in the module, or an unread second
+		// parameter, doesn't take it out of its scope.
+		expect(flat(code)).toContain(flat(`<div><__TsrxFragmentScope v-if={props.on}`));
+		expect(flat(code)).toContain(flat(`<p><__TsrxFragmentScope v-if={props.on}`));
+	});
 });
