@@ -1,11 +1,13 @@
 import {
 	type Component,
+	createComponent,
 	createVaporApp,
 	defineComponent,
 	h,
 	onBeforeUnmount,
 	onDeactivated,
 	onMounted,
+	onScopeDispose,
 	onUnmounted,
 	ref,
 	shallowRef,
@@ -505,6 +507,7 @@ function RoundDrop() @{
 		@try {
 			<section>
 				<SlowE />
+				<Watcher />
 				<p>
 					@if (late.value) {
 						<SlowC />
@@ -550,6 +553,223 @@ const RoundHost = defineComponent({
 
 function RoundApp() @{
 	<RoundHost />
+}
+
+const SlowF = slow_paired('f', false);
+
+// The outer body waits for `SlowF` before it stops; the @try in its @catch
+// drops its own body meanwhile, which isn't part of the outer body.
+function FallbackDrop() @{
+	<div>
+		@try {
+			<section>
+				<SlowF />
+				<span>{fail('outer body')}</span>
+			</section>
+		} @catch (err) {
+			<div class="outer">
+				@try {
+					<p>
+						<Watcher />
+						<span>{fail('fallback body')}</span>
+					</p>
+				} @catch (inner) {
+					<b class="inner">{String(err) + ' / ' + String(inner)}</b>
+				}
+			</div>
+		}
+	</div>
+}
+
+function ResolvedFallbackDrop() @{
+	<article>
+		@try {
+			<main>
+				@if (with_child.value) {
+					<FallbackDrop />
+				} @else {
+					<i>{'none'}</i>
+				}
+			</main>
+		} @pending {
+			<s>{'wait'}</s>
+		}
+	</article>
+}
+
+// An async component whose own async child appears only once it settles.
+const SlowJ = slow_paired('j');
+const SlowI = defineVaporComponent({
+	setup() {
+		onMounted(() => log.push('mount i'));
+		onUnmounted(() => log.push('unmount i'));
+		log.push('setup i');
+		// Settled to a render function, which Vue runs as the component renders.
+		return new Promise<void>((resolve) => (open_slow.i = resolve)).then(
+			() => () => createComponent(SlowJ),
+		);
+	},
+});
+
+function ChainDrop() @{
+	<div>
+		@try {
+			<section>
+				<SlowI />
+				<span>{fail('chain body')}</span>
+			</section>
+		} @catch (err) {
+			<b class="inner">{String(err)}</b>
+		}
+	</div>
+}
+
+function ResolvedChainDrop() @{
+	<article>
+		@try {
+			<main>
+				@if (with_child.value) {
+					<ChainDrop />
+				} @else {
+					<i>{'none'}</i>
+				}
+			</main>
+		} @pending {
+			<s>{'wait'}</s>
+		}
+	</article>
+}
+
+const SlowG = slow_paired('g');
+const SlowH = slow_paired('h');
+const appear = ref(false);
+
+// `SlowH` appears in the dropped body while its stop waits for `SlowG`.
+function WindowDrop() @{
+	<div>
+		@try {
+			<section>
+				<SlowG />
+				<p>
+					@if (appear.value) {
+						<SlowH />
+					}
+				</p>
+				<span>{fail('window body')}</span>
+			</section>
+		} @catch (err) {
+			<b class="inner">{String(err)}</b>
+		}
+	</div>
+}
+
+function ResolvedWindowDrop() @{
+	<article>
+		@try {
+			<main>
+				@if (with_child.value) {
+					<WindowDrop />
+				} @else {
+					<i>{'none'}</i>
+				}
+			</main>
+		} @pending {
+			<s>{'wait'}</s>
+		}
+	</article>
+}
+
+function ThrowsAsItDisposes() @{
+	onScopeDispose(() => {
+		throw new Error('dispose');
+	});
+	<i />
+}
+
+// The outer body's stop ends at the cleanup that throws, before it reaches
+// the inner boundary: the inner body stops on its own.
+function OuterCleanupThrows() @{
+	<div>
+		@try {
+			<section>
+				<ThrowsAsItDisposes />
+				@try {
+					<p>
+						<Watcher />
+						<span>{fail('inner body')}</span>
+					</p>
+				} @catch (err) {
+					<b class="inner">{String(err)}</b>
+				}
+				<span>{fail('outer body')}</span>
+			</section>
+		} @catch (err) {
+			<b class="outer">{String(err)}</b>
+		}
+	</div>
+}
+
+const SlowK = slow_paired('k', false);
+
+// The inner body stops while the outer one waits for `SlowK`, and Vue runs
+// the inner component's throwing `onUnmounted` before the outer body stops.
+function WaitingOuterUnmountThrows() @{
+	<div>
+		@try {
+			<section>
+				<SlowK />
+				@try {
+					<p>
+						<ThrowsAsItUnmounts />
+						<span>{fail('inner body')}</span>
+					</p>
+				} @catch (err) {
+					<b class="inner">{String(err)}</b>
+				}
+				<span>{fail('outer body')}</span>
+			</section>
+		} @catch (err) {
+			<b class="outer">{String(err)}</b>
+		}
+	</div>
+}
+
+function ResolvedWaitingOuter() @{
+	<article>
+		@try {
+			<main>
+				@if (with_child.value) {
+					<WaitingOuterUnmountThrows />
+				} @else {
+					<i>{'none'}</i>
+				}
+			</main>
+		} @pending {
+			<s>{'wait'}</s>
+		}
+	</article>
+}
+
+// A cleanup in the inner body throws as the inner boundary stops it, which
+// Vue doesn't report as an unmount hook's error.
+function BothDroppedDispose() @{
+	<div>
+		@try {
+			<section>
+				@try {
+					<p>
+						<ThrowsAsItDisposes />
+						<span>{fail('inner body')}</span>
+					</p>
+				} @catch (err) {
+					<b class="inner">{String(err)}</b>
+				}
+				<span>{fail('outer body')}</span>
+			</section>
+		} @catch (err) {
+			<b class="outer">{String(err)}</b>
+		}
+	</div>
 }
 
 const ready = ref(false);
@@ -598,6 +818,7 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		with_child.value = false;
 		opens.length = 0;
 		late.value = false;
+		appear.value = false;
 		round_branch.value = RoundFirst;
 		app = null;
 	});
@@ -697,6 +918,26 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 
 	// Stopping the body then would unmount `SlowC`, which the Suspense counts
 	// in its new round and then never counts down.
+	// The Suspense waits again by the time `SlowE` settles: the body stays
+	// until the Suspense resolves and removes it, as under any pending Suspense.
+	it('leaves the dropped body to its Suspense once that waits again', async () => {
+		start(RoundApp);
+		await settle();
+		with_child.value = true;
+		await settle();
+		round_branch.value = RoundNext;
+		await settle();
+		open_slow.e();
+		await settle();
+		signal.value++;
+		await settle();
+		expect(log).toEqual(['setup e', 'setup d', 'watch 1']);
+		open_slow.d();
+		await settle();
+		expect(container.querySelector('.next')).not.toBeNull();
+		expect(handled).toEqual([]);
+	});
+
 	it('keeps the dropped body when its Suspense waits again before the stop', async () => {
 		start(RoundApp);
 		await settle();
@@ -716,6 +957,59 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		await settle();
 		expect(container.querySelector('.next')).not.toBeNull();
 		expect(container.querySelector('.wait')).toBeNull();
+		expect(handled).toEqual([]);
+	});
+
+	it('stops a body dropped in the @catch while the outer body waits for an async setup', async () => {
+		start(ResolvedFallbackDrop);
+		await settle();
+		with_child.value = true;
+		await settle();
+		expect(container.querySelector('.inner')?.textContent).toBe(
+			'Error: outer body / Error: fallback body',
+		);
+		log.length = 0;
+		signal.value++;
+		await settle();
+		expect(log).toEqual([]);
+		open_slow.f();
+		await settle();
+		expect(log).toEqual(['mount f', 'unmount f']);
+		expect(handled).toEqual([]);
+	});
+
+	it('waits for the async child an async component of the dropped body renders', async () => {
+		start(ResolvedChainDrop);
+		await settle();
+		with_child.value = true;
+		await settle();
+		open_slow.i();
+		await settle();
+		expect(log).toEqual(['setup i', 'setup j', 'mount i']);
+		log.length = 0;
+		open_slow.j();
+		await settle();
+		expect(log).toEqual(['mount j', 'unmount j', 'stop j', 'unmount i']);
+		expect(handled).toEqual([]);
+	});
+
+	it('waits for an async component the dropped body mounts while its stop waits', async () => {
+		start(ResolvedWindowDrop);
+		await settle();
+		with_child.value = true;
+		await settle();
+		appear.value = true;
+		await settle();
+		expect(log).toEqual(['setup g', 'setup h']);
+		log.length = 0;
+		open_slow.g();
+		await settle();
+		expect(log).toEqual(['mount g']);
+		log.length = 0;
+		open_slow.h();
+		await settle();
+		expect(log).toEqual(['mount h', 'unmount h', 'stop h', 'unmount g', 'stop g']);
+		expect(container.querySelector('.inner')?.textContent).toBe('Error: window body');
 		expect(handled).toEqual([]);
 	});
 
@@ -759,6 +1053,37 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		await flush();
 		expect(container.querySelector('.outer')?.textContent).toBe('Error: outer body');
 		expect(handled).toEqual(['Error: before unmount']);
+	});
+
+	it('passes on what a cleanup throws as a dropped body inside another one stops', async () => {
+		start(BothDroppedDispose);
+		await flush();
+		expect(container.querySelector('.outer')?.textContent).toBe('Error: outer body');
+		expect(handled).toEqual(['Error: dispose']);
+	});
+
+	it('stops a dropped body inside another dropped body whose stop throws first', async () => {
+		start(OuterCleanupThrows);
+		await flush();
+		expect(container.querySelector('.outer')?.textContent).toBe('Error: outer body');
+		expect(handled).toEqual(['Error: dispose']);
+		log.length = 0;
+		signal.value++;
+		await flush();
+		expect(log).toEqual([]);
+	});
+
+	it('passes on what the inner body throws as it unmounts while the outer body waits', async () => {
+		start(ResolvedWaitingOuter);
+		await settle();
+		with_child.value = true;
+		await settle();
+		expect(container.querySelector('.outer')?.textContent).toBe('Error: outer body');
+		expect(handled).toEqual(['Error: cleanup']);
+		open_slow.k();
+		await settle();
+		expect(container.querySelector('.outer')?.textContent).toBe('Error: outer body');
+		expect(log).toEqual(['setup k', 'mount k', 'unmount k']);
 	});
 
 	it('passes on what a VDOM component of the dropped body throws as it unmounts', async () => {
