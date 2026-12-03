@@ -7498,7 +7498,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			flat(`<section><__TsrxFragmentScope v-if={props.on} __content={_$_scope_content(() => <><b>{'first'}</b><b>{'second'}</b></>)} /><__TsrxFragmentScope v-if={props.on} __content={_$_scope_content(() => {
 				const label = 'tag';
 				return <>{(() => {
-					const TsrxDynamic_1 = props.tag;
+					const TsrxDynamic_1 = _$_element_tag(props.tag);
 					return <TsrxDynamic_1 title={label}>{'dynamic'}</TsrxDynamic_1>;
 				})()}</>;
 			})} />{props.name}</section>`),
