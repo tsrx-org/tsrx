@@ -51,10 +51,13 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * @property {Array<[number, number]>} dropped for each render that stopped
  * the content it dropped, the uids its components took: what their unmount
  * hooks throw, which Vue runs after the render, is a teardown error
- * @property {{ from: number, scope: EffectScope } | null} stopping the
- * content the boundary dropped and will stop, while its scope is active, and
- * the uid taken as it began to render
+ * @property {{ from: number, scope: EffectScope, end: () => void } | null} stopping the
+ * content the boundary dropped and will stop, while its scope is active, the
+ * uid taken as it began to render, and how to stop noting for it
  * @property {boolean} renders_fallback whether the fallback is rendering
+ * @property {[number, number] | null} fallback_rendered the uids taken around
+ * the fallback's last render: its components, which can register an async
+ * setup with the `Suspense` only as they are inserted, after it
  * @property {boolean} unmounting whether the boundary's teardown has begun
  * @property {unknown} dropped_by the boundary whose render removed this one,
  * as its teardown began: the one around it showing other content, such as
@@ -446,7 +449,8 @@ function thrown_by_twin_fallback(error, source, info, boundary) {
 			return true;
 		} else if (
 			torn_down_by_render(error, source, inner, state) ||
-			torn_down_with_dropped_content(source, info, inner, state)
+			torn_down_with_dropped_content(source, info, inner, state) ||
+			stopped_inside(error, source, inner, state)
 		) {
 			// Torn down as the inner one swaps in the same `@catch`, or removes
 			// it after a reset, or drops content it rendered: it went on from
@@ -996,6 +1000,9 @@ export function TsrxErrorBoundary(props, ctx) {
 				// A reset can come as this render removes the fallback, from what
 				// that tears down: this render shows the content, not the fallback.
 				state.removes_for_catch = false;
+				// Content dropped before, which a cleanup that threw kept from
+				// noticing that the render stopped it.
+				state.stopping?.end();
 
 				/** @type {RenderFrame} */
 				const frame = { instance: vapor.currentInstance, errors: [] };
@@ -1099,14 +1106,15 @@ function drop_content(instance, state, scope, from, setups, noted) {
 		noted();
 		return;
 	}
-	const stopping = { from, scope };
-	state.stopping = stopping;
 	// Done, or stopped otherwise, as the boundary renders again: it notes no
-	// more, and lets go of the content.
+	// more, and lets go of the content and what it waited for.
 	const done = () => {
 		noted();
+		setups.length = 0;
 		if (state.stopping === stopping) state.stopping = null;
 	};
+	const stopping = { from, scope, end: done };
+	state.stopping = stopping;
 	scope.run(() => onScopeDispose(done));
 	/** @type {WeakSet<AsyncInstance>} */
 	const watched = new WeakSet();
@@ -1118,6 +1126,7 @@ function drop_content(instance, state, scope, from, setups, noted) {
 			return;
 		}
 		let waiting = false;
+		prune_setups(setups);
 		for (const component of setups) {
 			// One whose setup has settled is waited for no more: Vue has mounted
 			// it, or, as after its `Suspense` started another round, never will,
@@ -1176,6 +1185,19 @@ function drop_content(instance, state, scope, from, setups, noted) {
 }
 
 /**
+ * Lets go of the noted async components whose setup has settled, or that
+ * are gone: a stop no longer waits for them.
+ *
+ * @param {AsyncInstance[]} setups
+ */
+function prune_setups(setups) {
+	for (let i = setups.length - 1; i >= 0; i--) {
+		const component = setups[i];
+		if (component.asyncResolved || component.isUnmounted) setups.splice(i, 1);
+	}
+}
+
+/**
  * For each `Suspense`, what `note_async_setups` calls with a component that
  * registers with it.
  *
@@ -1219,7 +1241,13 @@ function note_async_setups(instance, state, found) {
 	}
 	/** @param {AsyncInstance} component */
 	const note = (component) => {
-		if (!state.renders_fallback && chain_to(component, instance).length > 0) found.push(component);
+		if (state.renders_fallback || chain_to(component, instance).length === 0) return;
+		// A component the fallback created as it rendered, inserted since.
+		const range = state.fallback_rendered;
+		const uid = top_uid(component, instance);
+		if (range && uid !== undefined && uid > range[0] && uid < range[1]) return;
+		prune_setups(found);
+		found.push(component);
 	};
 	const all = notes;
 	all.add(note);
@@ -1247,10 +1275,13 @@ function render_fallback(state, props) {
 	// The async components the fallback mounts aren't the dropped content's
 	// (`note_async_setups`).
 	state.renders_fallback = true;
+	const from = no_uid ? null : /** @type {() => number} */ (vapor.nextUid)();
 	try {
 		return props.fallback(caught.error, state.reset);
 	} finally {
 		state.renders_fallback = false;
+		state.fallback_rendered =
+			from === null ? null : [from, /** @type {() => number} */ (vapor.nextUid)()];
 	}
 }
 
@@ -1394,6 +1425,7 @@ function create_boundary_state() {
 		dropped: [],
 		stopping: null,
 		renders_fallback: false,
+		fallback_rendered: null,
 		unmounting: false,
 		dropped_by: null,
 		epoch: 0,
@@ -1424,6 +1456,7 @@ function initialize_boundary_state(instance) {
 	onBeforeUnmount(() => {
 		state.unmounting = true;
 		state.dropped_by = re_rendering;
+		state.stopping?.end();
 	});
 
 	/**

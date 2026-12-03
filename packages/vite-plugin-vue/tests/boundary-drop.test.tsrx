@@ -868,6 +868,52 @@ function resolved(Body: Component) {
 }
 
 const ResolvedFallbackAsync = resolved(FallbackAsync);
+
+const SlowRoot = slow_paired('root', false);
+
+// The @catch is an async component: Vue registers it with the Suspense as it
+// inserts the @catch, once the @catch has rendered.
+function FallbackRootAsync() @{
+	<div>
+		@try {
+			<section>
+				<Watcher />
+				<span>{fail('body')}</span>
+			</section>
+		} @catch (err) {
+			<SlowRoot />
+		}
+	</div>
+}
+
+const ResolvedFallbackRootAsync = resolved(FallbackRootAsync);
+
+const twin_go = ref(false);
+
+// A @try with @pending and @catch (a boundary on each side of the Suspense,
+// sharing the @catch): one render drops its body and the inner body in it.
+function TwinDropsInner() @{
+	@try {
+		const dropping = twin_go.value;
+		<section>
+			@if (dropping) {
+				@try {
+					<p>
+						<ThrowsAsItDisposes />
+						<span>{fail('inner body')}</span>
+					</p>
+				} @catch (err) {
+					<b class="inner">{String(err)}</b>
+				}
+			}
+			<span>{dropping ? fail('outer body') : 'ok'}</span>
+		</section>
+	} @pending {
+		<s>{'wait'}</s>
+	} @catch (err) {
+		<b class="outer">{String(err)}</b>
+	}
+}
 const ResolvedBodyRemovesAsync = resolved(BodyRemovesAsync);
 
 function ThrowsOnSignal() @{
@@ -988,6 +1034,7 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		late.value = false;
 		appear.value = false;
 		keep_slow.value = true;
+		twin_go.value = false;
 		round_branch.value = RoundFirst;
 		app = null;
 	});
@@ -1208,6 +1255,28 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		await settle();
 		expect(log).toEqual([]);
 		expect(handled).toEqual([]);
+	});
+
+	it("doesn't wait for an async component at the root of the @catch to stop the body", async () => {
+		start(ResolvedFallbackRootAsync);
+		await settle();
+		with_child.value = true;
+		await settle();
+		expect(log).toEqual(['setup root']);
+		log.length = 0;
+		signal.value++;
+		await settle();
+		expect(log).toEqual([]);
+		expect(handled).toEqual([]);
+	});
+
+	it('passes on what a cleanup throws as a dropped body inside a @try with @pending and @catch stops', async () => {
+		start(TwinDropsInner);
+		await settle();
+		twin_go.value = true;
+		await settle();
+		expect(container.querySelector('.outer')?.textContent).toBe('Error: outer body');
+		expect(handled).toEqual(['Error: dispose']);
 	});
 
 	it('stops the body once its own @if removed the async component the stop waited for', async () => {
