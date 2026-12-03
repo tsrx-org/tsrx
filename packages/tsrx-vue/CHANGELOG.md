@@ -1,5 +1,70 @@
 # @tsrx/vue
 
+## 0.6.1
+
+### Patch Changes
+
+- [#1584](https://github.com/tsrx-org/tsrx/pull/1584)
+  [`8b04018`](https://github.com/tsrx-org/tsrx/commit/8b04018b84c472b12eda247bf66bba4e291efac8)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target, a
+  component's nested children destructured from its props in a nested block, such
+  as `const { children: kids } = props;` in a `@catch` body (with or without
+  `@pending`), a `@try` body or an `@if` branch, now render. Only a destructuring
+  at the top of the component's body read the default slot that vue-jsx-vapor
+  passes nested children through, so `kids` was the `children` prop, which is
+  empty then, and the children rendered nothing. A default
+  (`{ children: kids = 'none' }`) still applies when there are no children, and a
+  `props` the block declares itself isn't the component's. Only a `const` counts
+  there: a `let` the block assigns renders what it holds. A binding in a type
+  (`typeof kids`, a mapped type's key) now stays as written, also at the top of
+  the body, where it became an invalid read of the slot.
+
+- [#1581](https://github.com/tsrx-org/tsrx/pull/1581)
+  [`e305d97`](https://github.com/tsrx-org/tsrx/commit/e305d97aa4158cedb7dd938377957825e900b146)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target, a
+  `@try` body beside `@pending` without `@catch` that is only an `@if` or a
+  `@switch` now follows its condition. That body is `Suspense`'s default slot,
+  which `Suspense` calls once, so the branch or case it picked first stayed,
+  client-only and after hydration. Now its branches render as `v-if` / `v-else-if`
+  / `v-else` elements in a fragment, as a host element's child choice already
+  does: the branch switches when the choice does, stays mounted (with its state)
+  while it stays chosen, and hydrates the branch the server rendered, which the
+  server now renders between `<!--[-->` markers. A branch or case with setup
+  statements runs them once each time it mounts, through `TsrxScope`. A two-way
+  `@if` whose branch is a fragment is one `createIf` around the choice. A chain of
+  `@else if`, or a `@switch`, with a branch or case that can't take a `v-if` (a
+  fragment), a fragment branch beside an empty one, a branch that is an element
+  with a `v-` directive of its own, a `<template>`, `<slot>`, `<component>` or
+  Vue's `<Fragment>` (also after setup statements), a branch that is itself an
+  `@if` or `@switch`, a branch that calls an owner function such as `useAttrs`,
+  and a loop keep the branch they picked first, as before. Known limit (Vue
+  Vapor): switching away from a branch whose async component (an async setup or
+  `defineVaporAsyncComponent`) hasn't resolved yet leaves the `@pending` body
+  showing, as it already does for the same choice inside an element.
+
+- [#1583](https://github.com/tsrx-org/tsrx/pull/1583)
+  [`f449b3b`](https://github.com/tsrx-org/tsrx/commit/f449b3b48b69b81eda79159e044417c4913c6b11)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target, a
+  `@try` body that is a fragment (`<><A /><B /></>`) now hydrates. The server
+  renders the fragment between `<!--[-->` and `<!--]-->`, and Vapor hydrates that
+  range only for a component marked `__multiRoot`, as Vue's SFC compiler marks a
+  template with several roots; the boundary wasn't, so hydrating threw
+  (`Cannot read properties of null (reading 'nodeType')`), or for a fragment of
+  elements reported a mismatch and rendered them again, and the body stopped
+  updating. Such a boundary now renders through `TsrxFragmentErrorBoundary`, a new
+  export of `@tsrx/vue/error-boundary` that is the same boundary marked
+  `__multiRoot`; when the body throws on the server, it renders its `@catch`
+  between markers of its own too. So a component whose whole output is such a
+  `@try` no longer gives its fallthrough attributes (`class`, `id`, …) to a
+  `@catch` the server renders; the client never gave them to the `@catch` or the
+  body. A body that is a component whose own output is a fragment still doesn't
+  hydrate: vue-jsx-vapor doesn't mark that component.
+- Updated dependencies
+  [[`53bbb35`](https://github.com/tsrx-org/tsrx/commit/53bbb353cd7766dd816ed7232f6543c570f42820),
+  [`f449b3b`](https://github.com/tsrx-org/tsrx/commit/f449b3b48b69b81eda79159e044417c4913c6b11),
+  [`ec79255`](https://github.com/tsrx-org/tsrx/commit/ec7925567ddc3dc189597edbfb0707a94b5de9d9)]:
+  - @tsrx/vue-runtime@0.3.1
+
 ## 0.6.0
 
 ### Minor Changes
