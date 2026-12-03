@@ -390,6 +390,74 @@ function TeleportDropped() @{
 	</div>
 }
 
+const opens: Array<() => void> = [];
+
+// An async setup, with the hooks of `Paired`.
+function slow_paired(label: string) {
+	return defineVaporComponent({
+		setup() {
+			let handle: { stop(): void } | undefined;
+			onMounted(() => {
+				log.push('mount ' + label);
+				handle = { stop: () => log.push('stop ' + label) };
+			});
+			onUnmounted(() => {
+				log.push('unmount ' + label);
+				handle!.stop();
+			});
+			log.push('setup ' + label);
+			return new Promise<void>((resolve) => opens.push(resolve)).then(() =>
+				template('<i class="slow"></i>')(),
+			);
+		},
+	});
+}
+
+const SlowA = slow_paired('a');
+const SlowB = slow_paired('b');
+
+function HoldsSlowB() @{
+	<p>
+		<SlowB />
+	</p>
+}
+
+function ResolvedDrop() @{
+	<div>
+		@try {
+			<section>
+				<SlowA />
+				<HoldsSlowB />
+				<span>{fail('resolved body')}</span>
+			</section>
+		} @catch (err) {
+			<b class="inner">{String(err)}</b>
+		}
+	</div>
+}
+
+// The Suspense has resolved by the time the body renders, so it doesn't wait
+// for the async components in it: Vue mounts each once its setup settles.
+function ResolvedSuspenseDrop() @{
+	@try {
+		<article>
+			@try {
+				<main>
+					@if (with_child.value) {
+						<ResolvedDrop />
+					} @else {
+						<i>{'none'}</i>
+					}
+				</main>
+			} @pending {
+				<s>{'wait'}</s>
+			}
+		</article>
+	} @catch (err) {
+		<b class="outer">{String(err)}</b>
+	}
+}
+
 const ready = ref(false);
 
 // The dropped body's own watcher releases the component the Suspense waits for.
@@ -434,6 +502,7 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		signal.value = 0;
 		ready.value = false;
 		with_child.value = false;
+		opens.length = 0;
 		app = null;
 	});
 
@@ -511,6 +580,23 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 			app = null;
 			target.remove();
 		}
+	});
+
+	it('mounts an async component of the dropped body under a resolved Suspense before it unmounts it', async () => {
+		start(ResolvedSuspenseDrop);
+		await settle();
+		with_child.value = true;
+		await settle();
+		expect(container.querySelector('.inner')?.textContent).toBe('Error: resolved body');
+		expect(log).toEqual(['setup a', 'setup b']);
+		log.length = 0;
+
+		for (const open of opens.splice(0)) open();
+		await settle();
+		expect(log).toEqual(['mount a', 'mount b', 'unmount a', 'stop a', 'unmount b', 'stop b']);
+		expect(container.querySelector('.inner')?.textContent).toBe('Error: resolved body');
+		expect(container.querySelector('.outer')).toBeNull();
+		expect(handled).toEqual([]);
 	});
 
 	it('takes what the dropped body teleported out of the target', async () => {

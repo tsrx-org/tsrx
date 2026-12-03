@@ -67,7 +67,13 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
 /** @typedef {{ asyncDep?: Promise<unknown> | null, asyncResolved?: boolean }} AsyncSetupState */
 
 /**
- * @typedef {{ asyncDep?: Promise<unknown> | null, asyncResolved?: boolean, suspense?: unknown, suspenseId?: number, block?: VaporBlock, parent?: unknown }} AsyncInstance
+ * @typedef {{ asyncDep?: Promise<unknown> | null, asyncResolved?: boolean, isUnmounted?: boolean, suspense?: unknown, suspenseId?: number, block?: VaporBlock, parent?: unknown }} AsyncInstance
+ */
+
+/**
+ * A `Suspense`'s `registerDep`, which an async component calls as it mounts.
+ *
+ * @typedef {{ registerDep?: (component: AsyncInstance, ...rest: unknown[]) => unknown }} SuspenseHooks
  */
 
 /** @typedef {{ pendingBranch?: unknown, pendingId?: number }} PendingSuspense */
@@ -869,6 +875,9 @@ export function TsrxErrorBoundary(props, ctx) {
 				// scope of their own, which the render stops if it drops the content.
 				const content_scope = new EffectScope();
 				const content_from = no_uid ? null : /** @type {() => number} */ (vapor.nextUid)();
+				/** @type {AsyncInstance[]} */
+				const setups = [];
+				const restore = content_from === null ? null : note_async_setups(instance, setups);
 				rendering.push(frame);
 				try {
 					content = content_scope.run(() => props.content());
@@ -876,6 +885,7 @@ export function TsrxErrorBoundary(props, ctx) {
 					frame.errors.push(caught_error);
 				} finally {
 					rendering.pop();
+					restore?.();
 				}
 				if (frame.errors.length === 0) {
 					return content;
@@ -884,7 +894,8 @@ export function TsrxErrorBoundary(props, ctx) {
 				// such as from a cleanup, goes on, as for any content the fallback
 				// replaces.
 				state.removes_for_catch = true;
-				if (content_from !== null) drop_content(instance, state, content_scope, content_from);
+				if (content_from !== null)
+					drop_content(instance, state, content_scope, content_from, setups);
 				for (const remove of created.splice(0)) remove();
 				if (instance && state.rendered && passes_to_twin(instance)) {
 					// Rendering again: hand the error to the boundary around the
@@ -923,6 +934,12 @@ export function TsrxErrorBoundary(props, ctx) {
  * still run, as before. If the boundary renders again or goes first, its
  * render scope stops the content then, as before.
  *
+ * An async component the content mounted under a `Suspense` that had
+ * resolved (`setups`) mounts only once its setup has settled, and Vue runs
+ * the unmount hooks of one stopped before then, but not its mounted ones. So
+ * the stop waits until each of them has settled and the flush that mounts it
+ * has ended. While one never settles, the content keeps running, as before.
+ *
  * Inside a pending `Suspense`, then or by the time the flush has ended, it
  * keeps running until the boundary renders again or goes, as before:
  * stopping it would unmount an async component the `Suspense` counts, which
@@ -937,8 +954,10 @@ export function TsrxErrorBoundary(props, ctx) {
  * @param {BoundaryState} state
  * @param {EffectScope} scope
  * @param {number} from the uid taken as the content began to render
+ * @param {AsyncInstance[]} setups the async components the content
+ * registered with its `Suspense` as it rendered (`note_async_setups`)
  */
-function drop_content(instance, state, scope, from) {
+function drop_content(instance, state, scope, from, setups) {
 	if (!instance || no_uid) return;
 	/** @returns {boolean} */
 	const pending = () => {
@@ -946,8 +965,29 @@ function drop_content(instance, state, scope, from) {
 		return !!suspense?.pendingBranch && !suspense.isUnmounted;
 	};
 	if (pending()) return;
-	nextTick(() => {
+	/** @type {Set<AsyncInstance>} */
+	const awaited = new Set();
+	const stop = () => {
 		if (!scope.active || pending()) return;
+		const settling = setups.filter(
+			(component) =>
+				!awaited.has(component) &&
+				!!component.asyncDep &&
+				!component.asyncResolved &&
+				!component.isUnmounted,
+		);
+		if (settling.length > 0) {
+			// Each is waited for once: one that Vue doesn't mount once it has
+			// settled, as after its `Suspense` started another round, stops
+			// with the content, as at the next render.
+			for (const component of settling) awaited.add(component);
+			Promise.allSettled(settling.map((component) => component.asyncDep))
+				// Vue mounts each in a callback it chained before this one, and
+				// runs its mounted hooks in the flush that follows.
+				.then(() => nextTick())
+				.then(() => nextTick(stop));
+			return;
+		}
 		record_dropped(state, from);
 		// What stopping it throws goes on, as when a render swaps in the
 		// fallback (`torn_down_by_render`).
@@ -958,7 +998,33 @@ function drop_content(instance, state, scope, from) {
 		} finally {
 			state.removes_for_catch = outer;
 		}
-	});
+	};
+	nextTick(stop);
+}
+
+/**
+ * While the content of the boundary `instance` renders, notes in `found` the
+ * async components that register with the boundary's `Suspense`: Vue mounts
+ * one inside an element as it renders and registers it, and once its setup
+ * settles, mounts what it renders (`drop_content`). The components it holds
+ * are out of reach of `pending_setups` there. Returns how to stop noting, or
+ * null without a `Suspense`.
+ *
+ * @param {ComponentInternalInstance | null} instance
+ * @param {AsyncInstance[]} found
+ * @returns {(() => void) | null}
+ */
+function note_async_setups(instance, found) {
+	const suspense = /** @type {{ suspense?: SuspenseHooks | null } | null} */ (instance)?.suspense;
+	const register = suspense?.registerDep;
+	if (!suspense || typeof register !== 'function') return null;
+	suspense.registerDep = function (/** @type {AsyncInstance} */ component, ...rest) {
+		found.push(component);
+		return register.call(this, component, ...rest);
+	};
+	return () => {
+		suspense.registerDep = register;
+	};
 }
 
 /**
