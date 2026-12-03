@@ -2191,6 +2191,8 @@ function rewrite_children_reads(body, state) {
 				if (
 					is_children_binding(node, state) &&
 					parent &&
+					// `typeof kids` in a type is the binding's type, not a read.
+					!path.some((ancestor) => ancestor.type === 'TSTypeQuery') &&
 					is_runtime_reference(node, parent) &&
 					!is_written(node, path) &&
 					!is_binding_position(node, parent, path.at(-2))
@@ -2242,8 +2244,10 @@ function rewrite_children_reads(body, state) {
  * The `children` bindings `block` destructures from the props, as
  * `const { children: kids } = props;`, where `props` is the component's: in
  * a branch, a `@try` or `@catch` body, a `@catch` helper's body or a
- * function, as at the top of the component's body. A nested block's `var`
- * belongs to the function, so only its `let` and `const` count.
+ * function, as at the top of the component's body. In a nested block only a
+ * `const` counts: a `var` belongs to the function, and a `let` can be
+ * assigned another value, which a read must then render rather than the
+ * slot.
  *
  * @param {AST.BlockStatement} block
  * @param {boolean} root the body of the function the walk started at
@@ -2262,7 +2266,7 @@ function children_destructured_in(block, root, state) {
 		if (declared.has(props_name)) return names;
 	}
 	for (const statement of block.body) {
-		if (statement.type !== 'VariableDeclaration' || (!root && statement.kind === 'var')) continue;
+		if (statement.type !== 'VariableDeclaration' || (!root && statement.kind !== 'const')) continue;
 		for (const declarator of statement.declarations) {
 			if (
 				declarator.id.type === 'ObjectPattern' &&
