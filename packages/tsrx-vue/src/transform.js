@@ -3518,17 +3518,20 @@ function render_if_statement(node, transform_context) {
  * (`scope_element`), so the statements run once each time the branch
  * mounts. As an IIFE, vue-jsx-vapor evaluates the branch in an effect of its
  * own, which reads what the statements read: whenever that changes, the
- * branch renders again, components and all (#1401, #1402).
+ * branch renders again, components and all (#1401, #1402). With
+ * `dynamic_tags`, a host element's child, so do branches that are a dynamic
+ * tag, through `TsrxFragmentScope` (`is_dynamic_tag_branch`).
  *
  * @param {AST.ConditionalExpression} node
  * @param {TransformContext} transform_context
+ * @param {boolean} [dynamic_tags]
  * @returns {AST.ConditionalExpression}
  */
-function scope_statement_branches(node, transform_context) {
+function scope_statement_branches(node, transform_context, dynamic_tags = false) {
 	/** @param {AST.Expression} branch */
 	const scoped = (branch) =>
 		branch.type === 'ConditionalExpression'
-			? scope_statement_branches(branch, transform_context)
+			? scope_statement_branches(branch, transform_context, dynamic_tags)
 			: is_statement_branch(branch)
 				? scope_element(
 						/** @type {AST.ArrowFunctionExpression} */ (
@@ -3537,7 +3540,7 @@ function scope_statement_branches(node, transform_context) {
 						branch,
 						transform_context,
 					)
-				: is_dynamic_tag_branch(branch)
+				: dynamic_tags && is_dynamic_tag_branch(branch)
 					? scope_element(b.arrow([], branch), branch, transform_context, true)
 					: branch;
 	const consequent = scoped(node.consequent);
@@ -3555,13 +3558,16 @@ function scope_statement_branches(node, transform_context) {
  * another expression child, the choice around it rendered in that child's
  * effect, so the branch rendered again, components and all, whenever what the
  * condition reads changed (#1402). In a `TsrxFragmentScope` the fragment
- * renders once per mount of the branch and still follows the tag.
+ * renders once per mount of the branch and still follows the tag. Not one
+ * that resolves something against the component rendering it (`reads_owner`:
+ * a `<slot>`, a string `ref`, an owner call), which would get the scope.
  *
  * @param {AST.Expression} node
  * @returns {boolean}
  */
 function is_dynamic_tag_branch(node) {
 	if (node.type !== 'JSXFragment' || node.children.length !== 1) return false;
+	if (reads_owner(node)) return false;
 	const child = node.children[0];
 	return (
 		child.type === 'JSXExpressionContainer' &&
@@ -4508,7 +4514,7 @@ function render_element_ifs_as_directives(program, transform_context) {
 						/** @type {Record<string, unknown> | undefined} */ (
 							/** @type {unknown} */ (original.expression.metadata)
 						)?.[VAPOR_IF_METADATA]
-							? scope_statement_branches(original.expression, transform_context)
+							? scope_statement_branches(original.expression, transform_context, true)
 							: null;
 					const child =
 						scoped && original.type === 'JSXExpressionContainer' && scoped !== original.expression

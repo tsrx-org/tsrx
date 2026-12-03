@@ -7193,4 +7193,62 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 				: null}{props.name}</Item>`),
 		);
 	});
+
+	it('keeps the shared lowering for a dynamic tag branch that resolves against its component', () => {
+		const { code } = compile(
+			`export function App(props: { on: boolean; tag: string; name: string }) @{
+				<div>
+					@if (props.on) {
+						<{props.tag} ref="field">{'ref'}</{props.tag}>
+					}
+					{props.name}
+					@if (props.on) {
+						<{props.tag}>
+							<slot />
+						</{props.tag}>
+					}
+					{props.name}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// A string \`ref\` registers in, and a \`<slot>\` renders, the template
+		// refs and slots of the component rendering them, which a scope would
+		// replace.
+		expect(code).not.toContain('__TsrxFragmentScope');
+		expect(code).toContain('<TsrxDynamic_1 ref="field">');
+		expect(code).toContain('<TsrxDynamic_2><slot /></TsrxDynamic_2>');
+	});
+
+	it('keeps the shared lowering for a dynamic tag branch outside a host element', () => {
+		const { code } = compile(
+			`export function App(props: { on: boolean; tag: string; items: { id: number }[] }) @{
+				<div>
+					@try {
+						@if (props.on) {
+							<{props.tag}>{'body'}</{props.tag}>
+						} @else {
+							<i>{'off'}</i>
+						}
+					} @pending {
+						<p>{'wait'}</p>
+					}
+					<ul>
+						@for (const item of props.items; key item.id) {
+							@if (props.on) {
+								<{props.tag}>{'row'}</{props.tag}>
+							}
+						}
+					</ul>
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// A \`@try\` body's choice and a \`VaporFor\` row keep the fragment.
+		expect(code).not.toContain('__TsrxFragmentScope');
+		expect(code).toContain('const TsrxDynamic_1 = props.tag;');
+		expect(code).toContain('const TsrxDynamic_2 = props.tag;');
+	});
 });
