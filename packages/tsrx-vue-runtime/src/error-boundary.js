@@ -9,6 +9,7 @@ import {
 	getCurrentInstance,
 	handleError,
 	inject,
+	nextTick,
 	onBeforeUnmount,
 	onErrorCaptured,
 	onMounted,
@@ -47,6 +48,16 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * @property {number | null} rendered_from while a render removes the
  * fallback, a component uid taken as it began: what the content it renders
  * after a reset creates has later ones
+ * @property {Array<[number, number]>} dropped for each render that stopped
+ * the content it dropped, the uids its components took: what their unmount
+ * hooks throw, which Vue runs after the render, is a teardown error
+ * @property {{ from: number, scope: EffectScope, end: () => void } | null} stopping the
+ * content the boundary dropped and will stop, while its scope is active, the
+ * uid taken as it began to render, and how to stop noting for it
+ * @property {boolean} renders_fallback whether the fallback is rendering
+ * @property {[number, number] | null} fallback_rendered the uids taken around
+ * the fallback's last render: its components, which can register an async
+ * setup with the `Suspense` only as they are inserted, after it
  * @property {boolean} unmounting whether the boundary's teardown has begun
  * @property {unknown} dropped_by the boundary whose render removed this one,
  * as its teardown began: the one around it showing other content, such as
@@ -63,7 +74,13 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
 /** @typedef {{ asyncDep?: Promise<unknown> | null, asyncResolved?: boolean }} AsyncSetupState */
 
 /**
- * @typedef {{ asyncDep?: Promise<unknown> | null, asyncResolved?: boolean, suspense?: unknown, suspenseId?: number, block?: VaporBlock, parent?: unknown }} AsyncInstance
+ * @typedef {{ asyncDep?: Promise<unknown> | null, asyncResolved?: boolean, isUnmounted?: boolean, scope?: EffectScope, suspense?: unknown, suspenseId?: number, block?: VaporBlock, parent?: unknown }} AsyncInstance
+ */
+
+/**
+ * A `Suspense`'s `registerDep`, which an async component calls as it mounts.
+ *
+ * @typedef {{ registerDep?: (component: AsyncInstance, ...rest: unknown[]) => unknown }} SuspenseHooks
  */
 
 /** @typedef {{ pendingBranch?: unknown, pendingId?: number }} PendingSuspense */
@@ -277,6 +294,120 @@ function torn_down_by_render(error, source, boundary, state) {
 }
 
 /**
+ * Whether `info`, the third argument Vue passes an error hook, names an
+ * unmount hook: `beforeUnmount` or `unmounted`, or `deactivated` (a `KeepAlive`
+ * deactivates a cached child where it would unmount it), by name in
+ * development and as the error reference's `#runtime-bum` / `#runtime-um` /
+ * `#runtime-da` in production.
+ *
+ * @param {unknown} info
+ * @returns {boolean}
+ */
+function from_unmount_hook(info) {
+	return (
+		typeof info === 'string' &&
+		(info === 'unmounted hook' ||
+			info === 'beforeUnmount hook' ||
+			info === 'deactivated hook' ||
+			/#runtime-(?:b?um|da)$/.test(info))
+	);
+}
+
+/**
+ * Whether the error from `source` came from an unmount hook of a component
+ * of content a render of `boundary` dropped and stopped, or will stop. Vue
+ * runs those hooks after the render (an async one can reject later still),
+ * when `dropping_for` no longer marks the removal; a boundary inside the
+ * content can stop its own dropped content first. A teardown error, it goes
+ * on, as one from content the fallback replaces as it renders. Anything else
+ * such a component throws, such as an async effect it started that rejects,
+ * is the content's, as before.
+ *
+ * @param {unknown} source
+ * @param {unknown} info
+ * @param {ComponentInternalInstance} boundary
+ * @param {BoundaryState} state
+ * @returns {boolean}
+ */
+function torn_down_with_dropped_content(source, info, boundary, state) {
+	if (!from_unmount_hook(info)) return false;
+	const uid = top_uid(source, boundary);
+	if (uid === undefined) return false;
+	return in_stopping(state, uid) || state.dropped.some(([from, to]) => uid > from && uid < to);
+}
+
+/**
+ * The uid of the component right under `boundary` that `source` belongs to.
+ *
+ * @param {unknown} source
+ * @param {unknown} boundary
+ * @returns {number | undefined}
+ */
+function top_uid(source, boundary) {
+	const chain = chain_to(source, boundary);
+	const uid = /** @type {{ uid?: unknown } | undefined} */ (chain[chain.length - 1])?.uid;
+	return typeof uid === 'number' ? uid : undefined;
+}
+
+/**
+ * Whether `uid` was taken since the content that the boundary with `state`
+ * dropped, and will stop, began to render: by that content, as it rendered
+ * or since, as with a `Teleport`'s components, or by the fallback, whose
+ * errors go on too (`thrown_by_fallback`).
+ *
+ * @param {BoundaryState} state
+ * @param {number} uid
+ * @returns {boolean}
+ */
+function in_stopping(state, uid) {
+	const stopping = state.stopping;
+	return !!stopping?.scope.active && uid > stopping.from;
+}
+
+/**
+ * Whether `error` is what stopping the content a boundary inside `boundary`'s
+ * dropped content dropped itself threw, such as a cleanup, which that
+ * boundary reports as its own (`dropping_for`): a teardown error of
+ * `boundary`'s content too, not one for `boundary` to show in place of the
+ * one it caught. What that sets off, such as a watcher of `boundary`'s
+ * content that throws, is the content's, as before.
+ *
+ * @param {unknown} error
+ * @param {unknown} source
+ * @param {ComponentInternalInstance} boundary
+ * @param {BoundaryState} state
+ * @returns {boolean}
+ */
+function stopped_inside(error, source, boundary, state) {
+	const inner = /** @type {{ proxy?: unknown } | null} */ (stopping_content);
+	if (
+		!inner ||
+		inner === boundary ||
+		reporting?.boundary !== inner ||
+		!Object.is(reporting.error, error) ||
+		(source !== inner && source !== inner.proxy)
+	)
+		return false;
+	const uid = top_uid(inner, boundary);
+	return uid !== undefined && in_stopping(state, uid);
+}
+
+/**
+ * Records that a render of the boundary with `state` dropped content whose
+ * components took uids after `from`, as it stops it: those it created later,
+ * such as a `Teleport`'s, which mounts in the flush, and those of the
+ * fallback, whose own teardown goes on too, come before the uid taken now.
+ *
+ * @param {BoundaryState} state
+ * @param {number} from
+ */
+function record_dropped(state, from) {
+	const to = /** @type {() => number} */ (vapor.nextUid)();
+	// No component between the two uids taken: nothing to route.
+	if (to - from > 1) state.dropped.push([from, to]);
+}
+
+/**
  * Whether `source`'s error was thrown by the fallback of a boundary inside
  * `boundary` that renders the same `@catch` (`sharesCatch`), with no other
  * boundary between them. A `@try` with `@pending` renders its `@catch` from
@@ -298,10 +429,11 @@ function torn_down_by_render(error, source, boundary, state) {
  *
  * @param {unknown} error
  * @param {unknown} source
+ * @param {unknown} info what Vue passed the error hook as the error's origin
  * @param {ComponentInternalInstance} boundary
  * @returns {boolean}
  */
-function thrown_by_twin_fallback(error, source, boundary) {
+function thrown_by_twin_fallback(error, source, info, boundary) {
 	const chain = chain_to(source, boundary);
 	for (let i = chain.length - 1; i >= 0; i--) {
 		const inner = /** @type {ComponentInternalInstance} */ (/** @type {unknown} */ (chain[i]));
@@ -315,9 +447,14 @@ function thrown_by_twin_fallback(error, source, boundary) {
 			if (state.dropped_by !== boundary || is_gone(boundary)) return true;
 		} else if (i === 0 && !state.shows_content) {
 			return true;
-		} else if (torn_down_by_render(error, source, inner, state)) {
+		} else if (
+			torn_down_by_render(error, source, inner, state) ||
+			torn_down_with_dropped_content(source, info, inner, state) ||
+			stopped_inside(error, source, inner, state)
+		) {
 			// Torn down as the inner one swaps in the same `@catch`, or removes
-			// it after a reset: it went on from there, and goes on from here too.
+			// it after a reset, or drops content it rendered: it went on from
+			// there, and goes on from here too.
 			return true;
 		}
 		return thrown_by_fallback(source, inner);
@@ -770,6 +907,13 @@ function create_boundary_nodes(render, instance) {
 let dropping = null;
 
 /**
+ * The boundary stopping the content it dropped (`drop_content`).
+ *
+ * @type {unknown}
+ */
+let stopping_content = null;
+
+/**
  * The boundary whose removal threw what it is handing to its error hook, and
  * that error (`dropping_for`).
  *
@@ -856,23 +1000,39 @@ export function TsrxErrorBoundary(props, ctx) {
 				// A reset can come as this render removes the fallback, from what
 				// that tears down: this render shows the content, not the fallback.
 				state.removes_for_catch = false;
+				// Content dropped before, which a cleanup that threw kept from
+				// noticing that the render stopped it.
+				state.stopping?.end();
 
 				/** @type {RenderFrame} */
 				const frame = { instance: vapor.currentInstance, errors: [] };
 				/** @type {unknown} */
 				let content;
+				// The content's effects, and the components it creates, live in a
+				// scope of their own, which the render stops if it drops the content.
+				const content_scope = new EffectScope();
+				const content_from = no_uid ? null : /** @type {() => number} */ (vapor.nextUid)();
+				/** @type {AsyncInstance[]} */
+				const setups = [];
+				const noted = note_async_setups(content_from === null ? null : instance, state, setups);
 				rendering.push(frame);
 				try {
-					content = props.content();
+					content = content_scope.run(() => props.content());
 				} catch (caught_error) {
 					frame.errors.push(caught_error);
 				} finally {
 					rendering.pop();
 				}
 				if (frame.errors.length === 0) {
+					noted();
 					return content;
 				}
-				// The content is dropped before it mounts.
+				// The content is dropped before it mounts. What stopping it throws,
+				// such as from a cleanup, goes on, as for any content the fallback
+				// replaces.
+				state.removes_for_catch = true;
+				if (content_from === null) noted();
+				else drop_content(instance, state, content_scope, content_from, setups, noted);
 				for (const remove of created.splice(0)) remove();
 				if (instance && state.rendered && passes_to_twin(instance)) {
 					// Rendering again: hand the error to the boundary around the
@@ -896,6 +1056,233 @@ export function TsrxErrorBoundary(props, ctx) {
 }
 
 /**
+ * Stops `scope`, the effects of the content `instance`'s render dropped, and
+ * the components it created. They would otherwise keep running beside the
+ * fallback until the boundary renders again: a `@switch` in the content went
+ * on mounting components into detached DOM as its discriminant changed, and
+ * threw again to the app error handler. What stopping it throws goes on, as
+ * for any content the fallback replaces.
+ *
+ * It stops the scope once the flush after the render has ended, when the
+ * components the content mounted have run their mounted hooks, a
+ * `Teleport`'s included, so each of them unmounts after it mounted, as
+ * before: one that sets up in `onMounted` and tears down in `onUnmounted`
+ * would otherwise get only the second. Until then the content's effects can
+ * still run, as before. If the boundary renders again or goes first, its
+ * render scope stops the content then, as before.
+ *
+ * An async component the content mounted under a `Suspense` that had
+ * resolved (`setups`) mounts only once its setup has settled, and Vue runs
+ * the unmount hooks of one stopped before then, but not its mounted ones. So
+ * the stop waits until each of them has settled and the flush that mounts it
+ * has ended. While one never settles, the content keeps running, as before.
+ *
+ * Inside a pending `Suspense`, then or by the time the flush has ended, it
+ * keeps running until the boundary renders again or goes, as before:
+ * stopping it would unmount an async component the `Suspense` counts, which
+ * then never counts it down, and pausing it would stop an effect that
+ * component waits for. A boundary called as a plain function can't tell
+ * which `Suspense` its content renders in (a slot's owner can be outside
+ * it), so it keeps its content the same way. So does a boundary on a Vue
+ * without `nextUid`, which can't tell the unmount errors of the content it
+ * drops from its content's own (`torn_down_with_dropped_content`).
+ *
+ * @param {ComponentInternalInstance | null} instance
+ * @param {BoundaryState} state
+ * @param {EffectScope} scope
+ * @param {number} from the uid taken as the content began to render
+ * @param {AsyncInstance[]} setups the async components of the content that
+ * register with its `Suspense` from its render until the stop
+ * (`note_async_setups`)
+ * @param {() => void} noted ends the noting
+ */
+function drop_content(instance, state, scope, from, setups, noted) {
+	/** @returns {boolean} */
+	const pending = () => {
+		const suspense = /** @type {{ suspense?: SuspenseState | null }} */ (instance)?.suspense;
+		return !!suspense?.pendingBranch && !suspense.isUnmounted;
+	};
+	if (!instance || no_uid || pending()) {
+		noted();
+		return;
+	}
+	// Done, or stopped otherwise, as the boundary renders again: it notes no
+	// more, and lets go of the content and what it waited for.
+	const done = () => {
+		noted();
+		setups.length = 0;
+		if (state.stopping === stopping) state.stopping = null;
+	};
+	const stopping = { from, scope, end: done };
+	state.stopping = stopping;
+	scope.run(() => onScopeDispose(done));
+	/** @type {WeakSet<AsyncInstance>} */
+	const watched = new WeakSet();
+	const stop = () => {
+		if (!scope.active || pending()) {
+			done();
+			return;
+		}
+		let waiting = false;
+		prune_setups(setups);
+		for (const component of setups) {
+			// One whose setup has settled, and whose mounting flush has ended, is
+			// waited for no more: Vue has mounted it, or, as after its `Suspense`
+			// started another round, never will, and it stops with the content,
+			// as at the next render. `asyncResolved` alone comes before that
+			// flush, where a stop would cancel its mounted hooks.
+			if (!component.asyncDep || component.isUnmounted || settled_setups.has(component)) continue;
+			waiting = true;
+			if (watched.has(component)) continue;
+			watched.add(component);
+			// Vue mounts it in a callback it chained before this one, and runs
+			// its mounted hooks in the flush that follows.
+			const settle = () => {
+				nextTick(() =>
+					nextTick(() => {
+						settled_setups.add(component);
+						stop();
+					}),
+				);
+			};
+			component.asyncDep.then(settle, settle);
+			// Removed before it settles, as by an `@if` of the content, it has
+			// no mount to wait for.
+			component.scope?.run(() => onScopeDispose(() => nextTick(stop)));
+		}
+		// A `@pending` in the content that still shows its fallback: Vue mounts
+		// what it waits for once it resolves, and unmounting that first would run
+		// its unmount hooks without its mounted ones. Wait for it, as for an
+		// async setup; while it never resolves, the content keeps running.
+		// One the `@catch` rendered isn't the content's.
+		for (const fallback of pending_fallbacks) {
+			const uid = /** @type {{ uid?: number }} */ (fallback).uid;
+			if (
+				typeof uid !== 'number' ||
+				uid <= from ||
+				chain_to(fallback, instance).length === 0 ||
+				rendered_by_fallback(fallback, instance, state)
+			)
+				continue;
+			waiting = true;
+			if (watched.has(fallback)) continue;
+			watched.add(fallback);
+			fallback.scope?.run(() => onScopeDispose(() => nextTick(() => nextTick(stop))));
+		}
+		if (waiting) return;
+		done();
+		record_dropped(state, from);
+		// What stopping it throws goes on, as when a render swaps in the
+		// fallback (`torn_down_by_render`).
+		const outer = state.removes_for_catch;
+		const outer_stopping = stopping_content;
+		state.removes_for_catch = true;
+		stopping_content = instance;
+		try {
+			dropping_for(instance, () => scope.stop());
+		} finally {
+			state.removes_for_catch = outer;
+			stopping_content = outer_stopping;
+		}
+	};
+	nextTick(stop);
+}
+
+/**
+ * Lets go of the noted async components whose setup has settled and whose
+ * mounting flush has ended, or that are gone: a stop no longer waits for
+ * them.
+ *
+ * @param {AsyncInstance[]} setups
+ */
+function prune_setups(setups) {
+	for (let i = setups.length - 1; i >= 0; i--) {
+		const component = setups[i];
+		if (component.isUnmounted || settled_setups.has(component)) setups.splice(i, 1);
+	}
+}
+
+/**
+ * The noted async components whose setup has settled and whose mounting
+ * flush has ended (`drop_content`).
+ *
+ * @type {WeakSet<AsyncInstance>}
+ */
+const settled_setups = new WeakSet();
+
+/**
+ * Whether `component`, under the boundary `instance`, belongs to what the
+ * boundary's fallback created as it last rendered (`fallback_rendered`).
+ *
+ * @param {unknown} component
+ * @param {unknown} instance
+ * @param {BoundaryState} state
+ * @returns {boolean}
+ */
+function rendered_by_fallback(component, instance, state) {
+	const range = state.fallback_rendered;
+	const uid = top_uid(component, instance);
+	return !!range && uid !== undefined && uid > range[0] && uid < range[1];
+}
+
+/**
+ * For each `Suspense`, what `note_async_setups` calls with a component that
+ * registers with it.
+ *
+ * @type {WeakMap<object, Set<(component: AsyncInstance) => void>>}
+ */
+const async_notes = new WeakMap();
+
+/**
+ * The `@pending` bodies shown now, each while its `Suspense` waits.
+ *
+ * @type {Set<AsyncInstance>}
+ */
+const pending_fallbacks = new Set();
+
+/**
+ * Notes in `found` the async components under the boundary `instance` that
+ * register with its `Suspense`, until the function it returns is called.
+ * Vue registers one as it mounts it, inside an element as the content
+ * renders, or later, as an effect of the content renders it, and once its
+ * setup settles, mounts what it renders (`drop_content`). The components
+ * an element holds are out of reach of `pending_setups`. The first call for
+ * a `Suspense` has its `registerDep` tell the notes.
+ *
+ * @param {ComponentInternalInstance | null} instance
+ * @param {BoundaryState} state the boundary's
+ * @param {AsyncInstance[]} found
+ * @returns {() => void}
+ */
+function note_async_setups(instance, state, found) {
+	const suspense = /** @type {{ suspense?: SuspenseHooks | null } | null} */ (instance)?.suspense;
+	const register = suspense?.registerDep;
+	if (!suspense || typeof register !== 'function') return () => {};
+	let notes = async_notes.get(suspense);
+	if (!notes) {
+		const all = (notes = new Set());
+		async_notes.set(suspense, all);
+		suspense.registerDep = function (/** @type {AsyncInstance} */ component, ...rest) {
+			for (const note of all) note(component);
+			return register.call(this, component, ...rest);
+		};
+	}
+	/** @param {AsyncInstance} component */
+	const note = (component) => {
+		if (state.renders_fallback || chain_to(component, instance).length === 0) return;
+		// A component the fallback created as it rendered, inserted since.
+		if (rendered_by_fallback(component, instance, state)) return;
+		prune_setups(found);
+		found.push(component);
+	};
+	const all = notes;
+	all.add(note);
+	return () => {
+		all.delete(note);
+	};
+}
+
+/**
  * Renders the fallback for the caught error. The first time, it takes the
  * uid that tells the components the fallback creates from the content's:
  * what the fallback throws isn't the boundary's to show.
@@ -911,7 +1298,17 @@ function render_fallback(state, props) {
 	// it began to render the content and the content threw.
 	state.removes_for_catch = true;
 	if (state.fallback_from === null) state.fallback_from = take_uid();
-	return props.fallback(caught.error, state.reset);
+	// The async components the fallback mounts aren't the dropped content's
+	// (`note_async_setups`).
+	state.renders_fallback = true;
+	const from = no_uid ? null : /** @type {() => number} */ (vapor.nextUid)();
+	try {
+		return props.fallback(caught.error, state.reset);
+	} finally {
+		state.renders_fallback = false;
+		state.fallback_rendered =
+			from === null ? null : [from, /** @type {() => number} */ (vapor.nextUid)()];
+	}
 }
 
 /**
@@ -1084,6 +1481,10 @@ function create_boundary_state() {
 		removes_fallback: false,
 		removes_for_catch: false,
 		rendered_from: null,
+		dropped: [],
+		stopping: null,
+		renders_fallback: false,
+		fallback_rendered: null,
 		unmounting: false,
 		dropped_by: null,
 		epoch: 0,
@@ -1114,18 +1515,20 @@ function initialize_boundary_state(instance) {
 	onBeforeUnmount(() => {
 		state.unmounting = true;
 		state.dropped_by = re_rendering;
+		state.stopping?.end();
 	});
 
 	/**
 	 * @param {unknown} captured_error
 	 * @param {unknown} source
+	 * @param {unknown} [info]
 	 * @returns {false | undefined}
 	 */
-	const capture = (captured_error, source) => {
+	const capture = (captured_error, source, info) => {
 		if (passes_to_twin(instance)) return;
 		// The boundary inside this one that renders the same `@catch` let this
 		// error from that `@catch` go on: let it go on too.
-		if (thrown_by_twin_fallback(captured_error, source, instance)) return;
+		if (thrown_by_twin_fallback(captured_error, source, info, instance)) return;
 		// An error from the fallback is for a boundary further out: one
 		// rendering around this one takes it here.
 		const from_fallback = thrown_by_fallback(source, instance);
@@ -1149,7 +1552,9 @@ function initialize_boundary_state(instance) {
 		// own render removes, as it updates, is the content's, as before.
 		if (
 			(is_gone(instance, state) && !replaced_by_twin(instance, state)) ||
-			torn_down_by_render(captured_error, source, instance, state)
+			torn_down_by_render(captured_error, source, instance, state) ||
+			torn_down_with_dropped_content(source, info, instance, state) ||
+			stopped_inside(captured_error, source, instance, state)
 		) {
 			return;
 		}
@@ -1278,14 +1683,14 @@ function initialize_boundary_state(instance) {
  *
  * @param {ComponentInternalInstance} instance
  * @param {BoundaryState} state
- * @param {(captured_error: unknown, source: unknown) => false | undefined} capture
+ * @param {(captured_error: unknown, source: unknown, info?: unknown) => false | undefined} capture
  */
 function take_own_errors(instance, state, capture) {
 	const parent = /** @type {{ ec?: Function[] | null } | null} */ (
 		/** @type {unknown} */ (instance.parent)
 	);
 	if (!parent) return;
-	onErrorCaptured((captured_error, proxy) => {
+	onErrorCaptured((captured_error, proxy, info) => {
 		// Vue passes the instance's public proxy, or the instance itself when
 		// it has none, as a Vapor one doesn't.
 		const source = /** @type {unknown} */ (proxy);
@@ -1296,7 +1701,7 @@ function take_own_errors(instance, state, capture) {
 		// a new one loads: a component that appeared there in the new round,
 		// inside an element, is counted too, and the boundary can't find it.
 		if (suspense?.pendingBranch && !suspense.isUnmounted) return;
-		return capture(captured_error, instance);
+		return capture(captured_error, instance, info);
 	}, /** @type {ComponentInternalInstance} */ (/** @type {unknown} */ (parent)));
 	const hooks = /** @type {Function[]} */ (parent.ec);
 	const hook = /** @type {Function} */ (hooks.pop());
@@ -1331,6 +1736,13 @@ function take_own_errors(instance, state, capture) {
 export function TsrxPendingBody(props, ctx) {
 	const instance = own_instance(ctx);
 	if (!instance) return props.content();
+	// Shown while its `Suspense` waits (`drop_content`). A server render
+	// never unmounts it.
+	if (!renders_on_server()) {
+		const shown = /** @type {AsyncInstance} */ (/** @type {unknown} */ (instance));
+		pending_fallbacks.add(shown);
+		onScopeDispose(() => pending_fallbacks.delete(shown), true);
+	}
 	/** @type {unknown} */
 	let content;
 	try {

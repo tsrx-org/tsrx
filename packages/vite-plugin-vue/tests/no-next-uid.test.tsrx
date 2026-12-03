@@ -1,4 +1,4 @@
-import { createVaporApp, onScopeDispose, ref, Suspense, watch } from 'vue';
+import { createVaporApp, onScopeDispose, onUnmounted, ref, Suspense, watch } from 'vue';
 
 // A Vue without the `nextUid` Vapor internal. The boundary can't tell its
 // @catch's components from its body's there, and routes errors as it did
@@ -78,6 +78,36 @@ function ResetWatcher() @{
 	}
 }
 
+function ThrowsAsItUnmounts() @{
+	onUnmounted(() => {
+		throw new Error('cleanup');
+	});
+	<i />
+}
+
+function fail_body(): never {
+	throw new Error('body');
+}
+
+// Without uids the boundary can't tell an unmount error of a body it drops
+// from its body's own, so it leaves the dropped body as it was.
+function DroppedBody() @{
+	@try {
+		<div>
+			@try {
+				<section>
+					<ThrowsAsItUnmounts />
+					<span>{fail_body()}</span>
+				</section>
+			} @catch (err) {
+				<b class="inner">{String(err)}</b>
+			}
+		</div>
+	} @catch (err) {
+		<b class="outer">{String(err)}</b>
+	}
+}
+
 describe('tsrx-vue a @catch that throws, on a Vue without nextUid', () => {
 	it('passes what it throws as it first renders to the @try rendering around it, once', async () => {
 		catch_runs = 0;
@@ -115,6 +145,21 @@ describe('tsrx-vue a @catch that throws, on a Vue without nextUid', () => {
 		(container.querySelector('.reset') as HTMLElement).click();
 		await flush();
 		expect(container.querySelector('.reset')?.textContent).toBe('new content watcher');
+		expect(handled).toEqual([]);
+		app.unmount();
+	});
+
+	it('leaves a body it drops as it renders running, as before', async () => {
+		const handled: string[] = [];
+		const app = createVaporApp(DroppedBody);
+		app.config.errorHandler = (error) => {
+			handled.push(String(error));
+		};
+		app.config.warnHandler = () => {};
+		app.mount(container);
+		await flush();
+		expect(container.querySelector('.inner')?.textContent).toBe('Error: body');
+		expect(container.querySelector('.outer')).toBeNull();
 		expect(handled).toEqual([]);
 		app.unmount();
 	});

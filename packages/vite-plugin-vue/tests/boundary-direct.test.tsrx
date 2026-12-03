@@ -77,9 +77,11 @@ describe('tsrx-vue TsrxErrorBoundary used directly', () => {
 		await flush();
 		expect(container.querySelector('.plain-caught')?.textContent).toBe('Error: failed render');
 		expect(plain_owner?.ec?.length).toBe(1);
+		// The dropped content's effects are stopped with it: the abandoned
+		// boundary's inline code no longer runs.
 		plain_broken.value = true;
 		await flush();
-		expect(container.querySelector('.plain-caught')?.textContent).toBe('Error: abandoned inline');
+		expect(container.querySelector('.plain-caught')?.textContent).toBe('Error: failed render');
 		expect(handled).toEqual([]);
 		app.unmount();
 	});
