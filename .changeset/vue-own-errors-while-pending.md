@@ -1,0 +1,5 @@
+---
+'@tsrx/vue-runtime': patch
+---
+
+On Vue, an error a `@try` body's own inline code throws while an enclosing `Suspense` is still pending, such as from a prop or text expression that updates, now shows that `@try`'s `@catch`. Before, it went past the `@try`, to the next `@try` out or to `app.config.errorHandler`, and the body kept its last output: for example a `@try` beside an async component that an outer `@pending` still waits for. The swap waits until the async components under the `@try` that the `Suspense` counts have loaded, so the `Suspense` still resolves; to find those inside an element of the body, the boundary now notes the components that register with its `Suspense` while its body shows. An error from a component of the body while the `Suspense` is pending now waits for those components too; before, it could unmount one inside an element and leave the `Suspense` pending for good. On a Vue without `nextUid`, or whose `Suspense` has no `registerDep`, an inline error while the `Suspense` is pending goes on as before.

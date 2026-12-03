@@ -420,20 +420,22 @@ describe("tsrx-vue a @try body's inline code, more cases", () => {
 		['', PendingSuspended],
 		[' in a @catch', PendingInCatch],
 	])(
-		'lets an error it throws while its Suspense is pending go on, so the Suspense resolves%s',
+		'shows its @catch for an error it throws while its Suspense is pending, once the loading component has loaded%s',
 		async (_name, component) => {
 			pending_broken.value = false;
 			const { app, handled } = await mount(component);
 			expect(text('.pending-loading')).toBe('loading');
 			pending_broken.value = true;
 			await flush();
+			// Swapping now would unmount the component the Suspense waits for.
+			expect(text('.pending-loading')).toBe('loading');
 			finish_pending();
 			await flush();
 			await new Promise((resolve) => setTimeout(resolve, 0));
 			await flush();
 			expect(container.querySelector('.pending-loading')).toBeNull();
-			expect(text('.pending-done')).toBe('done');
-			expect(handled).toEqual(['Error: inline']);
+			expect(text('.pending-caught')).toBe('Error: inline');
+			expect(handled).toEqual([]);
 			app.unmount();
 		},
 	);

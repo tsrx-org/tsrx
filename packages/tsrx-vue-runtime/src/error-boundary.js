@@ -68,6 +68,11 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * @property {number} waits counts the swaps that waited: only the latest one
  * still applies, as the latest error would have shown
  * @property {unknown} rendered the blocks the boundary renders into
+ * @property {AsyncInstance[] | null} content_setups while the content shows,
+ * the async components under the boundary that registered with its
+ * `Suspense` since the content rendered (`note_async_setups`); null when the
+ * boundary can't note them
+ * @property {(() => void) | null} end_content_notes stops noting them
  * @property {() => void} reset
  */
 
@@ -989,6 +994,8 @@ export function TsrxErrorBoundary(props, ctx) {
 			track_created((created) => {
 				// Read so a reset, or an error caught after rendering, renders again.
 				void state.version.value;
+				// The content shown until now notes no more.
+				end_content_notes(state);
 				if (state.caught) {
 					return render_fallback(state, props);
 				}
@@ -1024,7 +1031,14 @@ export function TsrxErrorBoundary(props, ctx) {
 					rendering.pop();
 				}
 				if (frame.errors.length === 0) {
-					noted();
+					// While it shows, the content goes on noting the async components
+					// under it that register with its `Suspense`: a swap while the
+					// `Suspense` is pending waits for those it counts (`capture`).
+					if (noted === not_noting) noted();
+					else {
+						state.content_setups = setups;
+						state.end_content_notes = noted;
+					}
 					return content;
 				}
 				// The content is dropped before it mounts. What stopping it throws,
@@ -1240,6 +1254,20 @@ const async_notes = new WeakMap();
  */
 const pending_fallbacks = new Set();
 
+/** What `note_async_setups` returns when it notes nothing. */
+const not_noting = () => {};
+
+/**
+ * Ends the notes the content that shows keeps (`content_setups`).
+ *
+ * @param {BoundaryState} state
+ */
+function end_content_notes(state) {
+	state.end_content_notes?.();
+	state.end_content_notes = null;
+	state.content_setups = null;
+}
+
 /**
  * Notes in `found` the async components under the boundary `instance` that
  * register with its `Suspense`, until the function it returns is called.
@@ -1257,7 +1285,7 @@ const pending_fallbacks = new Set();
 function note_async_setups(instance, state, found) {
 	const suspense = /** @type {{ suspense?: SuspenseHooks | null } | null} */ (instance)?.suspense;
 	const register = suspense?.registerDep;
-	if (!suspense || typeof register !== 'function') return () => {};
+	if (!suspense || typeof register !== 'function') return not_noting;
 	let notes = async_notes.get(suspense);
 	if (!notes) {
 		const all = (notes = new Set());
@@ -1490,6 +1518,8 @@ function create_boundary_state() {
 		epoch: 0,
 		waits: 0,
 		rendered: undefined,
+		content_setups: null,
+		end_content_notes: null,
 		reset() {
 			state.caught = null;
 			state.epoch++;
@@ -1517,6 +1547,8 @@ function initialize_boundary_state(instance) {
 		state.dropped_by = re_rendering;
 		state.stopping?.end();
 	});
+	// Also when Vue disposes of a boundary it dropped before it mounted.
+	onScopeDispose(() => end_content_notes(state));
 
 	/**
 	 * @param {unknown} captured_error
@@ -1587,6 +1619,12 @@ function initialize_boundary_state(instance) {
 			const found = [];
 			if (suspense?.pendingBranch && !suspense.isUnmounted) {
 				pending_setups(/** @type {VaporBlock | undefined} */ (state.rendered), suspense, found);
+				// Those in an element of the content too, which `pending_setups`
+				// can't reach. A VDOM one is left alone, as below.
+				for (const component of state.content_setups ?? []) {
+					if (vapor.isVaporComponent(component) && counted_setup(component, suspense))
+						found.push(component);
+				}
 				for (const current of chain_to(source, instance)) {
 					// A VDOM component on the path is left alone, as before: Vue
 					// counts its setup down when it unmounts.
@@ -1671,11 +1709,15 @@ function initialize_boundary_state(instance) {
  * `app.config.errorHandler`. A hook put first among the parent's, where Vue
  * starts, takes those errors to the boundary.
  *
- * Some still go on, as before: what the fallback's inline code throws; what
- * comes while the boundary unmounts; and what comes while the boundary's
- * `Suspense` is pending, since swapping could unmount a component in an
- * element of the body that the `Suspense` waits for, which the boundary
- * can't find (see `pending_setups`).
+ * Some still go on, as before: what the fallback's inline code throws; and
+ * what comes while the boundary unmounts. While the boundary's `Suspense` is
+ * pending, the swap waits for the async components under the boundary that
+ * the `Suspense` counts (`capture`): unmounted before they settle, they would
+ * leave it pending for good. Those in an element of the body are out of
+ * reach of `pending_setups`, so the boundary notes them as they register
+ * (`content_setups`); one that can't, on a Vue whose `Suspense` doesn't
+ * register them through `registerDep` or without `nextUid`, lets such an
+ * error go on then, as before.
  *
  * The hook is removed when Vue disposes of the boundary, as it unmounts or
  * after it was dropped before it mounted, or when the boundary render that
@@ -1699,8 +1741,8 @@ function take_own_errors(instance, state, capture) {
 		const suspense = /** @type {{ suspense?: SuspenseState | null }} */ (instance).suspense;
 		// Also in the branch a `Suspense` (`timeout: -1`) keeps showing while
 		// a new one loads: a component that appeared there in the new round,
-		// inside an element, is counted too, and the boundary can't find it.
-		if (suspense?.pendingBranch && !suspense.isUnmounted) return;
+		// inside an element, is counted too.
+		if (suspense?.pendingBranch && !suspense.isUnmounted && !state.content_setups) return;
 		return capture(captured_error, instance, info);
 	}, /** @type {ComponentInternalInstance} */ (/** @type {unknown} */ (parent)));
 	const hooks = /** @type {Function[]} */ (parent.ec);
