@@ -588,8 +588,17 @@ function pending_setups(block, suspense, found = []) {
 function create_fragment(nodes, anchor = document.createTextNode('')) {
 	const fragment = new vapor.VaporFragment(nodes);
 	fragment.anchor = anchor;
+	own_fragments.add(fragment);
 	return fragment;
 }
+
+/**
+ * The fragments the boundary made around a block (`create_fragment`), not
+ * Vue's own, such as a `v-if`'s or a teleport's.
+ *
+ * @type {WeakSet<VaporFragment>}
+ */
+const own_fragments = new WeakSet();
 
 /**
  * The wrapper `normalize_block` gave each fragment that had no anchor.
@@ -606,7 +615,8 @@ const anchored_fragments = new WeakMap();
 function normalize_block(node, anchor) {
 	if (node instanceof Node) return node;
 	if (vapor.isFragment(node)) {
-		if (node.anchor) return node;
+		// One whose anchor a hydrated boundary holds (`held_anchors`) has one.
+		if (node.anchor || held_anchors.has(node)) return node;
 		// A fragment with no anchor of its own, such as the one Vapor makes for
 		// a VDOM component like `Suspense`, gets one, so that a later render can
 		// find where it is to replace it. The same fragment keeps the same
@@ -698,6 +708,7 @@ function resolve_value(current, value, anchor, owner = null) {
 
 	if (current) {
 		if (vapor.isFragment(current)) {
+			restore_anchor(current);
 			const old_anchor = current.anchor;
 			// Hydrating adopts the server's nodes and inserts none, so the anchor
 			// of a fragment made around a hydrated block, such as a component
@@ -744,6 +755,43 @@ function resolve_value(current, value, anchor, owner = null) {
 }
 
 /**
+ * The anchor of a hydrated fragment (`create_boundary_nodes`), held out of it
+ * until the boundary places it.
+ *
+ * @type {WeakMap<VaporFragment, Node>}
+ */
+const held_anchors = new WeakMap();
+
+/**
+ * Takes the anchor out of each fragment the boundary made inside a hydrated
+ * body (`normalize_block`, around a component in a fragment body), which no
+ * swap uses and hydration never inserts: Vue would read it as the end of the
+ * body, as it would the body's own (`create_boundary_nodes`).
+ *
+ * @param {VaporBlock} block
+ */
+function drop_inner_anchors(block) {
+	if (Array.isArray(block)) {
+		for (const item of block) drop_inner_anchors(item);
+	} else if (vapor.isFragment(block) && own_fragments.has(block)) {
+		if (block.anchor && !block.anchor.parentNode) block.anchor = undefined;
+		drop_inner_anchors(block.nodes);
+	}
+}
+
+/**
+ * Gives `fragment` back the anchor `create_boundary_nodes` held out of it.
+ *
+ * @param {VaporFragment} fragment
+ */
+function restore_anchor(fragment) {
+	const anchor = held_anchors.get(fragment);
+	if (!anchor) return;
+	held_anchors.delete(fragment);
+	fragment.anchor ??= anchor;
+}
+
+/**
  * Puts a hydrated fragment's anchor in, just before its block's first node,
  * once (`place`), unless the boundary has gone (`drop`). They hold only what
  * they need, and only until one of them runs: Vue keeps a mounted hook, the
@@ -762,7 +810,9 @@ function anchor_placement(nodes, rendered) {
 			held = null;
 			if (!target) return;
 			const current = target.nodes[0];
-			if (current !== target.rendered || !current.anchor || current.anchor.parentNode) return;
+			if (current !== target.rendered) return;
+			restore_anchor(current);
+			if (!current.anchor || current.anchor.parentNode) return;
 			const first = first_node(current.nodes);
 			if (first?.parentNode) first.parentNode.insertBefore(current.anchor, first);
 		},
@@ -811,8 +861,22 @@ function create_boundary_nodes(render, instance) {
 	// has inserted the anchor by then, and a container that isn't in the
 	// document is fine: the anchor goes where the nodes are. The first swap
 	// still places it when this couldn't (`resolve_value`).
+	//
+	// Until then a fragment the boundary made around nodes the server rendered
+	// has no anchor. Vue reads a fragment's anchor as the end of its block: a
+	// `createIf` whose branch ends with the boundary, such as a
+	// `VaporKeepAlive`'s `@if` branch, hydrates its own anchor right after that
+	// end, and with a detached one it threw (`insertBefore` of null) and
+	// stopped switching. Without one, Vue finds the end from the block's nodes.
+	// A client-only mount inserts the anchor with the nodes, which aren't in
+	// a parent yet, and a fragment of Vue's own keeps its anchor.
 	const rendered = nodes[0];
 	if (rendered && vapor.isFragment(rendered) && rendered.anchor && !rendered.anchor.parentNode) {
+		if (own_fragments.has(rendered) && first_node(rendered.nodes)) {
+			held_anchors.set(rendered, rendered.anchor);
+			rendered.anchor = undefined;
+			drop_inner_anchors(rendered.nodes);
+		}
 		const placement = anchor_placement(nodes, rendered);
 		onScopeDispose(placement.drop, true);
 		// The boundary's instance, or the component a plain-function call
