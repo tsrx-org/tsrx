@@ -3520,29 +3520,42 @@ function render_if_statement(node, transform_context) {
  * own, which reads what the statements read: whenever that changes, the
  * branch renders again, components and all (#1401, #1402). With
  * `dynamic_tags`, a host element's child, so do branches that are a dynamic
- * tag, through `TsrxFragmentScope` (`is_dynamic_tag_branch`).
+ * tag, through `TsrxFragmentScope` (`is_dynamic_tag_branch`); with
+ * `fragments` too, so do branches that render several nodes or text
+ * (`fragment_branch_content`).
  *
  * @param {AST.ConditionalExpression} node
  * @param {TransformContext} transform_context
  * @param {boolean} [dynamic_tags]
+ * @param {boolean} [fragments]
  * @returns {AST.ConditionalExpression}
  */
-function scope_statement_branches(node, transform_context, dynamic_tags = false) {
+function scope_statement_branches(
+	node,
+	transform_context,
+	dynamic_tags = false,
+	fragments = false,
+) {
 	/** @param {AST.Expression} branch */
-	const scoped = (branch) =>
-		branch.type === 'ConditionalExpression'
-			? scope_statement_branches(branch, transform_context, dynamic_tags)
-			: is_statement_branch(branch)
-				? scope_element(
-						/** @type {AST.ArrowFunctionExpression} */ (
-							/** @type {AST.CallExpression} */ (branch).callee
-						),
-						branch,
-						transform_context,
-					)
-				: dynamic_tags && is_dynamic_tag_branch(branch)
-					? scope_element(b.arrow([], branch), branch, transform_context, true)
-					: branch;
+	const scoped = (branch) => {
+		if (branch.type === 'ConditionalExpression') {
+			return scope_statement_branches(branch, transform_context, dynamic_tags, fragments);
+		}
+		if (is_statement_branch(branch)) {
+			return scope_element(
+				/** @type {AST.ArrowFunctionExpression} */ (
+					/** @type {AST.CallExpression} */ (branch).callee
+				),
+				branch,
+				transform_context,
+			);
+		}
+		if (dynamic_tags && is_dynamic_tag_branch(branch)) {
+			return scope_element(b.arrow([], branch), branch, transform_context, true);
+		}
+		const content = fragments ? fragment_branch_content(branch) : null;
+		return content ? scope_element(content, branch, transform_context, true) : branch;
+	};
 	const consequent = scoped(node.consequent);
 	const alternate = scoped(node.alternate);
 	return consequent === node.consequent && alternate === node.alternate
@@ -3551,42 +3564,57 @@ function scope_statement_branches(node, transform_context, dynamic_tags = false)
 }
 
 /**
- * Whether the child at `index` shares a run of adjacent expression children
- * with one that is not a choice (an `@if`, an authored ternary) or a
- * `@switch`. vue-jsx-vapor renders such a run in one `setNodes` effect, so a
- * choice there renders its branch again whenever what that effect reads
- * changes (#1402); a run of choices alone makes each a `createIf` of its own.
- * An authored ternary stays in the run; an `@if` or a `@switch` neighbour
- * ends it, since it may become a `v-if` element, and so does text: vue-jsx-vapor
- * merges text into the run too, but a `v-if` element before text and an
- * expression drops the text when it hydrates. A dynamic tag branch scopes
- * only there: elsewhere its `createIf` already keeps the branch, and a
- * component tag hydrates, which it doesn't in `TsrxFragmentScope` (the
- * fragment's anchor is never inserted).
+ * Whether vue-jsx-vapor renders the expression children of an element with
+ * `children` in one `setNodes` effect: it does when no child is an element
+ * as main lowers them (`has_element_child`) and one is an expression other
+ * than a choice (an `@if`, an authored ternary). Text joins that effect too.
+ * A choice there is evaluated in the effect, so it renders its branch again,
+ * components and all, whenever anything the effect reads changes, and the
+ * server's markup for the run doesn't hydrate (#1402). Children of only
+ * choices and text each get a `createIf` of their own, and so does every
+ * choice once one child is an element.
  *
  * @param {ESTreeJSX.JSXElement['children']} children
- * @param {number} index
+ * @param {TransformContext} transform_context
  * @returns {boolean}
  */
-function beside_expression_child(children, index) {
-	return [-1, 1].some((step) => {
-		for (let i = index + step; i >= 0 && i < children.length; i += step) {
-			const child = children[i];
-			if (child.type !== 'JSXExpressionContainer') return false;
-			const expression = child.expression;
-			if (expression.type === 'JSXEmptyExpression') continue;
-			if (is_lowered_switch(/** @type {AST.Expression} */ (expression))) return false;
-			if (expression.type !== 'ConditionalExpression') return true;
-			if (
-				/** @type {Record<string, unknown> | undefined} */ (
-					/** @type {unknown} */ (expression.metadata)
-				)?.[VAPOR_IF_METADATA]
-			) {
-				return false;
-			}
-		}
-		return false;
-	});
+function merges_expression_children(children, transform_context) {
+	return (
+		children.some(
+			(child) =>
+				child.type === 'JSXExpressionContainer' &&
+				child.expression.type !== 'JSXEmptyExpression' &&
+				child.expression.type !== 'ConditionalExpression',
+		) && !has_element_child(children, transform_context)
+	);
+}
+
+/**
+ * The branches of a host element's `@if` that `render_element_ifs_as_directives`
+ * scopes. Where the element's expression children render in one `setNodes`
+ * effect (`merges`), a branch that is a dynamic tag scopes, and so does one
+ * that renders several nodes or text, if every branch of the `@if` then takes
+ * `v-if`: the `@if` renders as `v-if` / `v-else-if` / `v-else` elements, and
+ * with an element child the element's other choices become `createIf`s too.
+ * A choice that keeps a branch the scope can't take stays in the effect, as
+ * on main, with only its dynamic tags scoped. Elsewhere only branches with
+ * setup statements scope.
+ *
+ * @param {AST.ConditionalExpression} node
+ * @param {TransformContext} transform_context
+ * @param {boolean} merges
+ * @returns {AST.ConditionalExpression}
+ */
+function scope_element_if(node, transform_context, merges) {
+	if (!merges) return scope_statement_branches(node, transform_context);
+	const needs_scope = transform_context.needs_scope;
+	const needs_fragment_scope = transform_context.needs_fragment_scope;
+	const scoped = scope_statement_branches(node, transform_context, true, true);
+	if (if_directive_branches(scoped, true)) return scoped;
+	// The fragment scopes made for the branches go unused.
+	transform_context.needs_scope = needs_scope;
+	transform_context.needs_fragment_scope = needs_fragment_scope;
+	return scope_statement_branches(node, transform_context, true);
 }
 
 /**
@@ -3676,6 +3704,74 @@ function is_dynamic_tag_branch(node) {
 			)?.tsrx_dynamic_wrapper
 		)
 	);
+}
+
+/**
+ * Whether every child of `fragment` is an element, text, or a fragment of
+ * them. vue-jsx-vapor renders a fragment's own expression child (`<>{name}</>`,
+ * a dynamic tag, a nested `@if` or loop) with `createNodes`, which makes new
+ * nodes instead of taking the server's: in a `TsrxFragmentScope` the server's
+ * text or elements there stay behind, and the branch stops following its
+ * condition.
+ *
+ * @param {AST.JSXFragment} fragment
+ * @returns {boolean}
+ */
+function renders_nodes_only(fragment) {
+	return fragment.children.every(
+		(child) =>
+			child.type === 'JSXElement' ||
+			child.type === 'JSXText' ||
+			(child.type === 'JSXFragment' && renders_nodes_only(child)) ||
+			(child.type === 'JSXExpressionContainer' && child.expression.type === 'JSXEmptyExpression'),
+	);
+}
+
+/**
+ * The content a `TsrxFragmentScope` renders for a branch of several nodes or
+ * of text: for a fragment (`<><Counter /><b /></>`, `<>offline</>`),
+ * `() => <>…</>`; for a branch with setup statements that returns one
+ * (`(() => { …statements; return <>…</> })()`), its IIFE's function, so the
+ * statements run once each time the branch mounts, as in `TsrxScope`. Its
+ * content runs untracked; what the fragment's elements read still updates
+ * them. Only a fragment of elements and text (`renders_nodes_only`).
+ * `null` for anything else, for a dynamic tag that `is_dynamic_tag_branch`
+ * turns down, for a branch that awaits or yields, and for one that resolves
+ * something against the component rendering it (`reads_owner`,
+ * `resolves_in_owner`), which would get the scope.
+ *
+ * @param {AST.Expression} node
+ * @returns {AST.ArrowFunctionExpression | null}
+ */
+function fragment_branch_content(node) {
+	if (node.type === 'JSXFragment') {
+		return renders_nodes_only(node) && !reads_owner(node) && !resolves_in_owner(node)
+			? b.arrow([], node)
+			: null;
+	}
+	if (
+		node.type !== 'CallExpression' ||
+		node.arguments.length !== 0 ||
+		node.callee.type !== 'ArrowFunctionExpression' ||
+		node.callee.async ||
+		node.callee.body.type !== 'BlockStatement'
+	) {
+		return null;
+	}
+	const body = node.callee.body;
+	const last = body.body.at(-1);
+	if (
+		body.body.length < 2 ||
+		last?.type !== 'ReturnStatement' ||
+		last.argument?.type !== 'JSXFragment' ||
+		!(is_dynamic_tag_branch(last.argument) || renders_nodes_only(last.argument)) ||
+		suspends(body) ||
+		reads_owner(body) ||
+		resolves_in_owner(body)
+	) {
+		return null;
+	}
+	return node.callee;
 }
 
 /** Directives vue-jsx-vapor compiles itself, without `resolveDirective`. */
@@ -4648,6 +4744,11 @@ function scope_element(content, source, transform_context, fragment = false) {
  * past any other children, keeps the shared lowering: that element would
  * join the new `v-if` instead of the one before it.
  *
+ * A branch with setup statements is one element once it renders through
+ * `TsrxScope`; where the element's expression children render in one
+ * `setNodes` effect, so is a branch of several nodes, of text, or a dynamic
+ * tag, through `TsrxFragmentScope` (`scope_element_if`).
+ *
  * @param {AST.Program} program
  * @param {TransformContext} transform_context
  * @returns {void}
@@ -4676,9 +4777,7 @@ function render_element_ifs_as_directives(program, transform_context) {
 					);
 				/** @type {ESTreeJSX.JSXElement['children']} */
 				const children = [];
-				// vue-jsx-vapor merges a run of expression children into one
-				// `setNodes` effect only when no child is an element.
-				const merges = host && !has_element_child(element.children, transform_context);
+				const merges = host && merges_expression_children(element.children, transform_context);
 				element.children.forEach((original, index) => {
 					const scoped =
 						host &&
@@ -4687,11 +4786,7 @@ function render_element_ifs_as_directives(program, transform_context) {
 						/** @type {Record<string, unknown> | undefined} */ (
 							/** @type {unknown} */ (original.expression.metadata)
 						)?.[VAPOR_IF_METADATA]
-							? scope_statement_branches(
-									original.expression,
-									transform_context,
-									merges && beside_expression_child(element.children, index),
-								)
+							? scope_element_if(original.expression, transform_context, merges)
 							: null;
 					const child =
 						scoped && original.type === 'JSXExpressionContainer' && scoped !== original.expression

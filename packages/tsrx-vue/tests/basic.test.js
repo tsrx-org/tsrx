@@ -7374,4 +7374,142 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		// `{props.name}` doesn't make the `@if` a `createIf` of its own.
 		expect(code).toContain('<__TsrxFragmentScope v-if={props.on}');
 	});
+
+	it('renders a branch of several nodes or text beside an expression child through TsrxFragmentScope', () => {
+		const { code } = compile(
+			`export function App(props: { on: boolean; away: boolean; tag: string; name: string }) @{
+				<>
+					<div>
+						@if (props.on) {
+							<>
+								<b>{'several'}</b>
+								<i>{'nodes'}</i>
+							</>
+						} @else {
+							<>offline</>
+						}
+						{props.name}
+					</div>
+					<p>
+						@if (props.away) {
+							<i>{'away'}</i>
+						} @else if (props.on) {
+							const label = 'statements';
+							<>
+								<b>{label}</b>
+								<i>{'and nodes'}</i>
+							</>
+						}
+						Welcome back, {props.name}
+					</p>
+					<section>
+						@if (props.on) {
+							const label = 'tag';
+							<{props.tag} title={label}>{'dynamic'}</{props.tag}>
+						}
+						@if (props.on) {
+							<>
+								<b>{'first'}</b>
+								<b>{'second'}</b>
+							</>
+						}
+						{props.name}
+					</section>
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// vue-jsx-vapor renders each element's expression children and text in
+		// one `setNodes` effect. Each branch renders once per mount in a scope,
+		// so the `@if` takes `v-if` / `v-else-if` / `v-else`, and then each
+		// expression child, and each other choice, is rendered on its own.
+		expect(flat(code)).toContain(
+			flat(
+				`<div><__TsrxFragmentScope v-if={props.on} __content={_$_scope_content(() => <><b>{'several'}</b><i>{'nodes'}</i></>)} /><__TsrxFragmentScope v-else __content={_$_scope_content(() => <>offline</>)} />{props.name}</div>`,
+			),
+		);
+		// A branch's setup statements run once per mount, in the scope.
+		expect(flat(code)).toContain(
+			flat(`<p><i v-if={props.away}>{'away'}</i><__TsrxFragmentScope v-else-if={props.on} __content={_$_scope_content(() => {
+				const label = 'statements';
+				return <><b>{label}</b><i>{'and nodes'}</i></>;
+			})} />`),
+		);
+		expect(flat(code)).toContain(
+			flat(`<section><__TsrxFragmentScope v-if={props.on} __content={_$_scope_content(() => {
+				const label = 'tag';
+				return <>{(() => {
+					const TsrxDynamic_1 = props.tag;
+					return <TsrxDynamic_1 title={label}>{'dynamic'}</TsrxDynamic_1>;
+				})()}</>;
+			})} /><__TsrxFragmentScope v-if={props.on} __content={_$_scope_content(() => <><b>{'first'}</b><b>{'second'}</b></>)} />{props.name}</section>`),
+		);
+		expect(code).not.toContain('TsrxScope as __TsrxScope');
+	});
+
+	it('keeps the shared lowering for a fragment branch that a scope would render differently', () => {
+		const { code } = compile(
+			`export function App(props: { on: boolean; name: string }) @{
+				const fieldName = 'field';
+				<>
+					<div>
+						@if (props.on) {
+							<>
+								<b>{'text'}</b>
+								{props.name}
+							</>
+						} @else {
+							<>{props.name}</>
+						}
+						{props.name}
+					</div>
+					<div>
+						@if (props.on) {
+							<>
+								<b ref="field">{'string ref'}</b>
+								<i ref={fieldName}>{'ref in a binding'}</i>
+							</>
+						}
+						{props.name}
+					</div>
+					<div>
+						@if (props.on) {
+							<>
+								<b v-paint>{'directive'}</b>
+								<slot />
+							</>
+						}
+						{props.name}
+					</div>
+					<div>
+						@if (props.on) {
+							<>
+								<b>{'alone'}</b>
+								<i />
+							</>
+						}
+					</div>
+					<div>
+						@if (props.on) {
+							<>
+								<b>{'beside an element'}</b>
+								<i />
+							</>
+						}
+						{props.name}
+						<hr />
+					</div>
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// vue-jsx-vapor renders a fragment's own expression child with
+		// `createNodes`, which doesn't take the server's nodes; a `ref` that may
+		// be a string, a custom directive and a `<slot>` resolve against the
+		// component rendering them. Alone, or beside an element, the `@if` is a
+		// `createIf` of its own, which already keeps its branch.
+		expect(code).not.toContain('__TsrxFragmentScope');
+	});
 });
