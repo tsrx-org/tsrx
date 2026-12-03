@@ -15,8 +15,10 @@ const ignore = () => {};
  * child that rejects later is an unhandled rejection, which ends a Node.js
  * process. Here, for each child that is a JSX node, as the compiler passes,
  * those promises are handled from the start; `Suspense` still sees the
- * rejection when it reads them. Async work a child started before another
- * part of it suspended, which Hono renders again, isn't reachable from here.
+ * rejection when it reads them. So are those of async work a child started
+ * before another part of it suspended or threw, which Hono drops. A page
+ * rendered with `toString()` alone, which never reads what `Suspense`
+ * renders later, no longer reports such a rejection either.
  *
  * @param {{ children?: Child, fallback?: Child }} props
  * @returns {Child}
@@ -77,15 +79,35 @@ function renders(child) {
  * @returns {string | Promise<string>}
  */
 function render_handled(child) {
+	const node = /** @type {any} */ (child);
+	// The buffer the node renders into holds the promises of the async
+	// components it started. When a later part of it throws, Hono drops that
+	// buffer, so those promises are handled here.
+	/** @type {unknown[] | undefined} */
+	let buffer;
+	const own = Object.prototype.hasOwnProperty.call(node, 'toStringToBuffer');
+	const to_buffer = node.toStringToBuffer;
+	if (typeof to_buffer === 'function') {
+		node.toStringToBuffer = function (/** @type {unknown[]} */ target) {
+			buffer = target;
+			return to_buffer.call(this, target);
+		};
+	}
 	/** @type {string | Promise<string>} */
 	let html;
 	try {
-		html = /** @type {{ toString(): string | Promise<string> }} */ (child).toString();
+		html = node.toString();
 	} catch (error) {
+		if (buffer) for (const part of buffer) if (part instanceof Promise) part.catch(ignore);
 		// A child suspended: `Suspense` renders the children again once this
 		// promise settles, through a promise it derives from it.
 		if (error instanceof Promise) throw handled_then(error.then());
 		throw error;
+	} finally {
+		if (typeof to_buffer === 'function') {
+			if (own) node.toStringToBuffer = to_buffer;
+			else delete node.toStringToBuffer;
+		}
 	}
 	if (html instanceof Promise) html.catch(ignore);
 	return html;

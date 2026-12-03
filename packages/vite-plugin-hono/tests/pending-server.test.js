@@ -196,6 +196,29 @@ export function DroppedPending(props) @{
 	}
 }
 
+async function RejectSoon() @{
+	await new Promise((resolve) => setTimeout(resolve, 5));
+	throw new Error('started child rejected');
+}
+
+// The body starts an async component, then suspends: Hono drops what the
+// body rendered before it suspended.
+export function StartedThenSuspends(props) @{
+	@try {
+		@try {
+			<>
+				<RejectSoon />
+				<Suspender promise={props.promise} />
+			</>
+		} @pending {
+			const label = boom_label();
+			<p class="pending">{label}</p>
+		}
+	} @catch (error) {
+		<p class="caught">{(error as Error).message}</p>
+	}
+}
+
 export function ThemedPending(props) @{
 	<Theme.Provider value="dark">
 		@try {
@@ -415,6 +438,16 @@ describe('@tsrx/vite-plugin-hono server @pending', () => {
 			expect(rendered.unhandled).toEqual([]);
 		},
 	);
+
+	it('leaves no unhandled rejection for async work the body started before it suspended', async () => {
+		const streamed = await with_unhandled(() => stream('StartedThenSuspends'));
+		expect(streamed.html).toContain('<p class="caught">pending boom</p>');
+		expect(streamed.unhandled).toEqual([]);
+
+		const rendered = await with_unhandled(() => html('StartedThenSuspends'));
+		expect(rendered.html).toBe('200 <p class="caught">pending boom</p>');
+		expect(rendered.unhandled).toEqual([]);
+	});
 
 	it('reads context that the same component provides around the @try', async () => {
 		expect(await stream('ThemedPending')).toContain('<p class="pending">pending sees dark</p>');
