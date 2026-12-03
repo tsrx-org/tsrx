@@ -68,7 +68,7 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * @property {number} waits counts the swaps that waited: only the latest one
  * still applies, as the latest error would have shown
  * @property {unknown} rendered the blocks the boundary renders into
- * @property {{ at: number, ticket: number, take: () => void } | null} held
+ * @property {{ at: number, ticket: number, take: () => void, pass: () => void } | null} held
  * the latest error the boundary holds until its `Suspense` stops waiting
  * (`capture_when_settled`)
  * @property {() => void} reset
@@ -1665,39 +1665,48 @@ function initialize_boundary_state(instance) {
 
 /**
  * Calls `take` once `suspense` stops waiting, as it resolves or goes back to
- * the branch it shows, unless the boundary `instance` resets, shows another
- * error, or goes away first. A later error replaces the one it holds. A
- * `Suspense` runs its `effects` as it resolves; it drops them when a new
- * round replaces the branch it waits for, so the boundary also checks every
- * `ROUND_RECHECK_MS`, as a waiting swap does. One check waits per boundary,
- * however many errors come.
+ * the branch it shows, unless the boundary `instance` resets or shows another
+ * error first. If the boundary goes away first, `pass` hands the error on, as
+ * before the boundary held it, unless a boundary around it removed it to
+ * show its own `@catch`, whose error came later. A later error replaces the
+ * one it holds. A `Suspense` runs its `effects` as it resolves; it drops them
+ * when a new round replaces the branch it waits for, so the boundary also
+ * checks every `ROUND_RECHECK_MS`, as a waiting swap does. One check waits
+ * per boundary, however many errors come, and it ends, removing what it
+ * added to the `effects`, once it has taken, passed on or dropped the error.
  *
  * @param {ComponentInternalInstance} instance
  * @param {BoundaryState} state
  * @param {SuspenseState} suspense
  * @param {() => void} take
+ * @param {() => void} pass
  */
-function capture_when_settled(instance, state, suspense, take) {
+function capture_when_settled(instance, state, suspense, take, pass) {
 	const waiting = state.held !== null;
-	state.held = { at: state.epoch, ticket: ++state.waits, take };
+	state.held = { at: state.epoch, ticket: ++state.waits, take, pass };
 	// The check already waiting takes the latest error.
 	if (waiting) return;
+	let done = false;
 	/** @param {boolean} poll */
 	const check = (poll) => {
 		const held = state.held;
-		if (!held) return;
-		if (held.at !== state.epoch || held.ticket !== state.waits || is_gone(instance, state)) {
-			state.held = null;
-			return;
-		}
-		if (suspense.pendingBranch && !suspense.isUnmounted) {
+		if (done || !held) return;
+		const current = held.at === state.epoch && held.ticket === state.waits;
+		const gone = is_gone(instance, state);
+		if (current && !gone && suspense.pendingBranch && !suspense.isUnmounted) {
 			if (poll) setTimeout(() => check(true), ROUND_RECHECK_MS);
 			return;
 		}
+		done = true;
 		state.held = null;
-		held.take();
+		const index = suspense.effects?.indexOf(settled) ?? -1;
+		if (index !== -1) suspense.effects?.splice(index, 1);
+		if (!current) return;
+		if (!gone) held.take();
+		else if (!state.dropped_by) held.pass();
 	};
-	suspense.effects?.push(() => check(false));
+	const settled = () => check(false);
+	suspense.effects?.push(settled);
 	setTimeout(() => check(true), ROUND_RECHECK_MS);
 }
 
@@ -1747,11 +1756,21 @@ function take_own_errors(instance, state, capture) {
 		// a new one loads: a component that appeared there in the new round,
 		// inside an element, is counted too.
 		if (suspense?.pendingBranch && !suspense.isUnmounted) {
-			// While a boundary renders around it, the error goes on, as before:
-			// the boundary's hook that takes it adds it to that render.
-			if (passes_to_twin(instance) || find_render_frame(instance, null)) return;
-			capture_when_settled(instance, state, suspense, () =>
-				capture(captured_error, instance, info),
+			if (passes_to_twin(instance)) return;
+			// Thrown while the boundary itself renders: that render shows the
+			// `@catch` at once, as it does with a `@try` around it.
+			if (find_render_frame(instance, instance)) return capture(captured_error, instance, info);
+			// While a boundary further out renders around it, the error goes on,
+			// as before: the boundary's hook that takes it adds it to that render.
+			if (find_render_frame(instance, null)) return;
+			capture_when_settled(
+				instance,
+				state,
+				suspense,
+				() => capture(captured_error, instance, info),
+				// The `@try` went first: on to the next `@try` out, or to
+				// `app.config.errorHandler`, as before.
+				() => handleError(captured_error, instance, ErrorCodes.COMPONENT_UPDATE, false),
 			);
 			return false;
 		}

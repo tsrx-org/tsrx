@@ -250,7 +250,8 @@ describe('tsrx-vue a @try in the branch a pending Suspense still shows', () => {
 		app.unmount();
 	});
 
-	// The @try goes with the branch it is in before the round ends.
+	// The @try goes with the branch it is in before the round ends: the error
+	// goes on, as before.
 	it('lets the new branch resolve while its own inline error waits for the round', async () => {
 		active_broken.value = false;
 		counted_shown.value = false;
@@ -269,7 +270,7 @@ describe('tsrx-vue a @try in the branch a pending Suspense still shows', () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		await flush();
 		expect(container.textContent).toBe('new');
-		expect(handled).toEqual([]);
+		expect(handled).toEqual(['Error: active body']);
 		app.unmount();
 	});
 
@@ -668,6 +669,41 @@ function RenderThrowApp() @{
 	}
 }
 
+// As `RenderThrowApp`, with no @try around the Suspense.
+function RenderThrowBare() @{
+	<Suspense
+		v-slots={{
+			default: () => <RenderThrowTry />,
+			fallback: () => <i class="render-loading">{'loading'}</i>,
+		}}
+	/>
+}
+
+const sibling_shown = ref(true);
+
+// As `SiblingExpression`, where an @if around the inner @try can remove it.
+function SiblingRemovable() @{
+	const AsyncSibling = defineVaporAsyncComponent(load_sibling);
+	<div>
+		@try {
+			<section>
+				<AsyncSibling />
+				@if (sibling_shown.value) {
+					<div class="inner">
+						@try {
+							<p class="sibling-text">{String(nine_check(sibling_n.value))}</p>
+						} @catch (err) {
+							<b class="inner-caught">{(err as Error).message}</b>
+						}
+					</div>
+				}
+			</section>
+		} @pending {
+			<s class="sibling-wait">{'wait'}</s>
+		}
+	</div>
+}
+
 function label_or_throw(value: number): string {
 	if (value >= 8) throw new Error('at ' + value);
 	return String(value);
@@ -697,6 +733,84 @@ function SiblingLatest() @{
 function InnerDone() @{
 	<i class="inner-done">{'inner'}</i>
 }
+
+const held_broken = ref(false);
+const held_shown = ref(false);
+let held_finish: (component: unknown) => void = () => {};
+let held_reset: () => void = () => {};
+
+function held_label(): string {
+	if (held_broken.value) throw new Error('held');
+	return 'ok';
+}
+
+function HeldTry() @{
+	@try {
+		<p class="held-body">{held_label()}</p>
+	} @catch (err) {
+		<b class="held-caught">{String(err)}</b>
+	}
+}
+
+// Beside an async component, with a @catch that hands out its `reset`.
+function HeldBesideAsync() @{
+	const AsyncSibling = defineVaporAsyncComponent(
+		() => new Promise<any>((resolve) => (held_finish = resolve)),
+	);
+	<>
+		<AsyncSibling />
+		@try {
+			<p class="held-body">{held_label()}</p>
+		} @catch (err, reset) {
+			held_reset = reset;
+			<b class="held-caught">{String(err)}</b>
+		}
+	</>
+}
+
+const outer_broken = ref(false);
+let outer_finish: (component: unknown) => void = () => {};
+
+function outer_label(): string {
+	if (outer_broken.value) throw new Error('outer');
+	return 'ok';
+}
+
+function OuterThrower() @{
+	<p class="outer-body">{outer_label()}</p>
+}
+
+// A @try around the held one, whose own swap for a later error removes it.
+function HeldInsideOuter() @{
+	const AsyncSibling = defineVaporAsyncComponent(
+		() => new Promise<any>((resolve) => (outer_finish = resolve)),
+	);
+	@try {
+		<>
+			<AsyncSibling />
+			<OuterThrower />
+			<HeldTry />
+		</>
+	} @catch (err) {
+		<b class="outer-caught">{(err as Error).message}</b>
+	}
+}
+
+function HeldInsideOuterApp() @{
+	<Suspense
+		v-slots={{
+			default: () => <HeldInsideOuter />,
+			fallback: () => <i class="outer-loading">{'loading'}</i>,
+		}}
+	/>
+}
+
+const Never = defineComponent({
+	async setup() {
+		await new Promise(() => {});
+		return () => null;
+	},
+});
 
 describe('tsrx-vue a @try whose own inline code throws while an outer @pending waits', () => {
 	async function settle() {
@@ -764,6 +878,150 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		expect(handled).toEqual([]);
 		watcher_broken.value = false;
 		app.unmount();
+	});
+
+	it('shows its @catch at once for its own error while it renders, with no @try around the Suspense', async () => {
+		watcher_broken.value = true;
+		const { app, handled } = mount_sibling(RenderThrowBare);
+		await settle();
+		expect(container.querySelector('.render-caught')?.textContent).toBe('Error: watcher');
+		expect(container.querySelector('.render-loading')).toBeNull();
+		expect(handled).toEqual([]);
+		watcher_broken.value = false;
+		app.unmount();
+	});
+
+	// It went on at once before: it still reaches someone.
+	it('passes its own inline error on if it goes away before the Suspense resolves', async () => {
+		sibling_n.value = 1;
+		sibling_shown.value = true;
+		const { app, handled } = mount_sibling(SiblingRemovable);
+		await flush();
+		sibling_n.value = 9;
+		await flush();
+		expect(handled).toEqual([]);
+		sibling_shown.value = false;
+		await flush();
+		finish_sibling(SiblingDone);
+		await settle();
+		expect(container.querySelector('.sibling-done')?.textContent).toBe('done');
+		expect(container.querySelector('.inner-caught')).toBeNull();
+		expect(handled).toEqual(['Error: nine']);
+		app.unmount();
+	});
+
+	// The later error the @try around it shows stays.
+	it('drops its held error when a @try around it removes it for a later error', async () => {
+		held_broken.value = false;
+		outer_broken.value = false;
+		const { app, handled } = mount_sibling(HeldInsideOuterApp);
+		await flush();
+		held_broken.value = true;
+		await flush();
+		outer_broken.value = true;
+		await flush();
+		outer_finish(InnerDone);
+		await settle();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		expect(container.querySelector('.outer-caught')?.textContent).toBe('outer');
+		expect(handled).toEqual([]);
+		held_broken.value = false;
+		outer_broken.value = false;
+		app.unmount();
+	});
+
+	// A Suspense that stays pending keeps nothing of a @try that went away.
+	it('lets go of a @try that went away while its Suspense stays pending', async () => {
+		held_broken.value = false;
+		held_shown.value = false;
+		let suspense_vnode: { suspense?: { effects: unknown[] } } | null = null;
+		const Root = defineComponent({
+			setup() {
+				return () =>
+					(suspense_vnode = h(Suspense, null, {
+						default: () => h('div', [h(Never), held_shown.value ? h(HeldTry as never) : null]),
+						fallback: () => h('i', 'loading'),
+					}));
+			},
+		});
+		const handled: string[] = [];
+		const app = createApp(Root).use(vaporInteropPlugin);
+		app.config.errorHandler = (error) => {
+			handled.push(String(error));
+		};
+		app.mount(container);
+		await flush();
+		for (let i = 0; i < 3; i++) {
+			held_broken.value = false;
+			held_shown.value = true;
+			await flush();
+			held_broken.value = true;
+			await flush();
+			held_shown.value = false;
+			await flush();
+			await new Promise((resolve) => setTimeout(resolve, 70));
+			await flush();
+		}
+		expect(suspense_vnode!.suspense!.effects).toEqual([]);
+		expect(handled).toEqual(['Error: held', 'Error: held', 'Error: held']);
+		held_broken.value = false;
+		app.unmount();
+	});
+
+	// The check that took the first error ends: it doesn't also wait for the
+	// next one.
+	it('keeps one check for an error held after an earlier one was taken', async () => {
+		held_broken.value = false;
+		vi.useFakeTimers();
+		const counts: number[] = [];
+		let app: ReturnType<typeof createApp> | undefined;
+		try {
+			const key = ref('old');
+			const Root = defineComponent({
+				setup() {
+					return () =>
+						h(
+							Suspense,
+							{ timeout: -1 },
+							{
+								default: () =>
+									key.value === 'old'
+										? h(HeldBesideAsync as never, { key: 'old' })
+										: h(Never, { key: 'new' }),
+								fallback: () => h('i', 'loading'),
+							},
+						);
+				},
+			});
+			app = createApp(Root).use(vaporInteropPlugin);
+			app.mount(container);
+			await flush();
+			const before = vi.getTimerCount();
+			held_broken.value = true;
+			await flush();
+			held_finish(InnerDone);
+			await flush();
+			await flush();
+			expect(container.querySelector('.held-caught')?.textContent).toBe('Error: held');
+			held_broken.value = false;
+			held_reset();
+			await flush();
+			key.value = 'new';
+			await flush();
+			held_broken.value = true;
+			await flush();
+			for (let i = 0; i < 3; i++) {
+				vi.advanceTimersByTime(50);
+				await flush();
+				counts.push(vi.getTimerCount() - before);
+			}
+		} finally {
+			vi.useRealTimers();
+		}
+		expect(counts).toEqual([1, 1, 1]);
+		held_broken.value = false;
+		app?.unmount();
 	});
 
 	// Swapping before the Suspense resolves would unmount the nested Suspense,
