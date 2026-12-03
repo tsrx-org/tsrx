@@ -630,6 +630,23 @@ function resolve_value(current, value, anchor, owner = null) {
 const held_anchors = new WeakMap();
 
 /**
+ * Takes the anchor out of each fragment the boundary made inside a hydrated
+ * body (`normalize_block`, around a component in a fragment body), which no
+ * swap uses and hydration never inserts: Vue would read it as the end of the
+ * body, as it would the body's own (`create_boundary_nodes`).
+ *
+ * @param {VaporBlock} block
+ */
+function drop_inner_anchors(block) {
+	if (Array.isArray(block)) {
+		for (const item of block) drop_inner_anchors(item);
+	} else if (vapor.isFragment(block) && own_fragments.has(block)) {
+		if (block.anchor && !block.anchor.parentNode) block.anchor = undefined;
+		drop_inner_anchors(block.nodes);
+	}
+}
+
+/**
  * Gives `fragment` back the anchor `create_boundary_nodes` held out of it.
  *
  * @param {VaporFragment} fragment
@@ -725,6 +742,7 @@ function create_boundary_nodes(render, instance) {
 		if (own_fragments.has(rendered) && first_node(rendered.nodes)) {
 			held_anchors.set(rendered, rendered.anchor);
 			rendered.anchor = undefined;
+			drop_inner_anchors(rendered.nodes);
 		}
 		const placement = anchor_placement(nodes, rendered);
 		onScopeDispose(placement.drop, true);
