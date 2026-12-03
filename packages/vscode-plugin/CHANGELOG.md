@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.26
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @tsrx/typescript-plugin@0.7.21
+  - @tsrx/language-server@0.7.21
+
 ## 2.2.25
 
 ### Patch Changes

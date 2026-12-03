@@ -1,5 +1,17 @@
 # @tsrx/vite-plugin-vue
 
+## 0.1.21
+
+### Patch Changes
+
+- Updated dependencies
+  [[`74d9454`](https://github.com/tsrx-org/tsrx/commit/74d94543d5cb5b79c40d7ebd657602a1febf8f20),
+  [`6fa84c3`](https://github.com/tsrx-org/tsrx/commit/6fa84c3385702c42f00e38b5ee291cfd08d0df30),
+  [`32c6dac`](https://github.com/tsrx-org/tsrx/commit/32c6dac87120895e0e8a9e6b78fc7e16154ab876),
+  [`9b1ebb0`](https://github.com/tsrx-org/tsrx/commit/9b1ebb03377108b9ca1d25efe3e6eaef85281591),
+  [`ce054fe`](https://github.com/tsrx-org/tsrx/commit/ce054feadcd9e9e2f562c7d220bdeb1fcf4cd63b)]:
+  - @tsrx/vue@0.6.0
+
 ## 0.1.20
 
 ### Patch Changes
