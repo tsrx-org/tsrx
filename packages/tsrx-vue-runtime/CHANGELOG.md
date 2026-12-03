@@ -1,5 +1,65 @@
 # @tsrx/vue-runtime
 
+## 0.3.1
+
+### Patch Changes
+
+- [#1573](https://github.com/tsrx-org/tsrx/pull/1573)
+  [`53bbb35`](https://github.com/tsrx-org/tsrx/commit/53bbb353cd7766dd816ed7232f6543c570f42820)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target, a
+  `@try` body that throws as it renders, or whose component throws as it is set
+  up, now goes with its effects when the `@catch` replaces it, in the flush after
+  that render. What the body set up before the throw kept running beside the
+  `@catch`: a `@switch` in it went on evaluating and mounting components into
+  detached DOM as its discriminant changed, a watcher in one of its components
+  kept firing, content it teleported stayed in the `Teleport` target and kept
+  updating, and a later throw from them went to the app's error handler or
+  replaced the error the `@catch` shows. Its components unmount after their
+  `onMounted` has run, as before: the body stops only once each async-setup
+  component it mounted has settled and mounted, under a `Suspense` that has
+  already resolved or under a `@pending` of the body that still waits. What their
+  unmount or deactivate hooks throw goes on to the next `@try` out, or the app's
+  handler, as for other content a `@catch` replaces; when one render drops a body
+  and another body inside it, what stopping the inner one throws goes on past the
+  outer `@catch` too. Inside a pending `Suspense` the body still runs until the
+  boundary renders again or unmounts, as before: an async component in it that the
+  `Suspense` waits for has to settle first. A Vue `Suspense` that a VDOM component
+  in the body renders with `h(Suspense)` is removed the way Vue removes any
+  `Suspense` still pending, as an `@if` would remove it: a Vapor async-setup
+  component in it can then run `onUnmounted` without `onMounted`.
+
+- [#1583](https://github.com/tsrx-org/tsrx/pull/1583)
+  [`f449b3b`](https://github.com/tsrx-org/tsrx/commit/f449b3b48b69b81eda79159e044417c4913c6b11)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target, a
+  `@try` body that is a fragment (`<><A /><B /></>`) now hydrates. The server
+  renders the fragment between `<!--[-->` and `<!--]-->`, and Vapor hydrates that
+  range only for a component marked `__multiRoot`, as Vue's SFC compiler marks a
+  template with several roots; the boundary wasn't, so hydrating threw
+  (`Cannot read properties of null (reading 'nodeType')`), or for a fragment of
+  elements reported a mismatch and rendered them again, and the body stopped
+  updating. Such a boundary now renders through `TsrxFragmentErrorBoundary`, a new
+  export of `@tsrx/vue/error-boundary` that is the same boundary marked
+  `__multiRoot`; when the body throws on the server, it renders its `@catch`
+  between markers of its own too. So a component whose whole output is such a
+  `@try` no longer gives its fallthrough attributes (`class`, `id`, …) to a
+  `@catch` the server renders; the client never gave them to the `@catch` or the
+  body. A body that is a component whose own output is a fragment still doesn't
+  hydrate: vue-jsx-vapor doesn't mark that component.
+
+- [#1582](https://github.com/tsrx-org/tsrx/pull/1582)
+  [`ec79255`](https://github.com/tsrx-org/tsrx/commit/ec7925567ddc3dc189597edbfb0707a94b5de9d9)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target, a
+  `@try` that is an `@if` branch now hydrates, directly
+  (`@if (open) { @try {…} @catch … }`) or as the whole output of the branch's
+  component, also inside a `VaporKeepAlive` or `VaporTransition`. The boundary
+  gives its hydrated body a fragment whose anchor it places as it mounts; until
+  then that anchor was out of the document, and Vue, which reads a fragment's
+  anchor as the end of its block, threw
+  (`Cannot read properties of null (reading 'insertBefore')`) hydrating the `@if`
+  around the branch, and the branch never switched afterwards. The fragment now
+  has no anchor until the boundary places it, so Vue finds the end of the branch
+  from the server's nodes.
+
 ## 0.3.0
 
 ### Minor Changes

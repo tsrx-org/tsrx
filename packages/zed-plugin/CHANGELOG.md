@@ -1,5 +1,12 @@
 # @tsrx/zed-plugin
 
+## 0.1.27
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @tsrx/language-server@0.7.22
+
 ## 0.1.26
 
 ### Patch Changes

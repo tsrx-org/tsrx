@@ -1,5 +1,12 @@
 # @tsrx/eslint-plugin
 
+## 0.7.22
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @tsrx/eslint-parser@0.7.22
+
 ## 0.7.21
 
 ### Patch Changes
