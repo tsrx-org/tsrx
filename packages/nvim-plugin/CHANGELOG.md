@@ -1,5 +1,14 @@
 # @tsrx/nvim-plugin
 
+## 0.0.111
+
+### Patch Changes
+
+- [#1592](https://github.com/tsrx-org/tsrx/pull/1592)
+  [`6540dd2`](https://github.com/tsrx-org/tsrx/commit/6540dd2706a947350e83b5631b4c4a3284b5eefd)
+  Thanks [@github-actions](https://github.com/apps/github-actions)! - Install
+  `@tsrx/language-server` 0.7.23 when a project has no server of its own.
+
 ## 0.0.110
 
 ### Patch Changes
