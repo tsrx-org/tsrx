@@ -119,6 +119,35 @@ function TreeHost() @{
 	<Tree depth={2} />
 }
 
+// Registered under its element name by itself: Vue's own-name check finds it
+// first, but a minified build (no name) resolves the registration, so this
+// recurses as written, as on main.
+function Section2(props: { depth: number }) @{
+	const t = 'section';
+	<>
+		@if (props.depth > 0) {
+			<{t} depth={props.depth - 1} />
+		} @else {
+			<b>{'leaf'}</b>
+		}
+	</>
+}
+Object.defineProperty(Section2, 'name', { value: 'Section' });
+Object.assign(Section2, { components: { section: Section2 } });
+
+function Section2Host() @{
+	<Section2 depth={2} />
+}
+
+// Named after the element and registering another component under that
+// name: rendered as a minified build (no name) renders it, the registration.
+function Mark() @{
+	const d = depth('Mark');
+	const t = d < 3 ? 'mark' : 'i';
+	<{t} class={'q' + d}>{'q'}</{t}>
+}
+Object.assign(Mark, { components: { Mark: Local } });
+
 // A component named `A`: `'A'` is its own name too, so it still renders
 // itself, as on main.
 function A() @{
@@ -188,6 +217,17 @@ describe('tsrx-vue a dynamic tag naming the element its component is named after
 	it('still renders the component a string resolves to by registration', async () => {
 		await render(TreeHost);
 		expect(html()).toBe('<b>leaf</b>');
+	});
+
+	it('still renders a component registered under the element name by itself', async () => {
+		await render(Section2Host);
+		expect(html()).toBe('<b>leaf</b>');
+	});
+
+	it('renders the registration of a component named after the element', async () => {
+		await render(Mark);
+		expect(html()).toBe('<b class="q1">local</b>');
+		expect(depths.get('Mark')).toBe(1);
 	});
 
 	it('resolves against the rendering component, as Vue does', async () => {
