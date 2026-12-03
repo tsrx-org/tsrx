@@ -199,6 +199,23 @@ function KeptBoundaryOutput() @{
 	</div>
 }
 
+// The boundary is the branch of a plain `@if`, with no `KeepAlive`: the
+// `@if` hydrates its anchor right after the end of the branch's block too.
+function IfBoundary() @{
+	<div>
+		@if (host_shown.value) {
+			@try {
+				<Counted n={checked(hydrated_n.value)} />
+			} @catch (err) {
+				<b class="caught">{String(err)}</b>
+			}
+		} @else {
+			<Other />
+		}
+		<em>{'after'}</em>
+	</div>
+}
+
 // Boundaries called as plain functions, one inside the other, in a VDOM
 // `KeepAlive` inside a `Transition`: the outer one wraps the inner one's block.
 function PlainBody() @{
@@ -228,6 +245,25 @@ const KeptCalls = defineComponent({
 			},
 		),
 });
+
+// Client-only, a body whose component renders no nodes: the boundary's
+// fragment keeps its anchor, the only node the `@catch` can replace.
+const empty_n = ref(1);
+
+function NoNodes(props: { n: number }) {
+	void props.n;
+	return [] as any;
+}
+
+function NoNodesBody() @{
+	<div>
+		@try {
+			<NoNodes n={checked(empty_n.value)} />
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+	</div>
+}
 
 // Client-only, a body that is a fragment of Vue's own keeps its anchor.
 const late_shown = ref(false);
@@ -525,6 +561,7 @@ describe('tsrx-vue a component that is a @try body’s whole output, after hydra
 	// again as the branch comes back (`1` clicks then `0`).
 	it.each([
 		['a VaporKeepAlive branch', KeptBoundary, '0'],
+		['an @if branch', IfBoundary, '0'],
 		["the whole output of a VaporKeepAlive branch's component", KeptBoundaryOutput, '1'],
 	] as const)(
 		'hydrates a boundary that is %s, then switches it',
@@ -611,6 +648,20 @@ describe('tsrx-vue a component that is a @try body’s whole output, after hydra
 		}
 		target.remove();
 		expect(handled).toEqual([]);
+	});
+
+	it('shows the @catch of a client-only body whose component renders no nodes', async () => {
+		empty_n.value = 1;
+		const app = createVaporApp(NoNodesBody);
+		try {
+			app.mount(container);
+			await flush();
+			empty_n.value = 9;
+			await flush();
+			expect(text('.caught')).toBe('Error: nine');
+		} finally {
+			app.unmount();
+		}
 	});
 
 	it('shows a v-if body that a client-only mount rendered empty once it turns true', async () => {
