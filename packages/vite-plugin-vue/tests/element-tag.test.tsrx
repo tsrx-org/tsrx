@@ -78,6 +78,41 @@ function html() {
 	return container.innerHTML.replace(/<!--[^]*?-->/g, '');
 }
 
+// Resolved by registration, not by its own name: still the component, as on
+// main, here recursing on purpose.
+function Tree(props: { depth: number }) @{
+	const t = 'section';
+	<>
+		@if (props.depth > 0) {
+			<{t} depth={props.depth - 1} />
+		} @else {
+			<b>{'leaf'}</b>
+		}
+	</>
+}
+Object.assign(Tree, { components: { Section: Tree } });
+
+function TreeHost() @{
+	<Tree depth={2} />
+}
+
+// A component named `A`: `'A'` is its own name too, so it still renders
+// itself, as on main.
+function A() @{
+	const d = depth('A');
+	const t = d < 3 ? 'a' : 'i';
+	<{t} class={'l' + d}>{'l'}</{t}>
+}
+
+// One that registers the upper-case name: left as on main, not the
+// registered component.
+function Label() @{
+	const d = depth('Label');
+	const t = d < 3 ? 'label' : 'i';
+	<{t} class={'m' + d}>{'m'}</{t}>
+}
+Object.assign(Label, { components: { LABEL: Local } });
+
 beforeEach(() => {
 	tag.value = 'button';
 	depths.clear();
@@ -125,6 +160,23 @@ describe('tsrx-vue a dynamic tag naming the element its component is named after
 		await render(MyCard);
 		expect(depths.get('MyCard')).toBe(3);
 		expect(container.querySelector('i.k3')).not.toBe(null);
+	});
+
+	it('still renders the component a string resolves to by registration', async () => {
+		await render(TreeHost);
+		expect(html()).toBe('<b>leaf</b>');
+	});
+
+	it("leaves a string whose upper case is the component's own name too", async () => {
+		await render(A);
+		expect(depths.get('A')).toBe(3);
+		expect(html()).toBe('<i class="l3">l</i>');
+	});
+
+	it('leaves a string whose upper case the component registers', async () => {
+		await render(Label);
+		expect(depths.get('Label')).toBe(3);
+		expect(html()).toBe('<i class="m3">m</i>');
 	});
 
 	// What `vapor-for-ssr.test.js` renders `Button` as on the server. A

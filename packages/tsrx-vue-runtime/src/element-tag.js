@@ -8,9 +8,9 @@ import { resolveDynamicComponent } from 'vue';
 // module is imported by every component with a dynamic tag.
 
 /**
- * The HTML and SVG element names `element_tag` renders as elements, built on
- * first use. Not `svg` or `math`: Vapor picks their namespace from the
- * lower-case name.
+ * The HTML element names `element_tag` renders as elements, built on first
+ * use. Not SVG or MathML names: in their namespace, an element's name is
+ * case-sensitive.
  *
  * @type {Set<string> | undefined}
  */
@@ -22,12 +22,9 @@ let element_names;
  */
 function names_element(name) {
 	element_names ??= new Set(
-		// HTML
-		(
-			'a abbr address area article aside audio b base bdi bdo blockquote body br button canvas caption cite code col colgroup data datalist dd del details dfn dialog div dl dt em embed fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe img input ins kbd label legend li link main map mark menu meta meter nav noscript object ol optgroup option output p param picture pre progress q rp rt ruby s samp script search section select slot small source span strong style sub summary sup table tbody td template textarea tfoot th thead time title tr track u ul var video wbr ' +
-			// SVG
-			'animate animateMotion animateTransform circle clipPath defs desc ellipse feBlend feColorMatrix feComponentTransfer feComposite feConvolveMatrix feDiffuseLighting feDisplacementMap feDistantLight feDropShadow feFlood feFuncA feFuncB feFuncG feFuncR feGaussianBlur feImage feMerge feMergeNode feMorphology feOffset fePointLight feSpecularLighting feSpotLight feTile feTurbulence filter foreignObject g image line linearGradient marker mask metadata mpath path pattern polygon polyline radialGradient rect set stop switch symbol text textPath tspan use view'
-		).split(' '),
+		'a abbr address area article aside audio b base bdi bdo blockquote body br button canvas caption cite code col colgroup data datalist dd del details dfn dialog div dl dt em embed fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe img input ins kbd label legend li link main map mark menu meta meter nav noscript object ol optgroup option output p param picture pre progress q rp rt ruby s samp script search section select slot small source span strong style sub summary sup table tbody td template textarea tfoot th thead time title tr track u ul var video wbr'.split(
+			' ',
+		),
 	);
 	return element_names.has(name);
 }
@@ -35,21 +32,25 @@ function names_element(name) {
 /**
  * The tag `@tsrx/vue` renders a dynamic tag (`<{tag}>`) with. vue-jsx-vapor
  * renders the tag as a component tag, and on the client resolves a string as
- * Vue resolves `<component :is>`: against the component that is rendering it,
- * by its own name first, then its `components`, then the app's. Its function
- * components are all named, so a component named after the element it renders
- * (`function Button() @{ … <{tag}> … }` with `tag` `'button'`) rendered itself
- * until the stack ran out, where the server renders a `<button>`.
+ * Vue resolves `<component :is>`: against the component that is rendering
+ * it, by that component's own name first (`'button'` or `'Button'` for
+ * `Button`), then its `components`, then the app's. Its function components
+ * are all named, so a component named after the element it renders
+ * (`function Button() @{ … <{tag}> … }` with `tag` `'button'`) rendered
+ * itself until the stack ran out, where the server renders a `<button>`.
  *
- * A string that names an HTML or SVG element, and that Vue would resolve to
- * the component that is rendering, is returned in upper case, which Vue
- * doesn't resolve: `document.createElement` lower-cases the name in an HTML
- * document, so the element is the same, and Vapor matches tag names in either
- * case when it hydrates. Anything else is returned as it is, so a component a
- * string resolves to by registration (`components: { Button: X }`) still
- * renders, and a string that isn't an element name (`<{'TreeItem'}>` in
- * `TreeItem`, `<{'tree-item'}>`) still renders the component itself. Only
- * where Vapor renders: a server render never resolves a string tag.
+ * A string that names an HTML element, and that Vue would resolve to the
+ * component rendering it by that component's own name, is returned in upper
+ * case, which Vue resolves to nothing: `document.createElement` lower-cases
+ * the name in an HTML document, so the element is the same, and Vapor
+ * matches tag names in either case when it hydrates. When the upper-case
+ * name resolves too (a component named `A` or `H1`, whose own name it is, or
+ * one that registers `BUTTON`), `tag` is returned as it is. So is anything
+ * else: a string that resolves to a component by registration
+ * (`components: { Section: Tree }`), and one that isn't an HTML element name
+ * (`<{'TreeItem'}>` or `<{'tree-item'}>` in `TreeItem`), still render the
+ * component. Only where Vapor renders: a server render never resolves a
+ * string tag.
  *
  * @template T
  * @param {T} tag
@@ -64,6 +65,17 @@ export function element_tag(tag) {
 	) {
 		return tag;
 	}
-	if (resolveDynamicComponent(tag) !== instance.type) return tag;
-	return /** @type {T} */ (/** @type {unknown} */ (tag.toUpperCase()));
+	const type =
+		/** @type {{ name?: string, displayName?: string } | ((...args: never[]) => unknown) & { displayName?: string }} */ (
+			/** @type {unknown} */ (instance.type)
+		);
+	if (resolveDynamicComponent(tag) !== type) return tag;
+	// Vue's own-name check: the name, or the name capitalized (an element
+	// name has no `-` to camelize).
+	const own = typeof type === 'function' ? type.displayName || type.name : type.name;
+	if (own !== tag && own !== tag.charAt(0).toUpperCase() + tag.slice(1)) return tag;
+	const upper = tag.toUpperCase();
+	return typeof resolveDynamicComponent(upper) === 'string'
+		? /** @type {T} */ (/** @type {unknown} */ (upper))
+		: tag;
 }

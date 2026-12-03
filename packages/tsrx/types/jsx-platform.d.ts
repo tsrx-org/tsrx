@@ -455,12 +455,12 @@ export interface JsxPlatform {
 		 * expression children (Vue Vapor, which never re-runs setup). With
 		 * `renderBlock` and `name`/`source`, the factory is called with the
 		 * tag's value, not a thunk, and returns the tag to render:
-		 * `const TsrxDynamic_N = _tsrx_dynamic(expr);` (Vue:
-		 * `{ renderBlock: true, name: 'element_tag', source: '@tsrx/vue/element-tag' }`).
+		 * `const TsrxDynamic_N = _tsrx_dynamic(expr);` (Vue's `element_tag`).
+		 * `local` names the factory's import in place of `_tsrx_dynamic`.
 		 * In type-only output, dynamic tags always lower to
 		 * `<TsrxDynamic is={expr}>` imported from `imports.dynamic`.
 		 */
-		dynamicFactory?: { name?: string; source?: string; renderBlock?: boolean };
+		dynamicFactory?: { name?: string; source?: string; renderBlock?: boolean; local?: string };
 		/**
 		 * Module to import `TsrxErrorBoundary` from when an `@try { ... } @catch (...)`
 		 * block appears. Usually `'@tsrx/<platform>/error-boundary'`.
@@ -512,7 +512,7 @@ export interface JsxPlatform {
 	 * runtime imports. Fields omitted here continue using `imports`.
 	 */
 	directRuntimeImports?: {
-		dynamicFactory?: { name?: string; source?: string; renderBlock?: boolean };
+		dynamicFactory?: { name?: string; source?: string; renderBlock?: boolean; local?: string };
 		errorBoundary?: string;
 		tryBody?: string;
 		mergeRefs?: string;

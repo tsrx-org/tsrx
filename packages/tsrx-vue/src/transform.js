@@ -103,6 +103,9 @@ const MAX_SWITCH_ROW_CASES = 64;
 
 const DEFINE_VAPOR_COMPONENT = 'defineVaporComponent';
 
+/** The local name of the runtime's `element_tag`, a dynamic tag's alias. */
+const ELEMENT_TAG_INTERNAL_NAME = IDENTIFIER_OBFUSCATION_PREFIX + 'element_tag';
+
 /**
  * @typedef {JsxPlatform & {
  *   imports: { instanceComputed: string, scope: string },
@@ -140,6 +143,7 @@ const vue_platform = {
 			renderBlock: true,
 			name: 'element_tag',
 			source: '@tsrx/vue/element-tag',
+			local: ELEMENT_TAG_INTERNAL_NAME,
 		},
 		errorBoundary: '@tsrx/vue/error-boundary',
 		instanceComputed: '@tsrx/vue/instance-computed',
@@ -153,6 +157,7 @@ const vue_platform = {
 			renderBlock: true,
 			name: 'element_tag',
 			source: '@tsrx/vue-runtime/element-tag',
+			local: ELEMENT_TAG_INTERNAL_NAME,
 		},
 		errorBoundary: '@tsrx/vue-runtime/error-boundary',
 		instanceComputed: '@tsrx/vue-runtime/instance-computed',

@@ -1039,7 +1039,8 @@ function lower_dynamic_jsx_element(node, transform_context) {
 			// collapsing keeps it in expression-child position instead of
 			// unwrapping to a bare call. With a `name` and `source`, the factory
 			// takes the tag's value and returns the tag to render:
-			// `const TsrxDynamic_1 = _tsrx_dynamic(expr);`.
+			// `const TsrxDynamic_1 = _tsrx_dynamic(expr);`, imported as `local`
+			// when the platform gives one.
 			const element = mark_dynamic_element(rebuild_element(local_id));
 			const wrapper = b.arrow(
 				[],
@@ -1048,7 +1049,7 @@ function lower_dynamic_jsx_element(node, transform_context) {
 						b.const(
 							b.id(local),
 							factory.name && factory.source
-								? b.call(b.id(DYNAMIC_FACTORY_LOCAL), generated_expression)
+								? b.call(b.id(factory.local ?? DYNAMIC_FACTORY_LOCAL), generated_expression)
 								: generated_expression,
 						),
 						b.return(element),
@@ -1114,7 +1115,7 @@ function inject_dynamic_import(program, transform_context) {
 	if (transform_context.needs_dynamic_factory && factory?.name && factory.source) {
 		insert_after_directives(program, [
 			b.import_declaration(
-				[b.import_specifier(factory.name, DYNAMIC_FACTORY_LOCAL)],
+				[b.import_specifier(factory.name, factory.local ?? DYNAMIC_FACTORY_LOCAL)],
 				factory.source,
 			),
 		]);
