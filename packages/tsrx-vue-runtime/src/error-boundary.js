@@ -1143,6 +1143,19 @@ function drop_content(instance, state, scope, from, setups, noted) {
 			// no mount to wait for.
 			component.scope?.run(() => onScopeDispose(() => nextTick(stop)));
 		}
+		// A `@pending` in the content that still shows its fallback: Vue mounts
+		// what it waits for once it resolves, and unmounting that first would run
+		// its unmount hooks without its mounted ones. Wait for it, as for an
+		// async setup; while it never resolves, the content keeps running.
+		for (const fallback of pending_fallbacks) {
+			const uid = /** @type {{ uid?: number }} */ (fallback).uid;
+			if (typeof uid !== 'number' || uid <= from || chain_to(fallback, instance).length === 0)
+				continue;
+			waiting = true;
+			if (watched.has(fallback)) continue;
+			watched.add(fallback);
+			fallback.scope?.run(() => onScopeDispose(() => nextTick(() => nextTick(stop))));
+		}
 		if (waiting) return;
 		done();
 		record_dropped(state, from);
@@ -1169,6 +1182,13 @@ function drop_content(instance, state, scope, from, setups, noted) {
  * @type {WeakMap<object, Set<(component: AsyncInstance) => void>>}
  */
 const async_notes = new WeakMap();
+
+/**
+ * The `@pending` bodies shown now, each while its `Suspense` waits.
+ *
+ * @type {Set<AsyncInstance>}
+ */
+const pending_fallbacks = new Set();
 
 /**
  * Notes in `found` the async components under the boundary `instance` that
@@ -1624,6 +1644,13 @@ function take_own_errors(instance, state, capture) {
 export function TsrxPendingBody(props, ctx) {
 	const instance = own_instance(ctx);
 	if (!instance) return props.content();
+	// Shown while its `Suspense` waits (`drop_content`). A server render
+	// never unmounts it.
+	if (!renders_on_server()) {
+		const shown = /** @type {AsyncInstance} */ (/** @type {unknown} */ (instance));
+		pending_fallbacks.add(shown);
+		onScopeDispose(() => pending_fallbacks.delete(shown), true);
+	}
 	/** @type {unknown} */
 	let content;
 	try {

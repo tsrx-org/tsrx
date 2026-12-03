@@ -467,6 +467,43 @@ function ResolvedSuspenseDrop() @{
 	}
 }
 
+const SlowNp = slow_paired('np');
+
+function HoldsSlowNp() @{
+	<p>
+		<SlowNp />
+	</p>
+}
+
+// A component of the body with a @pending of its own, which still waits as
+// the body stops.
+function WaitsInside() @{
+	<div>
+		@try {
+			<HoldsSlowNp />
+		} @pending {
+			<s class="inner-wait">{'inner wait'}</s>
+		}
+	</div>
+}
+
+function NestedPendingDrop() @{
+	@try {
+		<div>
+			@try {
+				<section>
+					<WaitsInside />
+					<span>{fail('nested pending body')}</span>
+				</section>
+			} @catch (err) {
+				<b class="inner">{String(err)}</b>
+			}
+		</div>
+	} @catch (err) {
+		<b class="outer">{String(err)}</b>
+	}
+}
+
 function ThrowsBeforeUnmount() @{
 	onBeforeUnmount(() => {
 		throw new Error('before unmount');
@@ -1044,6 +1081,21 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		await settle();
 		expect(log).toEqual(['mount a', 'mount b', 'unmount a', 'stop a', 'unmount b', 'stop b']);
 		expect(container.querySelector('.inner')?.textContent).toBe('Error: resolved body');
+		expect(container.querySelector('.outer')).toBeNull();
+		expect(handled).toEqual([]);
+	});
+
+	it('waits for a @pending of the dropped body before it unmounts what that waits for', async () => {
+		start(NestedPendingDrop);
+		await settle();
+		expect(container.querySelector('.inner')?.textContent).toBe('Error: nested pending body');
+		expect(log).toEqual(['setup np']);
+		log.length = 0;
+
+		open_slow.np();
+		await settle();
+		expect(log).toEqual(['mount np', 'unmount np', 'stop np']);
+		expect(container.querySelector('.inner')?.textContent).toBe('Error: nested pending body');
 		expect(container.querySelector('.outer')).toBeNull();
 		expect(handled).toEqual([]);
 	});
