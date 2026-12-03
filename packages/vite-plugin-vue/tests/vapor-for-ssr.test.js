@@ -810,6 +810,26 @@ export function Local(props: { n: number }) @{
 		}
 	</p>
 }`,
+
+	// element-tag.test.tsrx hydrates what `Button` renders.
+	'element-tag.tsrx': `import { ref } from 'vue';
+
+const tag = ref('button');
+
+export function Button() @{
+	<{tag.value} class="b1">{'x'}</{tag.value}>
+}
+
+function Local() @{
+	<b>{'local'}</b>
+}
+
+export function Registered() @{
+	<div>
+		<{tag.value} class="r">{'z'}</{tag.value}>
+	</div>
+}
+Object.assign(Registered, { components: { Button: Local } });`,
 };
 
 /** @type {string} */
@@ -1287,6 +1307,22 @@ describe("[vue] a TsrxScope's statements on the server", () => {
 		};
 		expect(await renderToString(app)).toBe('<div><i>boom</i></div>');
 		expect(errors).toEqual([]);
+	});
+});
+
+// A component named after the element its dynamic tag renders, and a string
+// tag a component registers: the server renders a string tag as the element,
+// whatever the client resolves it to; element-tag.test.tsrx hydrates this
+// markup.
+describe('[vue] a string dynamic tag on the server', () => {
+	it('renders the element', async () => {
+		const { Button, Registered } = await server.ssrLoadModule('/element-tag.tsrx');
+		expect(await renderToString(createSSRApp(Button))).toBe(
+			'<!--[--><button class="b1">x</button><!--]-->',
+		);
+		expect(await renderToString(createSSRApp(Registered))).toBe(
+			'<div><!--[--><button class="r">z</button><!--]--></div>',
+		);
 	});
 });
 

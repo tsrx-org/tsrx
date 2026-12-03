@@ -1028,7 +1028,7 @@ function lower_dynamic_jsx_element(node, transform_context) {
 		transform_context.needs_dynamic_factory = true;
 
 		if (factory.renderBlock) {
-			// Import-free alias inside a reactive render block (Vue): the const
+			// An alias inside a reactive render block (Vue): the const
 			// is a plain snapshot and Vapor never re-runs setup, so the whole
 			// element is rebuilt in a native fragment whose expression-container
 			// child holds
@@ -1037,12 +1037,22 @@ function lower_dynamic_jsx_element(node, transform_context) {
 			// render blocks, which re-run the IIFE when the tag expression
 			// changes. The container is marked so downstream lone-child
 			// collapsing keeps it in expression-child position instead of
-			// unwrapping to a bare call.
+			// unwrapping to a bare call. With a `name` and `source`, the factory
+			// takes the tag's value and returns the tag to render:
+			// `const TsrxDynamic_1 = _tsrx_dynamic(expr);`.
 			const element = mark_dynamic_element(rebuild_element(local_id));
 			const wrapper = b.arrow(
 				[],
 				b.block(
-					[b.const(b.id(local), generated_expression), b.return(element)],
+					[
+						b.const(
+							b.id(local),
+							factory.name && factory.source
+								? b.call(b.id(dynamic_factory_local(transform_context)), generated_expression)
+								: generated_expression,
+						),
+						b.return(element),
+					],
 					has_location(node) ? node : undefined,
 				),
 			);
@@ -1073,7 +1083,10 @@ function lower_dynamic_jsx_element(node, transform_context) {
 			b.const(
 				b.id(local),
 				factory.name
-					? b.call(b.id(DYNAMIC_FACTORY_LOCAL), b.arrow([], generated_expression))
+					? b.call(
+							b.id(dynamic_factory_local(transform_context)),
+							b.arrow([], generated_expression),
+						)
 					: generated_expression,
 			),
 		);
@@ -1095,6 +1108,28 @@ function lower_dynamic_jsx_element(node, transform_context) {
 }
 
 /**
+ * The local name a platform's dynamic-tag factory is imported as:
+ * `_tsrx_dynamic`, or the platform's `local`, made unique against the
+ * source's own names, so an authored binding of that name doesn't take its
+ * place.
+ *
+ * @param {TransformContext} transform_context
+ * @returns {string}
+ */
+function dynamic_factory_local(transform_context) {
+	const local = transform_context.platform.imports.dynamicFactory?.local;
+	if (!local) return DYNAMIC_FACTORY_LOCAL;
+	if (!transform_context.dynamic_factory_local) {
+		let name = local;
+		for (let index = 1; source_mentions_identifier(transform_context.source, name); index += 1) {
+			name = `${local}_${index}`;
+		}
+		transform_context.dynamic_factory_local = name;
+	}
+	return transform_context.dynamic_factory_local;
+}
+
+/**
  * @param {AST.Program} program
  * @param {TransformContext} transform_context
  * @returns {void}
@@ -1104,7 +1139,7 @@ function inject_dynamic_import(program, transform_context) {
 	if (transform_context.needs_dynamic_factory && factory?.name && factory.source) {
 		insert_after_directives(program, [
 			b.import_declaration(
-				[b.import_specifier(factory.name, DYNAMIC_FACTORY_LOCAL)],
+				[b.import_specifier(factory.name, dynamic_factory_local(transform_context))],
 				factory.source,
 			),
 		]);
