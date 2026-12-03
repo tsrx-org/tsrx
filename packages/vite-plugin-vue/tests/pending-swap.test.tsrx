@@ -3103,4 +3103,218 @@ describe('tsrx-vue a held @try error, delivered where it went before', () => {
 		]);
 		app.unmount();
 	});
+	// Vue reads the handler before the hooks run.
+	it('gives its held error to the app handler there was as it came', async () => {
+		const bad = ref(false);
+		const shown = ref(true);
+		let app: ReturnType<typeof createApp> | null = null;
+		const Root = {
+			setup() {
+				onErrorCaptured(() => {
+					app!.config.errorHandler = undefined;
+				});
+				return () =>
+					pending(shown.value ? boundary(own(bad, new Error('A')), caught('inner')) : null);
+			},
+		};
+		const mounted = mount(Root);
+		app = mounted.app;
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			await flush();
+			bad.value = true;
+			await flush();
+			shown.value = false;
+			await flush();
+			await new Promise((resolve) => setTimeout(resolve, 70));
+			await flush();
+		} finally {
+			logged.mockRestore();
+			warned.mockRestore();
+		}
+		expect(mounted.handled).toEqual(['A']);
+		app.unmount();
+	});
+
+	// An error the hooks set off, which the @try takes, came after the held one.
+	it('passes on its held error when it takes one a hook on the way set off', async () => {
+		const bad = ref(false);
+		const ping = ref(0);
+		const first = new Error('A');
+		let finish: () => void = () => {};
+		const Wait = defineComponent({
+			async setup() {
+				await new Promise<void>((resolve) => (finish = resolve));
+				return () => h('u', 'ready');
+			},
+		});
+		const Child = defineComponent({
+			setup() {
+				watch(
+					ping,
+					() => {
+						throw new Error('B');
+					},
+					{ flush: 'sync' },
+				);
+				return () => h('p', 'child');
+			},
+		});
+		const Root = {
+			setup() {
+				onErrorCaptured((error) => {
+					if (error === first) ping.value++;
+				});
+				return () =>
+					pending(
+						boundary(() => {
+							vapor.renderEffect(() => {
+								if (bad.value) throw first;
+							});
+							return vapor.createComponent(Child);
+						}, caught('inner')),
+						Wait,
+					);
+			},
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		bad.value = true;
+		await flush();
+		finish();
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		expect(html()).toBe('<section><u>ready</u><b>inner B</b></section>');
+		expect(handled).toEqual(['A']);
+		app.unmount();
+	});
+
+	// The hook and the handler see the error once, as they did. (What the
+	// handler throws then escapes from where the error came on main, which
+	// can hand it to the handler again; here it is thrown on its own.)
+	it('runs a hook that throws, and an app handler that throws for that, once', async () => {
+		const bad = ref(false);
+		const first = new Error('A');
+		const second = new Error('B');
+		const failure = new Error('handler failure');
+		const Root = {
+			setup() {
+				onErrorCaptured((error) => {
+					if (error === first) throw second;
+				});
+				return () =>
+					pending(
+						boundary(() => {
+							watch(bad, () => {
+								throw first;
+							});
+							return text('p', 'body');
+						}, caught('inner')),
+					);
+			},
+		};
+		const { app, handled } = mount(Root);
+		app.config.errorHandler = (error) => {
+			handled.push((error as Error).message);
+			if (error === second) throw failure;
+		};
+		const thrown: unknown[] = [];
+		const on_uncaught = (error: unknown) => thrown.push(error);
+		process.on('uncaughtException', on_uncaught);
+		const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+		const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			await flush();
+			try {
+				bad.value = true;
+			} catch (error) {
+				thrown.push(error);
+			}
+			await flush();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		} finally {
+			process.off('uncaughtException', on_uncaught);
+			logged.mockRestore();
+			warned.mockRestore();
+		}
+		expect(handled.filter((message) => message !== 'handler failure')).toEqual(['B']);
+		app.unmount();
+	});
+
+	// Vue calls each hook once, from where its walk is.
+	it('routes its held error on from its own hook among its parent’s', async () => {
+		const bad = ref(false);
+		const shown = ref(true);
+		let visits = 0;
+		const Root = {
+			setup() {
+				const root = getCurrentInstance() as unknown as { ec: unknown[] };
+				onErrorCaptured(() => {
+					if (++visits === 2) return false;
+				});
+				Vue.onMounted(() => {
+					root.ec.unshift(root.ec.pop());
+				});
+				return () =>
+					pending(shown.value ? boundary(own(bad, new Error('A')), caught('inner')) : null);
+			},
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		bad.value = true;
+		await flush();
+		shown.value = false;
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		expect(visits).toBe(1);
+		expect(handled).toEqual(['A']);
+		app.unmount();
+	});
+
+	// The KeepAlive's deactivation waits in the pending Suspense, which then
+	// goes: the @try stays, with nowhere to show its @catch.
+	it('passes its held error on if its Suspense goes while it stays', async () => {
+		const bad = ref(false);
+		const page = ref(true);
+		const visible = ref(true);
+		const catches: string[] = [];
+		const Page = defineComponent({
+			setup: () => () =>
+				boundary(own(bad, new Error('A')), (error: unknown) => {
+					catches.push((error as Error).message);
+					return caught('inner')(error);
+				}),
+		});
+		const Other = { render: () => h('p', 'other') };
+		const Root = {
+			setup: () => () =>
+				visible.value
+					? h(Suspense, null, {
+							default: () =>
+								h('section', [
+									h(Never),
+									h(KeepAlive, null, { default: () => (page.value ? h(Page) : h(Other)) }),
+								]),
+							fallback: () => h('i', 'loading'),
+						})
+					: h('u', 'done'),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		bad.value = true;
+		await flush();
+		page.value = false;
+		await flush();
+		visible.value = false;
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 80));
+		await flush();
+		expect(html()).toBe('<u>done</u>');
+		expect(catches).toEqual([]);
+		expect(handled).toEqual(['A']);
+		app.unmount();
+	});
 });

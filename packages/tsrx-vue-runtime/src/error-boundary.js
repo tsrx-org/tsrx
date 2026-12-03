@@ -92,6 +92,7 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * @property {number} order when it came (`error_order`)
  * @property {unknown} target the boundary that would have taken it as it
  * came, `STOPPED`, or null for `app.config.errorHandler` (`route_held`)
+ * @property {Function | undefined} handler `app.config.errorHandler` as it came
  * @property {number} at the boundary's `epoch` as it came
  * @property {number} ticket the boundary's `waits` as it came: a swap that
  * waits since takes a later error
@@ -1000,32 +1001,50 @@ let error_order = 0;
 
 /**
  * Routes `error`, which the boundary `instance` threw itself and holds, as
- * Vue's error handling would now, through the `onErrorCaptured` hooks of the
- * components around it, which see it as they did: the boundary whose hook
- * would take it (`capture`) is recorded instead, to deliver it to later
- * (`deliver_held`). Returns that boundary, `STOPPED` if a hook stopped it,
- * or null when it would go on to `app.config.errorHandler`.
+ * Vue's error handling goes on from `own`, the boundary's hook among its
+ * parent's: through the `onErrorCaptured` hooks of the components around
+ * it, which see it as they did. The boundary whose hook would take it
+ * (`capture`) records itself instead, to have it delivered later
+ * (`deliver_held`). Returns that boundary, `STOPPED` if a hook stopped it
+ * (or threw: that goes on as it did, past the boundary's own hook), or
+ * null when it would go on to `app.config.errorHandler`, which Vue reads
+ * before the hooks run.
  *
  * @param {ComponentInternalInstance} instance
  * @param {unknown} error
  * @param {unknown} info
- * @returns {unknown}
+ * @param {Function} own
+ * @returns {{ target: unknown, handler: Function | undefined }}
  */
-function route_held(instance, error, info) {
+function route_held(instance, error, info, own) {
 	const source = /** @type {{ proxy?: unknown }} */ (instance).proxy || instance;
+	const handler = /** @type {{ appContext?: { config?: { errorHandler?: Function } } }} */ (
+		instance
+	).appContext?.config?.errorHandler;
 	const outer = routing;
 	const route = (routing = { error, source, target: null });
 	try {
 		/** @type {(InstanceLink & { ec?: Function[] | null }) | null | undefined} */
 		let current = /** @type {InstanceLink} */ (/** @type {unknown} */ (instance)).parent;
-		for (; current; current = current.parent) {
+		// Vue has called the hooks before its own.
+		let from = (current?.ec?.indexOf(own) ?? -1) + 1;
+		for (; current; current = current.parent, from = 0) {
 			const hooks = current.ec;
 			if (!hooks) continue;
-			for (let i = 0; i < hooks.length; i++) {
-				if (hooks[i](error, source, info) === false) return route.target ?? STOPPED;
+			for (let i = from; i < hooks.length; i++) {
+				if (hooks[i](error, source, info) === false) {
+					return { target: route.target ?? STOPPED, handler };
+				}
 			}
 		}
-		return null;
+		return { target: null, handler };
+	} catch (thrown) {
+		// A hook threw out of Vue's own handling: it ended the walk, and goes
+		// on from where the error came, past the hook that called this one.
+		queueMicrotask(() => {
+			throw thrown;
+		});
+		return { target: STOPPED, handler };
 	} finally {
 		routing = outer;
 	}
@@ -1760,10 +1779,15 @@ function initialize_boundary_state(instance) {
  * @param {SuspenseState} suspense
  * @param {unknown} error
  * @param {unknown} info
+ * @param {Function} own the boundary's hook among its parent's
  * @param {() => void} take
  */
-function capture_when_settled(instance, state, suspense, error, info, take) {
-	const target = route_held(instance, error, info);
+function capture_when_settled(instance, state, suspense, error, info, own, take) {
+	// As it comes: an error the hooks set off that the boundary takes came
+	// after it.
+	const at = state.epoch;
+	const ticket = state.waits;
+	const { target, handler } = route_held(instance, error, info, own);
 	/** @type {HeldError} */
 	const entry = {
 		error,
@@ -1771,8 +1795,9 @@ function capture_when_settled(instance, state, suspense, error, info, take) {
 		// After the hooks it went past: what they set off came first.
 		order: ++error_order,
 		target,
-		at: state.epoch,
-		ticket: state.waits,
+		handler,
+		at,
+		ticket,
 		take,
 	};
 	// The check already waiting takes it too.
@@ -1804,8 +1829,12 @@ function capture_when_settled(instance, state, suspense, error, info, take) {
 			const index = around.effects?.indexOf(settled) ?? -1;
 			if (index !== -1) around.effects?.splice(index, 1);
 		}
-		// It shows the latest it can; one before that is replaced by it.
-		const shown = waits ? undefined : held.filter(current).pop();
+		// It shows the latest it can, once its `Suspense` has settled; one
+		// before that is replaced by it. A `Suspense` that went away while the
+		// boundary stays, as in a `KeepAlive` whose deactivation it held back,
+		// left it nowhere to show it.
+		const settled_here = !suspense.pendingBranch && !suspense.isUnmounted;
+		const shown = settled_here ? held.filter(current).pop() : undefined;
 		deliver_all(
 			instance,
 			held.filter((each) => !shown || !current(each)),
@@ -1870,9 +1899,7 @@ function deliver_held(instance, held) {
 		return;
 	}
 	// As Vue's `handleError` ends, past the hooks it went past as it came.
-	const handler = /** @type {{ appContext?: { config?: { errorHandler?: Function } } }} */ (
-		instance
-	).appContext?.config?.errorHandler;
+	const handler = held.handler;
 	if (handler) {
 		callWithErrorHandling(handler, null, ErrorCodes.APP_ERROR_HANDLER, [
 			held.error,
@@ -1967,7 +1994,7 @@ function take_own_errors(instance, state, capture) {
 			// What its own render tears down, such as a cleanup that throws as
 			// it swaps in its `@catch`, goes on, as `capture` lets it.
 			if (goes_past(captured_error, instance, info, instance, state, false)) return;
-			capture_when_settled(instance, state, suspense, captured_error, info, () =>
+			capture_when_settled(instance, state, suspense, captured_error, info, hook, () =>
 				capture(captured_error, instance, info),
 			);
 			return false;
