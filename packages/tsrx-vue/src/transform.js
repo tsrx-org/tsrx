@@ -178,6 +178,7 @@ const vue_platform = {
 			needs_use_slots: false,
 			needs_pending_body: false,
 			needs_scope: false,
+			needs_fragment_scope: false,
 		}),
 		wrapHelperComponent(helper_fn, helper_id, ctx, source_node) {
 			ctx.needs_define_vapor_component = true;
@@ -319,6 +320,8 @@ const fragment_boundary_contexts = new WeakMap();
 
 /** Local name for the `TsrxScope` a branch with setup statements renders in. */
 const SCOPE_INTERNAL_NAME = '__TsrxScope';
+/** Local name for the `TsrxFragmentScope` a dynamic tag's branch renders in. */
+const FRAGMENT_SCOPE_INTERNAL_NAME = '__TsrxFragmentScope';
 /** Local name for the `scope_content` that wraps a scope's `content`. */
 const SCOPE_CONTENT_INTERNAL_NAME = IDENTIFIER_OBFUSCATION_PREFIX + 'scope_content';
 
@@ -450,6 +453,7 @@ function reactive_choice(node, declarations, ctx) {
 	const unwrapped = /** @type {AST.ConditionalExpression} */ (unwrap_single_element_branches(node));
 	if (has_fragment_component_branch(unwrapped)) return node;
 	const needs_scope = ctx.needs_scope;
+	const needs_fragment_scope = ctx.needs_fragment_scope;
 	const scoped = scope_statement_branches(unwrapped, ctx);
 	const branches = if_directive_branches(scoped, true);
 	if (branches) {
@@ -471,6 +475,7 @@ function reactive_choice(node, declarations, ctx) {
 	}
 	// The scopes made for the branches go unused.
 	ctx.needs_scope = needs_scope;
+	ctx.needs_fragment_scope = needs_fragment_scope;
 	return node;
 }
 
@@ -3513,17 +3518,20 @@ function render_if_statement(node, transform_context) {
  * (`scope_element`), so the statements run once each time the branch
  * mounts. As an IIFE, vue-jsx-vapor evaluates the branch in an effect of its
  * own, which reads what the statements read: whenever that changes, the
- * branch renders again, components and all (#1401, #1402).
+ * branch renders again, components and all (#1401, #1402). With
+ * `dynamic_tags`, a host element's child, so do branches that are a dynamic
+ * tag, through `TsrxFragmentScope` (`is_dynamic_tag_branch`).
  *
  * @param {AST.ConditionalExpression} node
  * @param {TransformContext} transform_context
+ * @param {boolean} [dynamic_tags]
  * @returns {AST.ConditionalExpression}
  */
-function scope_statement_branches(node, transform_context) {
+function scope_statement_branches(node, transform_context, dynamic_tags = false) {
 	/** @param {AST.Expression} branch */
 	const scoped = (branch) =>
 		branch.type === 'ConditionalExpression'
-			? scope_statement_branches(branch, transform_context)
+			? scope_statement_branches(branch, transform_context, dynamic_tags)
 			: is_statement_branch(branch)
 				? scope_element(
 						/** @type {AST.ArrowFunctionExpression} */ (
@@ -3532,12 +3540,219 @@ function scope_statement_branches(node, transform_context) {
 						branch,
 						transform_context,
 					)
-				: branch;
+				: dynamic_tags && is_dynamic_tag_branch(branch)
+					? scope_element(b.arrow([], branch), branch, transform_context, true)
+					: branch;
 	const consequent = scoped(node.consequent);
 	const alternate = scoped(node.alternate);
 	return consequent === node.consequent && alternate === node.alternate
 		? node
 		: { ...node, consequent, alternate };
+}
+
+/**
+ * Whether the child at `index` shares a run of adjacent expression children
+ * with one that is not a choice (an `@if`, an authored ternary) or a
+ * `@switch`. vue-jsx-vapor renders such a run in one `setNodes` effect, so a
+ * choice there renders its branch again whenever what that effect reads
+ * changes (#1402); a run of choices alone makes each a `createIf` of its own.
+ * An authored ternary stays in the run; an `@if` or a `@switch` neighbour
+ * ends it, since it may become a `v-if` element, and so does text: vue-jsx-vapor
+ * merges text into the run too, but a `v-if` element before text and an
+ * expression drops the text when it hydrates. A dynamic tag branch scopes
+ * only there: elsewhere its `createIf` already keeps the branch, and a
+ * component tag hydrates, which it doesn't in `TsrxFragmentScope` (the
+ * fragment's anchor is never inserted).
+ *
+ * @param {ESTreeJSX.JSXElement['children']} children
+ * @param {number} index
+ * @returns {boolean}
+ */
+function beside_expression_child(children, index) {
+	return [-1, 1].some((step) => {
+		for (let i = index + step; i >= 0 && i < children.length; i += step) {
+			const child = children[i];
+			if (child.type !== 'JSXExpressionContainer') return false;
+			const expression = child.expression;
+			if (expression.type === 'JSXEmptyExpression') continue;
+			if (is_lowered_switch(/** @type {AST.Expression} */ (expression))) return false;
+			if (expression.type !== 'ConditionalExpression') return true;
+			if (
+				/** @type {Record<string, unknown> | undefined} */ (
+					/** @type {unknown} */ (expression.metadata)
+				)?.[VAPOR_IF_METADATA]
+			) {
+				return false;
+			}
+		}
+		return false;
+	});
+}
+
+/**
+ * Whether one of `children` is an element as main lowers them: an element, a
+ * fragment, a `@switch`, or an `@if` that renders as `v-if` elements
+ * (`if_directive_branches`, with a branch with setup statements in
+ * `TsrxScope`). vue-jsx-vapor gives each expression child of such an element
+ * an anchor of its own, and a choice there is a `createIf`, which keeps its
+ * branch and, with a component-valued tag, hydrates; only an element with no
+ * element child renders its expression children in one `setNodes` effect.
+ * Checking a choice scopes its statement branches, so the flags it sets are
+ * put back.
+ *
+ * @param {ESTreeJSX.JSXElement['children']} children
+ * @param {TransformContext} transform_context
+ * @returns {boolean}
+ */
+function has_element_child(children, transform_context) {
+	const needs_scope = transform_context.needs_scope;
+	const needs_fragment_scope = transform_context.needs_fragment_scope;
+	try {
+		return children.some((child, index) => {
+			if (child.type === 'JSXElement' || child.type === 'JSXFragment') return true;
+			if (child.type !== 'JSXExpressionContainer') return false;
+			const expression = /** @type {AST.Expression} */ (child.expression);
+			if (is_lowered_switch(expression)) return true;
+			return (
+				expression.type === 'ConditionalExpression' &&
+				!!(
+					/** @type {Record<string, unknown> | undefined} */ (
+						/** @type {unknown} */ (expression.metadata)
+					)?.[VAPOR_IF_METADATA]
+				) &&
+				!continues_directive_chain(children.slice(index + 1)) &&
+				!!if_directive_branches(scope_statement_branches(expression, transform_context), true)
+			);
+		});
+	} finally {
+		transform_context.needs_scope = needs_scope;
+		transform_context.needs_fragment_scope = needs_fragment_scope;
+	}
+}
+
+/**
+ * Whether `node` is a branch that is one dynamic tag (`<{tag}>`). The shared
+ * lowering renders it as a fragment whose one child is an IIFE that aliases
+ * the tag and returns the element (`tsrx_reactive_block`), which vue-jsx-vapor
+ * renders in an effect so the element follows the tag. As a branch beside
+ * another expression child, the choice around it rendered in that child's
+ * effect, so the branch rendered again, components and all, whenever what the
+ * condition reads changed (#1402). In a `TsrxFragmentScope` the fragment
+ * renders once per mount of the branch and still follows the tag. Not one
+ * that resolves something against the component rendering it, which would
+ * get the scope: a `<slot>`, a string `ref` or an owner call (`reads_owner`),
+ * a `v-` directive other than `v-show` on the tag (`takes_directive`), or,
+ * anywhere in the branch, a custom directive or a `ref` that may be a string
+ * (`resolves_in_owner`).
+ *
+ * @param {AST.Expression} node
+ * @returns {boolean}
+ */
+function is_dynamic_tag_branch(node) {
+	if (node.type !== 'JSXFragment' || node.children.length !== 1) return false;
+	if (reads_owner(node) || resolves_in_owner(node)) return false;
+	const child = node.children[0];
+	const returned =
+		child.type === 'JSXExpressionContainer' &&
+		child.expression.type === 'CallExpression' &&
+		child.expression.callee.type === 'ArrowFunctionExpression' &&
+		child.expression.callee.body.type === 'BlockStatement'
+			? child.expression.callee.body.body.at(-1)
+			: null;
+	if (returned?.type !== 'ReturnStatement' || !takes_directive(returned.argument, true)) {
+		return false;
+	}
+	return (
+		child.type === 'JSXExpressionContainer' &&
+		!!(
+			/** @type {Record<string, unknown> | undefined} */ (/** @type {unknown} */ (child.metadata))
+				?.tsrx_reactive_block
+		) &&
+		child.expression.type === 'CallExpression' &&
+		child.expression.callee.type === 'ArrowFunctionExpression' &&
+		!!(
+			/** @type {Record<string, unknown> | undefined} */ (
+				/** @type {unknown} */ (child.expression.callee.metadata)
+			)?.tsrx_dynamic_wrapper
+		)
+	);
+}
+
+/** Directives vue-jsx-vapor compiles itself, without `resolveDirective`. */
+const BUILT_IN_DIRECTIVES = new Set([
+	'v-show',
+	'v-model',
+	'v-html',
+	'v-text',
+	'v-slot',
+	'v-slots',
+	'v-if',
+	'v-else',
+	'v-else-if',
+	'v-for',
+	'v-once',
+	'v-memo',
+]);
+
+/** Calls whose result is a ref object, which works from any instance. */
+const REF_FACTORIES = new Set(['ref', 'shallowRef', 'useTemplateRef']);
+
+/**
+ * Whether an element in `node` has an attribute vue-jsx-vapor resolves on
+ * the current instance: a custom directive, which it looks up with
+ * `resolveDirective` (in the component's own `directives` too), or a `ref`
+ * that may be a string, which registers in that instance's template refs
+ * (`useTemplateRef`). A `ref` is safe only as a function, or as a `const`
+ * made by `ref()`, `shallowRef()` or `useTemplateRef()`; a string literal is
+ * `reads_owner`'s.
+ *
+ * @param {AST.Node} node
+ * @returns {boolean}
+ */
+function resolves_in_owner(node) {
+	let found = false;
+	walk(node, null, {
+		JSXAttribute(attribute, { next }) {
+			const name = /** @type {ESTreeJSX.JSXAttribute} */ (/** @type {unknown} */ (attribute)).name;
+			const full = name.type === 'JSXNamespacedName' ? name.namespace.name : String(name.name);
+			if (full.startsWith('v-') && !BUILT_IN_DIRECTIVES.has(full.split('_')[0])) {
+				found = true;
+				return;
+			}
+			if (full === 'ref' && !is_ref_object(attribute)) {
+				found = true;
+				return;
+			}
+			next();
+		},
+	});
+	return found;
+}
+
+/**
+ * Whether a `ref` attribute's value is a function or a `const` holding a ref
+ * object (`REF_FACTORIES`).
+ *
+ * @param {AST.Node} attribute
+ * @returns {boolean}
+ */
+function is_ref_object(attribute) {
+	const value = /** @type {ESTreeJSX.JSXAttribute} */ (/** @type {unknown} */ (attribute)).value;
+	if (value?.type !== 'JSXExpressionContainer' || value.expression.type === 'JSXEmptyExpression') {
+		return false;
+	}
+	const expression = unwrap_expression(/** @type {AST.Node} */ (value.expression));
+	if (expression.type === 'ArrowFunctionExpression' || expression.type === 'FunctionExpression') {
+		return true;
+	}
+	if (expression.type !== 'Identifier') return false;
+	const binding = resolve_reference(/** @type {AST.Identifier} */ (expression));
+	if (!binding || binding.declaration_kind !== 'const') return false;
+	const initial = binding.initial && unwrap_expression(/** @type {AST.Node} */ (binding.initial));
+	return (
+		initial?.type === 'CallExpression' &&
+		REF_FACTORIES.has(String(callee_name(/** @type {AST.Expression} */ (initial.callee))))
+	);
 }
 
 /**
@@ -4371,20 +4586,23 @@ function member_name(member) {
 /**
  * `<__TsrxScope __content={scope_content(content)} />`: `TsrxScope` runs
  * `content` as its setup, and on the server `scope_content` runs it where
- * the branch is rendered.
+ * the branch is rendered. With `fragment`, `<__TsrxFragmentScope …>`, for
+ * content that is a fragment (`TsrxFragmentScope`).
  *
  * @param {AST.ArrowFunctionExpression} content
  * @param {AST.Node} source
  * @param {TransformContext} transform_context
+ * @param {boolean} [fragment]
  * @returns {AST.Expression}
  */
-function scope_element(content, source, transform_context) {
-	transform_context.needs_scope = true;
+function scope_element(content, source, transform_context, fragment = false) {
+	if (fragment) transform_context.needs_fragment_scope = true;
+	else transform_context.needs_scope = true;
 	return /** @type {AST.Expression} */ (
 		/** @type {unknown} */ (
 			b.jsx_element_fresh(
 				b.jsx_opening_element(
-					b.jsx_id(SCOPE_INTERNAL_NAME),
+					b.jsx_id(fragment ? FRAGMENT_SCOPE_INTERNAL_NAME : SCOPE_INTERNAL_NAME),
 					[
 						b.jsx_attribute(
 							b.jsx_id('__content'),
@@ -4458,6 +4676,9 @@ function render_element_ifs_as_directives(program, transform_context) {
 					);
 				/** @type {ESTreeJSX.JSXElement['children']} */
 				const children = [];
+				// vue-jsx-vapor merges a run of expression children into one
+				// `setNodes` effect only when no child is an element.
+				const merges = host && !has_element_child(element.children, transform_context);
 				element.children.forEach((original, index) => {
 					const scoped =
 						host &&
@@ -4466,7 +4687,11 @@ function render_element_ifs_as_directives(program, transform_context) {
 						/** @type {Record<string, unknown> | undefined} */ (
 							/** @type {unknown} */ (original.expression.metadata)
 						)?.[VAPOR_IF_METADATA]
-							? scope_statement_branches(original.expression, transform_context)
+							? scope_statement_branches(
+									original.expression,
+									transform_context,
+									merges && beside_expression_child(element.children, index),
+								)
 							: null;
 					const child =
 						scoped && original.type === 'JSXExpressionContainer' && scoped !== original.expression
@@ -5747,6 +5972,7 @@ function scope_branch_switches(element, transform_context) {
 	// asked for and the `_$_case` numbers it took.
 	const recorded = {
 		needs_scope: transform_context.needs_scope,
+		needs_fragment_scope: transform_context.needs_fragment_scope,
 		needs_vapor_computed: transform_context.needs_vapor_computed,
 		instance_computed: instance_computed_contexts.has(transform_context),
 		switches: switch_counts.get(transform_context),
@@ -5775,6 +6001,7 @@ function scope_branch_switches(element, transform_context) {
 	}
 	if (reads_owner(branch)) {
 		transform_context.needs_scope = recorded.needs_scope;
+		transform_context.needs_fragment_scope = recorded.needs_fragment_scope;
 		transform_context.needs_vapor_computed = recorded.needs_vapor_computed;
 		if (!recorded.instance_computed) instance_computed_contexts.delete(transform_context);
 		if (recorded.switches === undefined) switch_counts.delete(transform_context);
@@ -7351,6 +7578,18 @@ function inject_vue_imports(program, transform_context) {
 			'TsrxScope',
 			SCOPE_INTERNAL_NAME,
 		);
+	}
+
+	if (transform_context.needs_fragment_scope) {
+		ensure_named_import(
+			program,
+			transform_context.platform.imports.errorBoundary,
+			'TsrxFragmentScope',
+			FRAGMENT_SCOPE_INTERNAL_NAME,
+		);
+	}
+
+	if (transform_context.needs_scope || transform_context.needs_fragment_scope) {
 		ensure_named_import(
 			program,
 			transform_context.platform.imports.errorBoundary,

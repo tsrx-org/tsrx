@@ -7105,9 +7105,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 							<i>{label}</i>
 						</>
 					}
-					@if (props.on) {
-						<{props.tag}>{'dynamic'}</{props.tag}>
-					}
 					{props.tag}
 					@if (props.on) {
 						const label = 'slot';
@@ -7138,7 +7135,243 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		// them, which a scope would replace.
 		expect(code).not.toContain('__TsrxScope');
 		expect(code).not.toContain('_$_case');
-		// A dynamic tag reads its tag in an effect of its own, so it follows it.
+	});
+
+	it('renders a branch that is a dynamic tag through TsrxFragmentScope', () => {
+		const { code } = compile(
+			`import { Item } from './item';
+			export function App(props: { on: boolean; away: boolean; tag: string; name: string }) @{
+				<>
+					<div>
+						@if (props.on) {
+							<{props.tag} class="t">{'dynamic'}</{props.tag}>
+						}
+						{props.name}
+						@if (props.away) {
+							<i>{'away'}</i>
+						} @else if (props.on) {
+							<{props.tag}>{'chain'}</{props.tag}>
+						}
+					</div>
+					<Item>
+						@if (props.on) {
+							<{props.tag}>{'child'}</{props.tag}>
+						}
+						{props.name}
+					</Item>
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// The scope renders the fragment once per mount of the branch; the
+		// alias stays in the fragment's expression child, an effect of its own,
+		// so the element still follows the tag.
+		expect(flat(code)).toContain(
+			flat(`<__TsrxFragmentScope v-if={props.on} __content={_$_scope_content(() => <>{(() => {
+				const TsrxDynamic_1 = props.tag;
+				return <TsrxDynamic_1 class="t">{'dynamic'}</TsrxDynamic_1>;
+			})()}</>)} />{props.name}<i v-if={props.away}>{'away'}</i><__TsrxFragmentScope v-else-if={props.on} __content={_$_scope_content(() => <>{(() => {
+				const TsrxDynamic_2 = props.tag;
+				return <TsrxDynamic_2>{'chain'}</TsrxDynamic_2>;
+			})()}</>)} />`),
+		);
+		expect(flat(code)).toContain(
+			flat(`import {
+				TsrxFragmentScope as __TsrxFragmentScope,
+				scope_content as _$_scope_content
+			} from '@tsrx/vue/error-boundary';`),
+		);
+		// No branch has setup statements.
+		expect(code).not.toContain('TsrxScope as __TsrxScope');
+		// A component's child keeps the shared lowering, as a statement branch
+		// there does.
+		expect(flat(code)).toContain(
+			flat(`<Item>{props.on
+				? <>{(() => {
+					const TsrxDynamic_3 = props.tag;
+					return <TsrxDynamic_3>{'child'}</TsrxDynamic_3>;
+				})()}</>
+				: null}{props.name}</Item>`),
+		);
+	});
+
+	it('keeps the shared lowering for a dynamic tag branch that resolves against its component', () => {
+		const { code } = compile(
+			`export function App(props: { on: boolean; tag: string; name: string }) @{
+				const fieldName = 'field';
+				<div>
+					@if (props.on) {
+						<{props.tag} ref="field">{'ref'}</{props.tag}>
+					}
+					{props.name}
+					@if (props.on) {
+						<{props.tag}>
+							<slot />
+						</{props.tag}>
+					}
+					{props.name}
+					@if (props.on) {
+						<{props.tag} v-paint>{'directive'}</{props.tag}>
+					}
+					{props.name}
+					@if (props.on) {
+						<{props.tag}>
+							<i v-paint>{'nested directive'}</i>
+						</{props.tag}>
+					}
+					{props.name}
+					@if (props.on) {
+						<{props.tag}>
+							<i ref={fieldName}>{'string ref'}</i>
+						</{props.tag}>
+					}
+					{props.name}
+					@if (props.on) {
+						<{props.tag} ref={props.name}>{'prop ref'}</{props.tag}>
+					}
+					{props.name}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// A string \`ref\` registers in, and a \`<slot>\` renders, the template
+		// refs and slots of the component rendering them, which a scope would
+		// replace.
+		expect(code).not.toContain('__TsrxFragmentScope');
+		expect(code).toContain('<TsrxDynamic_1 ref="field">');
+		expect(code).toContain('<TsrxDynamic_2><slot /></TsrxDynamic_2>');
+		// So does a custom directive, which vue-jsx-vapor resolves on the
+		// current instance.
+		expect(code).toContain(`<TsrxDynamic_3 v-paint>{'directive'}</TsrxDynamic_3>`);
+		// Anywhere in the branch: a custom directive, and a \`ref\` that may hold
+		// a string, which registers in the component's \`useTemplateRef\`.
+		expect(code).toContain(`<TsrxDynamic_4><i v-paint>{'nested directive'}</i></TsrxDynamic_4>`);
+		expect(code).toContain(`<TsrxDynamic_5><i ref={fieldName}>{'string ref'}</i></TsrxDynamic_5>`);
+		expect(code).toContain(`<TsrxDynamic_6 ref={props.name}>{'prop ref'}</TsrxDynamic_6>`);
+	});
+
+	it('scopes a dynamic tag branch whose refs are ref objects or functions', () => {
+		const { code } = compile(
+			`import { ref, useTemplateRef } from 'vue';
+			export function App(props: { on: boolean; tag: string; name: string }) @{
+				const el = useTemplateRef('el');
+				const text = ref('');
+				const input = ref(null);
+				<div>
+					@if (props.on) {
+						<{props.tag} ref={el}>
+							<input v-model={text.value} ref={input} />
+							<i ref={(node: unknown) => void node}>{'fn'}</i>
+						</{props.tag}>
+					}
+					{props.name}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<__TsrxFragmentScope v-if={props.on}');
+	});
+
+	it('keeps the shared lowering for a dynamic tag branch outside a host element', () => {
+		const { code } = compile(
+			`export function App(props: { on: boolean; tag: string; items: { id: number }[] }) @{
+				<div>
+					@try {
+						@if (props.on) {
+							<{props.tag}>{'body'}</{props.tag}>
+						} @else {
+							<i>{'off'}</i>
+						}
+					} @pending {
+						<p>{'wait'}</p>
+					}
+					<ul>
+						@for (const item of props.items; key item.id) {
+							@if (props.on) {
+								<{props.tag}>{'row'}</{props.tag}>
+							}
+						}
+					</ul>
+					<section>
+						@if (props.on) {
+							<{props.tag}>{'alone'}</{props.tag}>
+						}
+						<hr />
+						{props.tag}
+					</section>
+					<section>
+						@if (props.on) {
+							<{props.tag}>{'beside a ternary'}</{props.tag}>
+						}
+						{props.on ? <i>{'yes'}</i> : null}
+					</section>
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// A \`@try\` body's choice and a \`VaporFor\` row keep the fragment. So
+		// does a branch with no expression child beside it, or only a ternary
+		// (a \`createIf\` of its own), whose \`createIf\` already keeps it, and
+		// where a component tag hydrates.
+		expect(code).not.toContain('__TsrxFragmentScope');
 		expect(code).toContain('const TsrxDynamic_1 = props.tag;');
+		expect(code).toContain('const TsrxDynamic_2 = props.tag;');
+		expect(code).toContain('const TsrxDynamic_3 = props.tag;');
+		expect(code).toContain('const TsrxDynamic_4 = props.tag;');
+	});
+
+	it('keeps the shared lowering for a dynamic tag branch in an element with an element child', () => {
+		const { code } = compile(
+			`export function App(props: { on: boolean; tag: string; name: string }) @{
+				<>
+					<div>
+						@if (props.on) {
+							<{props.tag}>{'after'}</{props.tag}>
+						}
+						{props.name}
+						<b>{'element'}</b>
+					</div>
+					<div>
+						@if (props.on) {
+							<{props.tag}>{'before'}</{props.tag}>
+						}
+						{props.name}
+						@if (props.on) {
+							<i>{'v-if'}</i>
+						}
+					</div>
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// With an element among its children, vue-jsx-vapor gives each
+		// expression child an anchor of its own, so the `@if` is a
+		// `createIf`, where a component-valued tag hydrates.
+		expect(code).not.toContain('__TsrxFragmentScope');
+	});
+
+	it('scopes a dynamic tag branch whose run of expression children holds a plain expression', () => {
+		const { code } = compile(
+			`export function App(props: { on: boolean; tag: string; name: string }) @{
+				<div>
+					@if (props.on) {
+						<{props.tag}>{'run'}</{props.tag}>
+					}
+					{props.on ? <i>{'yes'}</i> : null}
+					{props.name}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// vue-jsx-vapor renders the three expression children in one
+		// `setNodes` effect, so the ternary between the `@if` and
+		// `{props.name}` doesn't make the `@if` a `createIf` of its own.
+		expect(code).toContain('<__TsrxFragmentScope v-if={props.on}');
 	});
 });

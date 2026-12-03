@@ -3,6 +3,7 @@ import { use, useState } from 'hono/jsx';
 import { createContext, render, useContext } from 'hono/jsx/dom';
 import { Style, createCssContext, css } from 'hono/css';
 import { create_ref_prop } from '@tsrx/hono/ref';
+import { Suspense as ServerSuspense } from '@tsrx/hono/suspense';
 import {
 	NullishSpreadRefApp,
 	NullishSpreadRefInIfApp,
@@ -577,6 +578,23 @@ describe('@tsrx/vite-plugin-hono DOM runtime', () => {
 
 	it('uses Hono use and Suspense for @pending', async () => {
 		render(<SuspendedApp />, container);
+
+		expect(container.innerHTML).toBe('<p class="pending">Loading</p>');
+		resolveValue('ready');
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(container.innerHTML).toBe('<span class="resolved">ready</span>');
+	});
+
+	// Like `Suspense` from `hono/jsx`, the server compiler's `Suspense` renders
+	// as Hono's DOM `Suspense` under the DOM renderer.
+	it('renders the server Suspense as the DOM Suspense', async () => {
+		render(
+			<ServerSuspense fallback={<p class="pending">{'Loading'}</p>}>
+				<AsyncContent />
+			</ServerSuspense>,
+			container,
+		);
 
 		expect(container.innerHTML).toBe('<p class="pending">Loading</p>');
 		resolveValue('ready');

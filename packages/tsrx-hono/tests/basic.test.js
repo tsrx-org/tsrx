@@ -110,24 +110,35 @@ describe('removed lazy destructuring', () => {
 });
 
 describe('@tsrx/hono @pending fallback', () => {
-	// Hono's DOM renderer can't recover from a `Suspense` fallback component
-	// that throws, so Hono keeps the fallback an expression the parent
-	// evaluates while rendering, where an enclosing `@catch` catches the throw.
-	it.each([
-		['server', compileServer],
-		['dom', compileDom],
-	])('%s compiler keeps the @pending body inline', (_name, compile) => {
-		const { code } = compile(
-			`export function App() @{
-				@try {
-					<Child />
-				} @pending {
-					const label = loadLabel();
-					<p>{label}</p>
-				}
-			}`,
-			'App.tsrx',
+	const source = `export function App() @{
+		@try {
+			<Child />
+		} @pending {
+			const label = loadLabel();
+			<p>{label}</p>
+		}
+	}`;
+
+	// Hono's server `Suspense` renders the fallback only while its children
+	// suspend, so the body runs only then, and a throw in it reaches `@catch`.
+	it('server compiler renders the @pending body as a TsrxTryBody fallback', () => {
+		const { code } = compileServer(source, 'App.tsrx');
+
+		expect(code).toMatch(
+			/<__Suspense fallback=\{<__TsrxTryBody render=\{\(\) => \{\s*const label = loadLabel\(\);/,
 		);
+		expect(code).toContain("import { TsrxTryBody as __TsrxTryBody } from '@tsrx/hono/try-body';");
+		expect(code).toContain("import { Suspense as __Suspense } from '@tsrx/hono/suspense';");
+	});
+
+	// Hono's DOM renderer can't recover from a `Suspense` fallback component
+	// that throws, so the DOM compiler keeps the fallback an expression the
+	// parent evaluates while rendering, where an enclosing `@catch` catches the
+	// throw.
+	it('dom compiler keeps the @pending body inline', () => {
+		const { code } = compileDom(source, 'App.tsrx');
+
+		expect(code).toContain("import { Suspense as __Suspense } from 'hono/jsx/dom';");
 
 		// In a fragment: the body can render nothing, and Hono's `Suspense`
 		// doesn't take a `null` fallback.
@@ -150,28 +161,30 @@ describe('@tsrx/hono @pending fallback', () => {
 		expect(code).toContain('<__Suspense fallback={<></>}');
 	});
 
-	it.each([
-		['server', compileServer],
-		['dom', compileDom],
-	])(
-		'%s compiler wraps a @pending body that can render nothing in a fragment',
-		(_name, compile) => {
-			const { code } = compile(
-				`export function App({ show }) @{
-				@try {
-					<Child />
-				} @pending {
-					@if (show) {
-						<p>{'loading'}</p>
-					}
-				}
-			}`,
-				'App.tsrx',
-			);
+	const nothing_source = `export function App({ show }) @{
+		@try {
+			<Child />
+		} @pending {
+			@if (show) {
+				<p>{'loading'}</p>
+			}
+		}
+	}`;
 
-			expect(code).toMatch(/<__Suspense fallback=\{<>\{\(\(\) => \{\s*return show \?/);
-		},
-	);
+	it('dom compiler wraps a @pending body that can render nothing in a fragment', () => {
+		const { code } = compileDom(nothing_source, 'App.tsrx');
+
+		expect(code).toMatch(/<__Suspense fallback=\{<>\{\(\(\) => \{\s*return show \?/);
+	});
+
+	// A component that renders nothing is a node.
+	it('server compiler renders a @pending body that can render nothing as a TsrxTryBody', () => {
+		const { code } = compileServer(nothing_source, 'App.tsrx');
+
+		expect(code).toMatch(
+			/<__Suspense fallback=\{<__TsrxTryBody render=\{\(\) => \{\s*return show \?/,
+		);
+	});
 });
 
 describe('@tsrx/hono server compiler', () => {
@@ -232,7 +245,7 @@ describe('@tsrx/hono server compiler', () => {
 			'App.tsrx',
 		);
 
-		expect(code).toContain("from 'hono/jsx'");
+		expect(code).toContain("from '@tsrx/hono/suspense'");
 		expect(code).toContain("from '@tsrx/hono/error-boundary'");
 		expect(code).toContain("from '@tsrx/hono/runtime/iterable'");
 		expect(code).toContain('export async function App');
