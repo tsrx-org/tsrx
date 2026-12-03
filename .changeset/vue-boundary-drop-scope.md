@@ -12,6 +12,9 @@ target and kept updating, and a later throw from them went to the app's error
 handler or replaced the error the `@catch` shows. Its components now unmount
 after their `onMounted` has run, as before, and what their unmount or
 deactivate hooks throw goes on to the next `@try` out, or the app's handler,
-as for other content a `@catch` replaces. Inside a pending `Suspense` the body
-still runs until the boundary renders again or unmounts, as before: an async
-component in it that the `Suspense` waits for has to settle first.
+as for other content a `@catch` replaces. An async-setup component in the body,
+under a `Suspense` that has already resolved, mounts once its setup settles
+before the body stops. When one render drops a body and another body inside
+it, the outer one stops both. Inside a pending `Suspense` the body still runs
+until the boundary renders again or unmounts, as before: an async component in
+it that the `Suspense` waits for has to settle first.
