@@ -46,6 +46,8 @@ export interface JsxTransformContext {
 	needs_fragment: boolean;
 	needs_dynamic_element: boolean;
 	needs_dynamic_factory: boolean;
+	/** The dynamic-tag factory's local name, when the platform gives a `local`. */
+	dynamic_factory_local?: string;
 	needs_for_of_iterable: boolean;
 	needs_for_of_iterable_async: boolean;
 	needs_show: boolean;
@@ -456,7 +458,8 @@ export interface JsxPlatform {
 		 * `renderBlock` and `name`/`source`, the factory is called with the
 		 * tag's value, not a thunk, and returns the tag to render:
 		 * `const TsrxDynamic_N = _tsrx_dynamic(expr);` (Vue's `element_tag`).
-		 * `local` names the factory's import in place of `_tsrx_dynamic`.
+		 * `local` names the factory's import in place of `_tsrx_dynamic`, with a
+		 * numeric suffix where the source already uses that name.
 		 * In type-only output, dynamic tags always lower to
 		 * `<TsrxDynamic is={expr}>` imported from `imports.dynamic`.
 		 */

@@ -1350,7 +1350,7 @@ export function Card(${params}: any) @{
 		expect(code).not.toContain('@tsrx/vue/element-tag');
 	});
 
-	it("doesn't take a name an authored binding can have for element_tag", () => {
+	it("doesn't take a name an authored binding has for element_tag", () => {
 		const { code } = compile(
 			`const _tsrx_dynamic = 42;
 			function App() @{
@@ -1362,6 +1362,18 @@ export function Card(${params}: any) @{
 
 		expect(code).toContain("const TsrxDynamic_1 = _$_element_tag('section');");
 		expect(code).toContain('const _tsrx_dynamic = 42;');
+
+		const authored = compile(
+			`function App() @{
+				const _$_element_tag = 42;
+				<{'section'}>{_$_element_tag}</{'section'}>
+			}`,
+			'App.tsrx',
+		).code;
+		expect(authored).toContain(
+			"import { element_tag as _$_element_tag_1 } from '@tsrx/vue/element-tag';",
+		);
+		expect(authored).toContain("const TsrxDynamic_1 = _$_element_tag_1('section');");
 	});
 
 	it('imports element_tag only for a module with a dynamic tag', () => {

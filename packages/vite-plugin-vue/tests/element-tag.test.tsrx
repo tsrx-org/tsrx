@@ -69,7 +69,7 @@ Object.assign(Registered, { components: { Button: Local } });
 // A string that isn't an element name still renders the component itself.
 function MyCard() @{
 	const d = depth('MyCard');
-	const t = d < 3 ? 'my-card' : 'i';
+	const t = d < 3 ? 'myCard' : 'i';
 	<{t} class={'k' + d}>{'k'}</{t}>
 }
 
