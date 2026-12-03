@@ -161,6 +161,47 @@ function OwnerBranch() @{
 
 Object.assign(OwnerBranch, { directives: { paint } });
 
+// A render prop that another component calls resolves with that component,
+// as on main.
+function Caller(props: { render: () => unknown }) @{
+	<div class="caller">{props.render()}</div>
+}
+
+Object.assign(Caller, { directives: { paint: childPaint } });
+
+function RenderPropBranch() @{
+	<div class="scope-directive-render">
+		@if (on.value) {
+			const label = 'render';
+			<section title={label}>
+				<Caller render={() => <q v-paint />} />
+			</section>
+		}
+		{'tail'}
+	</div>
+}
+
+Object.assign(RenderPropBranch, { directives: { paint } });
+
+// A directive the branch's own statements register with the app.
+let current_app: { directive(name: string, directive: unknown): unknown } | null = null;
+const late = (el: HTMLElement) => {
+	el.textContent = 'late';
+};
+
+function LateBranch() @{
+	<div class="scope-directive-late">
+		@if (on.value) {
+			current_app?.directive('late', late);
+			const label = 'late';
+			<section title={label}>
+				<i v-late />
+			</section>
+		}
+		{'tail'}
+	</div>
+}
+
 let container: HTMLElement;
 
 beforeEach(() => {
@@ -275,5 +316,31 @@ describe('tsrx-vue a branch rendered through TsrxScope', () => {
 		expect(container.querySelector('.scope-directive-owner u')?.textContent).toBe('child');
 		expect(errors).toEqual([]);
 		app.unmount();
+	});
+
+	it('leaves a render prop to the component that calls it', async () => {
+		const app = createVaporApp(RenderPropBranch);
+		const { errors } = track(app);
+		app.mount(container);
+		await nextTick();
+		expect(container.querySelector('.caller q')?.textContent).toBe('child');
+		expect(errors).toEqual([]);
+		app.unmount();
+	});
+
+	it("resolves after the branch's own statements", async () => {
+		const app = createVaporApp(LateBranch);
+		const { warnings, errors } = track(app);
+		current_app = app;
+		try {
+			app.mount(container);
+			await nextTick();
+			expect(container.querySelector('.scope-directive-late i')?.textContent).toBe('late');
+			expect(warnings).toEqual([]);
+			expect(errors).toEqual([]);
+		} finally {
+			current_app = null;
+			app.unmount();
+		}
 	});
 });

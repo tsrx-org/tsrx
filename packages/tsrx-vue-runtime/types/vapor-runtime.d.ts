@@ -27,6 +27,13 @@ export interface VaporRuntime {
 	): CurrentInstanceSnapshot;
 	/** Makes current again what `setCurrentInstance` returned. */
 	restoreCurrentInstance?(snapshot: CurrentInstanceSnapshot): void;
+	/**
+	 * Makes `instance` the one Vue resolves names against first, and returns
+	 * the one before. Absent from Vue's CommonJS build.
+	 */
+	setCurrentRenderingInstance?(
+		instance: ComponentInternalInstance | null,
+	): ComponentInternalInstance | null;
 	/** Groups a block of rendered nodes behind a single anchor. */
 	VaporFragment: new (nodes: VaporBlock) => VaporFragment;
 	isFragment(value: unknown): value is VaporFragment;

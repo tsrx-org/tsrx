@@ -7196,14 +7196,14 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		);
 	});
 
-	it("resolves a scope branch's custom directives where its component renders", () => {
+	it("resolves a scope branch's custom directives with its component", () => {
 		const { code } = compile(
 			`import { Wrap, register } from './wrap';
 			export function App(props: { on: boolean; name: string }) @{
-				register();
 				<Wrap>
 					<div>
 						@if (props.on) {
+							register();
 							const label = 'x';
 							<section title={label}>
 								@if (props.on) {
@@ -7222,24 +7222,40 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'App.tsrx',
 		);
 
-		// Once each, around the component's JSX, where vue-jsx-vapor resolves
-		// its other directives (after its setup statements), past both scopes
-		// and the slot: it applies a binding named after a directive in place
-		// of resolving it in the scope.
+		// The component keeps the instance current where its JSX starts (slot
+		// content included); each scope's content resolves with it after its
+		// own statements, as the binding vue-jsx-vapor applies in place of
+		// resolving the directive in the scope.
+		expect(flat(code)).toContain(
+			flat(`export const App = defineVaporComponent(function App(props: { on: boolean; name: string }) {
+				const _$_owner = _$_scope_owner();
+				return <Wrap>`),
+		);
 		expect(flat(code)).toContain(
 			flat(`register();
-				return ((vPaint, vMyDir) => <Wrap>`),
+				const label = 'x';
+				const vPaint = _$_owner_directive(_$_owner, 'paint');
+				const vMyDir = _$_owner_directive(_$_owner, 'my-dir');
+				return <section title={label}>`),
 		);
 		expect(flat(code)).toContain(
-			flat(`</Wrap>)(_$_resolveDirective('paint'), _$_resolveDirective('my-dir'));`),
+			flat(`const inner = 'y';
+				const vPaint = _$_owner_directive(_$_owner, 'paint');
+				const vMyDir = _$_owner_directive(_$_owner, 'my-dir');
+				return <p title={inner}>`),
 		);
-		expect(code.match(/_\$_resolveDirective\(/g)).toHaveLength(2);
-		expect(code).toContain("import { resolveDirective as _$_resolveDirective } from 'vue';");
+		expect(code).not.toContain("'show'");
+		expect(code).not.toContain("'on'");
+		expect(flat(code)).toContain(
+			flat(`scope_owner as _$_scope_owner,
+				owner_directive as _$_owner_directive`),
+		);
 	});
 
 	it('leaves a directive whose binding would reach something else', () => {
 		const { code } = compile(
-			`const vPaint = { mounted() {} };
+			`import { Wrap } from './wrap';
+			const vPaint = { mounted() {} };
 			export function App(props: { on: boolean; name: string }) @{
 				<div>
 					@if (props.on) {
@@ -7247,23 +7263,31 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 						function Child() @{
 							<u v-mark />
 						}
+						const Pick = props.on ? () => <s v-pick /> : () => null;
 						<section title={label}>
-							<i v-paint v-foo-bar v-mark v-a--b />
+							<i v-paint v-foo-bar v-mark v-a--b v-pick v-held />
 							<Child />
+							<Wrap render={() => <q v-held />} />
 						</section>
 					}
-					<b v-fooBar />
+					@if (props.on) {
+						const other = 'y';
+						<b v-fooBar title={other} />
+					}
 					{props.name}
 				</div>
 			}`,
 			'App.tsrx',
 		);
 
-		// An authored \`vPaint\`; \`v-foo-bar\` beside \`v-fooBar\`; \`v-mark\`
-		// in a component declared in the branch. \`v-a--b\` is \`vAB\`.
-		expect(code).toContain('((vAB) => <div>');
-		expect(code).toContain("_$_resolveDirective('a--b')");
-		expect(code.match(/_\$_resolveDirective\(/g)).toHaveLength(1);
+		// Left alone: \`v-paint\` (an authored \`vPaint\`), and \`v-mark\`, \`v-pick\`
+		// and \`v-held\`, which a function that renders apart uses too.
+		// \`v-a--b\` is \`vAB\`. \`v-foo-bar\` and \`v-fooBar\` share \`vFooBar\` but
+		// sit in different scopes, so each resolves its own.
+		expect(code).toContain("const vAB = _$_owner_directive(_$_owner, 'a--b');");
+		expect(code).toContain("const vFooBar = _$_owner_directive(_$_owner, 'foo-bar');");
+		expect(code).toContain("const vFooBar = _$_owner_directive(_$_owner, 'fooBar');");
+		expect(code.match(/_\$_owner_directive\(_/g)).toHaveLength(3);
 	});
 
 	it('keeps the shared lowering for a dynamic tag branch that resolves against its component', () => {

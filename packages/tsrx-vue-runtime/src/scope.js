@@ -1,6 +1,9 @@
+/** @import { ComponentInternalInstance, Directive } from 'vue' */
 /** @import { TsrxFragmentScopeComponent, TsrxScopeComponent, TsrxScopeProps } from '../types/scope' */
+/** @import { VaporRuntime } from '../types/vapor-runtime' */
 
-import { ErrorCodes, handleError } from 'vue';
+import * as Vue from 'vue';
+import { ErrorCodes, getCurrentInstance, handleError, resolveDirective } from 'vue';
 import { define_vapor_flag, own_instance, renders_on_server } from './vapor-component.js';
 
 // Apart from the boundary runtime (`error-boundary.js`), which reads Vue's
@@ -97,4 +100,46 @@ export function scope_content(content) {
 	if (!renders_on_server()) return content;
 	const rendered = content();
 	return () => rendered;
+}
+
+/**
+ * The instance a scope's custom directives resolve with: the `@tsrx/vue`
+ * compiler calls this at the start of the function whose JSX holds the
+ * scope, where that JSX's component is current, as vue-jsx-vapor resolves
+ * the rest of its directives there (slot content's with its author).
+ *
+ * @returns {ComponentInternalInstance | null}
+ */
+export function scope_owner() {
+	return (
+		/** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue)).currentInstance ??
+		getCurrentInstance()
+	);
+}
+
+/**
+ * `resolveDirective(name)` as `owner` resolves it: its component's
+ * `directives`, then the app's. The compiler declares a scope's custom
+ * directive with it (`const vPaint = owner_directive(owner, 'paint')`),
+ * which vue-jsx-vapor applies in place of resolving `v-paint` against the
+ * scope. Vue resolves against the rendering instance first, as Vapor does
+ * for a dynamic component's name. Where Vue doesn't export that setter (its
+ * CommonJS build, which a server renders with, where `scope_content` runs
+ * the branch in its component's setup) or there's no owner, it's a plain
+ * `resolveDirective`.
+ *
+ * @param {ComponentInternalInstance | null} owner
+ * @param {string} name
+ * @returns {Directive | undefined}
+ */
+export function owner_directive(owner, name) {
+	const set = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue))
+		.setCurrentRenderingInstance;
+	if (!owner || !set) return resolveDirective(name);
+	const previous = set(owner);
+	try {
+		return resolveDirective(name);
+	} finally {
+		set(previous);
+	}
 }
