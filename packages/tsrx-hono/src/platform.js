@@ -129,7 +129,9 @@ function create_hono_platform(mode) {
 		name: is_dom ? 'Hono JSX DOM' : 'Hono JSX',
 		imports: {
 			fragment: jsx_source,
-			suspense: jsx_source,
+			// The server `Suspense` keeps the children's promises handled when
+			// the fallback fails (see `src/suspense.js`).
+			suspense: is_dom ? HONO_DOM_SOURCE : '@tsrx/hono/suspense',
 			dynamic: '@tsrx/hono/dynamic',
 			dynamicFactory: {},
 			errorBoundary: is_dom ? '@tsrx/hono/dom/error-boundary' : '@tsrx/hono/error-boundary',
