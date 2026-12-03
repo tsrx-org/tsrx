@@ -7404,14 +7404,14 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 					</p>
 					<section>
 						@if (props.on) {
-							const label = 'tag';
-							<{props.tag} title={label}>{'dynamic'}</{props.tag}>
-						}
-						@if (props.on) {
 							<>
 								<b>{'first'}</b>
 								<b>{'second'}</b>
 							</>
+						}
+						@if (props.on) {
+							const label = 'tag';
+							<{props.tag} title={label}>{'dynamic'}</{props.tag}>
 						}
 						{props.name}
 					</section>
@@ -7437,20 +7437,22 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			})} />`),
 		);
 		expect(flat(code)).toContain(
-			flat(`<section><__TsrxFragmentScope v-if={props.on} __content={_$_scope_content(() => {
+			flat(`<section><__TsrxFragmentScope v-if={props.on} __content={_$_scope_content(() => <><b>{'first'}</b><b>{'second'}</b></>)} /><__TsrxFragmentScope v-if={props.on} __content={_$_scope_content(() => {
 				const label = 'tag';
 				return <>{(() => {
 					const TsrxDynamic_1 = props.tag;
 					return <TsrxDynamic_1 title={label}>{'dynamic'}</TsrxDynamic_1>;
 				})()}</>;
-			})} /><__TsrxFragmentScope v-if={props.on} __content={_$_scope_content(() => <><b>{'first'}</b><b>{'second'}</b></>)} />{props.name}</section>`),
+			})} />{props.name}</section>`),
 		);
 		expect(code).not.toContain('TsrxScope as __TsrxScope');
 	});
 
 	it('keeps the shared lowering for a fragment branch that a scope would render differently', () => {
 		const { code } = compile(
-			`export function App(props: { on: boolean; name: string }) @{
+			`import { inject } from 'vue';
+			const Local = 'Local';
+			export function App(props: { on: boolean; name: string }) @{
 				const fieldName = 'field';
 				<>
 					<div>
@@ -7485,6 +7487,49 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 					<div>
 						@if (props.on) {
 							<>
+								<input ref={(el, refs) => void (refs.field = el)} />
+								<Local />
+							</>
+						}
+						{props.name}
+					</div>
+					<div>
+						@if (props.on) {
+							const value = inject('key', 'fallback');
+							<>
+								<b>{value}</b>
+								<i />
+							</>
+						}
+						{props.name}
+					</div>
+					<div>
+						@if (props.on) {
+							<>
+								<b>{'beside a boundary'}</b>
+								<i />
+							</>
+						}
+						@try {
+							<i>{'body'}</i>
+						} @catch (error) {
+							<b>{'caught'}</b>
+						}
+					</div>
+					<div>
+						@if (props.on) {
+							<>
+								<b>{'several'}</b>
+								<i />
+							</>
+						} @else {
+							<>{props.name}</>
+						}
+						{props.name}
+					</div>
+					<div>
+						@if (props.on) {
+							<>
 								<b>{'alone'}</b>
 								<i />
 							</>
@@ -7507,9 +7552,36 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 
 		// vue-jsx-vapor renders a fragment's own expression child with
 		// `createNodes`, which doesn't take the server's nodes; a `ref` that may
-		// be a string, a custom directive and a `<slot>` resolve against the
-		// component rendering them. Alone, or beside an element, the `@if` is a
-		// `createIf` of its own, which already keeps its branch.
+		// be a string, a callback ref's second argument (the instance's refs),
+		// a component tag that holds a string, a custom directive and a
+		// `<slot>` resolve against the component rendering them, and so do
+		// `inject` and `provide`. When one branch can't take `v-if`, the other
+		// stays in the choice too. Alone, or beside an element or a `@try`'s
+		// boundary, the `@if` is a `createIf` of its own, which already keeps
+		// its branch.
+		expect(code).not.toContain('__TsrxFragmentScope');
+	});
+
+	it('keeps the shared lowering for a fragment branch in a module that hooks onErrorCaptured', () => {
+		const { code } = compile(
+			`import { onErrorCaptured } from 'vue';
+			export function App(props: { on: boolean; name: string }) @{
+				onErrorCaptured(() => false);
+				<div>
+					@if (props.on) {
+						<>
+							<b>{'several'}</b>
+							<i />
+						</>
+					}
+					{props.name}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// What the branch throws would reach the component's own hook as a
+		// child's error, where Vue skips that hook for the component's own.
 		expect(code).not.toContain('__TsrxFragmentScope');
 	});
 });
