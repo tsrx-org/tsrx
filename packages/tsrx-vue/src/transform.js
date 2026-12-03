@@ -4627,19 +4627,20 @@ const BOUNDARY_NAMES = new Set([
  * at its start (`const _$_owner = scope_owner();`): the component, also for
  * a branch in slot content (vue-jsx-vapor resolves slot content's directives
  * with its author too), or the function a render prop's caller runs. Past
- * the functions that render in place (`renders_in_place`). The function that
- * holds the directive's JSX in the branch (the scope's content, or an IIFE or
- * a row in it) then declares `const vPaint = owner_directive(_$_owner,
- * 'paint');` before its statement that holds that JSX: where vue-jsx-vapor
- * resolved it, after the statements before it, but with the owner.
+ * the functions that render in place (`renders_in_place`). In the branch,
+ * the function that holds the directive's JSX (the scope's content, or an
+ * IIFE or a row in it) declares `let vPaint;`, and the JSX becomes
+ * `(vPaint = owner_directive(_$_owner, 'paint'), <jsx />)`: it resolves
+ * where and when vue-jsx-vapor resolved it, each time that JSX renders, but
+ * with the owner.
  *
- * A declaration reaches every function below it, so it's left out, and the
+ * The binding reaches every function below it, so it's left out, and the
  * directive resolves in the branch as before, when it would reach a use of
  * the binding in a function that may render apart (a component or helper
- * declared in the branch, a render prop another component calls), or of
- * another directive name with the same binding (`v-foo-bar` beside
- * `v-fooBar`), or when the module already uses the name (an authored
- * `vPaint` still wins, and nothing is shadowed).
+ * declared in the branch, a render prop another component calls, a class
+ * member), in a parameter's default, or of another directive name with the
+ * same binding (`v-foo-bar` beside `v-fooBar`), or when the module already
+ * uses the name (an authored `vPaint` still wins, and nothing is shadowed).
  *
  * @param {AST.Program} program
  * @param {TransformContext} transform_context
@@ -4650,10 +4651,12 @@ function resolve_scope_directives(program, transform_context) {
 	/** @type {Set<string>} */
 	const used = new Set();
 	/**
-	 * Each directive use in a scope: the functions around it, outermost first,
-	 * and the statement of the innermost one that holds it.
+	 * Each directive use in a scope: the functions (and class bodies) around
+	 * it, outermost first; the outermost JSX it is in inside the innermost of
+	 * them, with that JSX's parent; and whether it sits outside that
+	 * function's body (in a parameter).
 	 *
-	 * @type {{ binding: string, directive: string, chain: FunctionLink[], statement: AST.Node | null }[]}
+	 * @type {{ binding: string, directive: string, chain: FunctionLink[], root: AST.Node, parent: AST.Node, outside: boolean }[]}
 	 */
 	const uses = [];
 	walk(/** @type {AST.Node} */ (program), null, {
@@ -4672,10 +4675,18 @@ function resolve_scope_directives(program, transform_context) {
 				const chain = function_chain(path);
 				if (chain.some((link) => link.scope)) {
 					const innermost = chain[chain.length - 1].fn;
-					const at = path.indexOf(/** @type {AST.Node} */ (innermost.body));
-					const statement =
-						at !== -1 && innermost.body.type === 'BlockStatement' ? path[at + 1] : null;
-					uses.push({ binding, directive, chain, statement: statement ?? null });
+					const at = path.indexOf(innermost);
+					const root_at = path.findIndex(
+						(node, index) => index > at && node.type.startsWith('JSX'),
+					);
+					uses.push({
+						binding,
+						directive,
+						chain,
+						root: path[root_at],
+						parent: path[root_at - 1],
+						outside: path[at + 1] !== /** @type {AST.Function} */ (innermost).body,
+					});
 				}
 			}
 			next();
@@ -4688,69 +4699,89 @@ function resolve_scope_directives(program, transform_context) {
 		used.add(name);
 		return name;
 	};
-	/** @type {Map<AST.Function, Map<string, { directive: string, statements: Set<AST.Node | null>, owner: AST.Function }>>} */
+	/**
+	 * For each function that holds a directive's JSX in a scope: per binding,
+	 * the directive, the owner, and the JSX to resolve it at.
+	 *
+	 * @type {Map<AST.Function, Map<string, { directive: string, owner: AST.Function, roots: Map<AST.Node, AST.Node> }>>}
+	 */
 	const blocks = new Map();
 	for (const use of uses) {
 		const last = use.chain.length - 1;
 		const block = use.chain[last];
-		if (!block.in_place || used.has(use.binding)) continue;
+		if (!block.in_place || use.outside || used.has(use.binding)) continue;
 		const owner = owner_of(use.chain, last);
 		if (!owner) continue;
-		let bindings = blocks.get(block.fn);
-		if (!bindings) blocks.set(block.fn, (bindings = new Map()));
-		const seen = bindings.get(use.binding);
-		if (seen) seen.statements.add(use.statement);
-		else {
-			bindings.set(use.binding, {
-				directive: use.directive,
-				statements: new Set([use.statement]),
-				owner,
-			});
+		const fn = /** @type {AST.Function} */ (block.fn);
+		let bindings = blocks.get(fn);
+		if (!bindings) blocks.set(fn, (bindings = new Map()));
+		let entry = bindings.get(use.binding);
+		if (!entry) {
+			entry = { directive: use.directive, owner, roots: new Map() };
+			bindings.set(use.binding, entry);
 		}
+		entry.roots.set(use.root, use.parent);
 	}
 	/** @type {Map<AST.Function, string>} */
 	const owners = new Map();
 	/** @type {{ owner: string, directive: string } | undefined} */
 	let locals;
 	for (const [fn, bindings] of blocks) {
-		/** @type {[string, { directive: string, statements: Set<AST.Node | null>, owner: AST.Function }][]} */
+		/** @type {Map<AST.Node, { parent: AST.Node, assignments: AST.Expression[] }>} */
+		const roots = new Map();
+		/** @type {string[]} */
 		const declared = [];
-		for (const entry of bindings) {
-			const [binding, { directive }] = entry;
-			// Every use the declaration reaches: the same directive, and none
-			// in a function that may render apart.
-			const reached = uses.filter(
-				(use) => use.binding === binding && use.chain.some((link) => link.fn === fn),
-			);
-			const safe = reached.every((use) => {
+		for (const [binding, { directive, owner, roots: binding_roots }] of bindings) {
+			// Every use the binding reaches: the same directive, in this
+			// function's body or in functions that render in place in it.
+			const safe = uses.every((use) => {
 				const from = use.chain.findIndex((link) => link.fn === fn);
-				return use.directive === directive && use.chain.slice(from).every((link) => link.in_place);
+				if (use.binding !== binding || from === -1) return true;
+				return (
+					use.directive === directive &&
+					!use.outside &&
+					use.chain.slice(from).every((link) => link.in_place)
+				);
 			});
-			if (safe) declared.push(entry);
-		}
-		if (!declared.length) continue;
-		locals ??= {
-			owner: unique(SCOPE_OWNER_INTERNAL_NAME),
-			directive: unique(OWNER_DIRECTIVE_INTERNAL_NAME),
-		};
-		const directive_local = locals.directive;
-		/** @type {Map<AST.Node | null, AST.Statement[]>} */
-		const before = new Map();
-		for (const [binding, { directive, statements, owner }] of declared) {
+			if (!safe) continue;
+			locals ??= {
+				owner: unique(SCOPE_OWNER_INTERNAL_NAME),
+				directive: unique(OWNER_DIRECTIVE_INTERNAL_NAME),
+			};
 			let owner_name = owners.get(owner);
 			if (!owner_name) {
 				owner_name = unique(OWNER_INTERNAL_NAME);
 				owners.set(owner, owner_name);
-				insert_before(owner, null, [b.const(b.id(owner_name), b.call(locals.owner))]);
+				insert_start(owner, b.const(b.id(owner_name), b.call(locals.owner)));
 			}
-			const statement = first_statement(fn, statements);
-			let list = before.get(statement);
-			if (!list) before.set(statement, (list = []));
-			list.push(
-				b.const(b.id(binding), b.call(directive_local, b.id(owner_name), b.literal(directive))),
+			declared.push(binding);
+			for (const [root, parent] of binding_roots) {
+				let at = roots.get(root);
+				if (!at) roots.set(root, (at = { parent, assignments: [] }));
+				at.assignments.push(
+					b.assignment(
+						'=',
+						b.id(binding),
+						b.call(locals.directive, b.id(owner_name), b.literal(directive)),
+					),
+				);
+			}
+		}
+		if (!declared.length) continue;
+		for (const [root, { parent, assignments }] of roots) {
+			replace_child(
+				parent,
+				root,
+				b.sequence([...assignments, /** @type {AST.Expression} */ (root)]),
 			);
 		}
-		for (const [statement, declarations] of before) insert_before(fn, statement, declarations);
+		insert_start(
+			fn,
+			b.declaration(
+				'let',
+				declared.map((binding) => b.declarator(binding)),
+			),
+		);
 	}
 	if (locals) {
 		const source = /** @type {VuePlatform} */ (transform_context.platform).imports.scope;
@@ -4761,13 +4792,15 @@ function resolve_scope_directives(program, transform_context) {
 }
 
 /**
- * @typedef {{ fn: AST.Function, in_place: boolean, scope: boolean }} FunctionLink
- * A function around a node: whether it renders in place (`renders_in_place`)
- * and whether it is a scope's content.
+ * @typedef {{ fn: AST.Function | AST.Node, in_place: boolean, scope: boolean }} FunctionLink
+ * A function around a node, or a class body, whose members run apart:
+ * whether it renders in place (`renders_in_place`) and whether it is a
+ * scope's content.
  */
 
 /**
- * The functions around the node at the end of `path`, outermost first.
+ * The functions and class bodies around the node at the end of `path`,
+ * outermost first.
  *
  * @param {AST.Node[]} path
  * @returns {FunctionLink[]}
@@ -4776,10 +4809,15 @@ function function_chain(path) {
 	/** @type {FunctionLink[]} */
 	const chain = [];
 	for (let index = 0; index < path.length; index += 1) {
-		if (!is_function(path[index])) continue;
+		const node = path[index];
+		if (node.type === 'ClassBody') {
+			chain.push({ fn: node, in_place: false, scope: false });
+			continue;
+		}
+		if (!is_function(node)) continue;
 		const placement = renders_in_place(path, index);
 		chain.push({
-			fn: /** @type {AST.Function} */ (path[index]),
+			fn: /** @type {AST.Function} */ (node),
 			in_place: placement !== null,
 			scope: placement === 'scope',
 		});
@@ -4791,8 +4829,8 @@ function function_chain(path) {
  * The function whose start keeps the instance the scope around
  * `chain[index]` resolves its directives with: the innermost function outside
  * that scope's content that doesn't render in place. Null at a module's top
- * level, and where a function between `chain[index]` and the scope may render
- * apart: the JSX there isn't the scope's.
+ * level, in a class body, and where something between `chain[index]` and the
+ * scope may render apart: the JSX there isn't the scope's.
  *
  * @param {FunctionLink[]} chain
  * @param {number} index
@@ -4801,12 +4839,13 @@ function function_chain(path) {
 function owner_of(chain, index) {
 	let at = index;
 	for (; at >= 0 && !chain[at].scope; at -= 1) {
-		// Rendered apart from the scope: the use isn't the scope's.
 		if (!chain[at].in_place) return null;
 	}
 	if (at < 0) return null;
 	for (at -= 1; at >= 0; at -= 1) {
-		if (!chain[at].in_place) return chain[at].fn;
+		if (!chain[at].in_place) {
+			return is_function(chain[at].fn) ? /** @type {AST.Function} */ (chain[at].fn) : null;
+		}
 	}
 	return null;
 }
@@ -4859,36 +4898,46 @@ function renders_in_place(path, index) {
 }
 
 /**
- * The first of `fn`'s statements in `statements`, or null for an expression
- * body.
+ * Puts `statement` at the start of `fn`'s body. An expression body becomes
+ * a block that returns it.
  *
  * @param {AST.Function} fn
- * @param {Set<AST.Node | null>} statements
- * @returns {AST.Node | null}
- */
-function first_statement(fn, statements) {
-	if (fn.body.type !== 'BlockStatement') return null;
-	return fn.body.body.find((statement) => statements.has(statement)) ?? null;
-}
-
-/**
- * Puts `statements` in `fn`'s body before `statement`, or at the start when
- * it is null. An expression body becomes a block that returns it.
- *
- * @param {AST.Function} fn
- * @param {AST.Node | null} statement
- * @param {AST.Statement[]} statements
+ * @param {AST.Statement} statement
  * @returns {void}
  */
-function insert_before(fn, statement, statements) {
+function insert_start(fn, statement) {
 	if (fn.body.type !== 'BlockStatement') {
-		fn.body = b.block([...statements, b.return(/** @type {AST.Expression} */ (fn.body))]);
+		fn.body = b.block([statement, b.return(/** @type {AST.Expression} */ (fn.body))]);
 		/** @type {{ expression?: boolean }} */ (fn).expression = false;
 		return;
 	}
-	const body = fn.body.body;
-	const index = statement ? body.indexOf(/** @type {AST.Statement} */ (statement)) : 0;
-	body.splice(index === -1 ? 0 : index, 0, ...statements);
+	fn.body.body.unshift(statement);
+}
+
+/**
+ * Puts `replacement` where `child` is in `parent`.
+ *
+ * @param {AST.Node} parent
+ * @param {AST.Node} child
+ * @param {AST.Node} replacement
+ * @returns {void}
+ */
+function replace_child(parent, child, replacement) {
+	const record = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (parent));
+	for (const key of Object.keys(record)) {
+		const value = record[key];
+		if (value === child) {
+			record[key] = replacement;
+			return;
+		}
+		if (Array.isArray(value)) {
+			const index = value.indexOf(child);
+			if (index !== -1) {
+				value[index] = replacement;
+				return;
+			}
+		}
+	}
 }
 
 /**

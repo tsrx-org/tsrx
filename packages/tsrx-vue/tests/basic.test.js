@@ -7231,18 +7231,21 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 				const _$_owner = _$_scope_owner();
 				return <Wrap>`),
 		);
-		// Only the scope whose own JSX uses them: the outer one, which may
-		// show while the inner one doesn't, resolves nothing.
+		// Only the scope whose own JSX uses them, where that JSX renders: the
+		// outer one, which may show while the inner one doesn't, resolves
+		// nothing.
 		expect(flat(code)).toContain(
 			flat(`register();
 				const label = 'x';
 				return <section title={label}>`),
 		);
 		expect(flat(code)).toContain(
-			flat(`const inner = 'y';
-				const vPaint = _$_owner_directive(_$_owner, 'paint');
-				const vMyDir = _$_owner_directive(_$_owner, 'my-dir');
-				return <p title={inner}>`),
+			flat(`let vPaint, vMyDir;
+				const inner = 'y';
+				return (
+					vPaint = _$_owner_directive(_$_owner, 'paint'),
+					vMyDir = _$_owner_directive(_$_owner, 'my-dir'),
+					<p title={inner}>`),
 		);
 		expect(code).not.toContain("'show'");
 		expect(code).not.toContain("'on'");
@@ -7283,11 +7286,10 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		);
 
 		expect(flat(code)).toContain(
-			flat(`const vFirst = _$_owner_directive(_$_owner, 'first');
-				const a = <b v-first />;
+			flat(`let vFirst, vSecond;
+				const a = (vFirst = _$_owner_directive(_$_owner, 'first'), <b v-first />);
 				register();
-				const vSecond = _$_owner_directive(_$_owner, 'second');
-				const b = <i v-second />;`),
+				const b = (vSecond = _$_owner_directive(_$_owner, 'second'), <i v-second />);`),
 		);
 		// A render prop renders when its caller calls it: its scope resolves
 		// with what is current then, as its JSX does without the scope.
@@ -7296,7 +7298,54 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 				const _$_owner_1 = _$_scope_owner();
 				return <p>`),
 		);
-		expect(code).toContain("const vThird = _$_owner_directive(_$_owner_1, 'third');");
+		expect(code).toContain("vThird = _$_owner_directive(_$_owner_1, 'third'),");
+	});
+
+	it('resolves a scoped directive only when and where its JSX renders', () => {
+		const { code } = compile(
+			`import { register } from './register';
+			export function App(props: { on: boolean; shown: boolean }) @{
+				<div>
+					@if (props.on) {
+						const late = (register(), <i v-late />);
+						const maybe = props.shown && <u v-maybe />;
+						<section>
+							{late}
+							{maybe}
+						</section>
+					}
+					@if (props.on) {
+						const x = ((n = <i v-param />) => n)();
+						class View {
+							node = <b v-member />;
+						}
+						<p>
+							{x}
+							{new View().node}
+							<s v-param />
+							<s v-member />
+						</p>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// After what comes before it in the expression, and only if it renders.
+		expect(flat(code)).toContain(
+			flat(
+				`const late = (register(), (vLate = _$_owner_directive(_$_owner, 'late'), <i v-late />));`,
+			),
+		);
+		expect(flat(code)).toContain(
+			flat(
+				`const maybe = props.shown && (vMaybe = _$_owner_directive(_$_owner, 'maybe'), <u v-maybe />);`,
+			),
+		);
+		// A parameter's default and a class member can't see the binding at the
+		// right moment: those directives resolve as before.
+		expect(code).not.toContain("'param'");
+		expect(code).not.toContain("'member'");
 	});
 
 	it('leaves a directive whose binding would reach something else', () => {
@@ -7331,9 +7380,9 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		// and \`v-held\`, which a function that renders apart uses too.
 		// \`v-a--b\` is \`vAB\`. \`v-foo-bar\` and \`v-fooBar\` share \`vFooBar\` but
 		// sit in different scopes, so each resolves its own.
-		expect(code).toContain("const vAB = _$_owner_directive(_$_owner, 'a--b');");
-		expect(code).toContain("const vFooBar = _$_owner_directive(_$_owner, 'foo-bar');");
-		expect(code).toContain("const vFooBar = _$_owner_directive(_$_owner, 'fooBar');");
+		expect(code).toContain("vAB = _$_owner_directive(_$_owner, 'a--b'),");
+		expect(code).toContain("vFooBar = _$_owner_directive(_$_owner, 'foo-bar'),");
+		expect(code).toContain("vFooBar = _$_owner_directive(_$_owner, 'fooBar'),");
 		expect(code.match(/_\$_owner_directive\(_/g)).toHaveLength(3);
 	});
 
