@@ -51,6 +51,9 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * @property {Array<[number, number]>} dropped for each render that stopped
  * the content it dropped, the uids its components took: what their unmount
  * hooks throw, which Vue runs after the render, is a teardown error
+ * @property {{ from: number, to: number, scope: EffectScope } | null} stopping
+ * the content the boundary dropped and will stop, while its scope is
+ * active, and the uids its components took as it rendered
  * @property {boolean} unmounting whether the boundary's teardown has begun
  * @property {unknown} dropped_by the boundary whose render removed this one,
  * as its teardown began: the one around it showing other content, such as
@@ -965,10 +968,11 @@ function drop_content(instance, state, scope, from, setups) {
 		return !!suspense?.pendingBranch && !suspense.isUnmounted;
 	};
 	if (pending()) return;
+	state.stopping = { from, to: /** @type {() => number} */ (vapor.nextUid)(), scope };
 	/** @type {Set<AsyncInstance>} */
 	const awaited = new Set();
 	const stop = () => {
-		if (!scope.active || pending()) return;
+		if (!scope.active || pending() || stopped_with_outer(instance)) return;
 		const settling = setups.filter(
 			(component) =>
 				!awaited.has(component) &&
@@ -1000,6 +1004,33 @@ function drop_content(instance, state, scope, from, setups) {
 		}
 	};
 	nextTick(stop);
+}
+
+/**
+ * Whether a boundary around `instance` dropped content that `instance` is
+ * part of, and will stop it: stopping that stops this one's too. Stopping
+ * this one's first would hand what that throws to the one around it as an
+ * error of its own, which it would show in place of the error it caught.
+ *
+ * @param {ComponentInternalInstance} instance
+ * @returns {boolean}
+ */
+function stopped_with_outer(instance) {
+	/** @type {InstanceLink & { uid?: number }} */
+	let child = /** @type {InstanceLink} */ (/** @type {unknown} */ (instance));
+	for (let current = child.parent; current; child = current, current = current.parent) {
+		const outer = /** @type {ComponentInternalInstance} */ (/** @type {unknown} */ (current));
+		const stopping = boundary_states.get(outer)?.stopping;
+		const uid = child.uid;
+		if (
+			stopping?.scope.active &&
+			typeof uid === 'number' &&
+			uid > stopping.from &&
+			uid < stopping.to
+		)
+			return true;
+	}
+	return false;
 }
 
 /**
@@ -1184,6 +1215,7 @@ function create_boundary_state() {
 		removes_for_catch: false,
 		rendered_from: null,
 		dropped: [],
+		stopping: null,
 		unmounting: false,
 		dropped_by: null,
 		epoch: 0,

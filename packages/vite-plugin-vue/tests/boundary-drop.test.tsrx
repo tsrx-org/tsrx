@@ -2,6 +2,7 @@ import {
 	createVaporApp,
 	defineComponent,
 	h,
+	onBeforeUnmount,
 	onDeactivated,
 	onMounted,
 	onUnmounted,
@@ -458,6 +459,36 @@ function ResolvedSuspenseDrop() @{
 	}
 }
 
+function ThrowsBeforeUnmount() @{
+	onBeforeUnmount(() => {
+		throw new Error('before unmount');
+	});
+	<i />
+}
+
+// Both bodies are dropped in one render. The outer one stops the inner one
+// with its own: what that throws goes on past both, and the outer @catch
+// keeps the error it caught.
+function BothDropped() @{
+	<div>
+		@try {
+			<section>
+				@try {
+					<p>
+						<ThrowsBeforeUnmount />
+						<span>{fail('inner body')}</span>
+					</p>
+				} @catch (err) {
+					<b class="inner">{String(err)}</b>
+				}
+				<span>{fail('outer body')}</span>
+			</section>
+		} @catch (err) {
+			<b class="outer">{String(err)}</b>
+		}
+	</div>
+}
+
 const ready = ref(false);
 
 // The dropped body's own watcher releases the component the Suspense waits for.
@@ -632,6 +663,13 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		expect(container.querySelector('.outer')?.textContent).toBe('Error: cleanup');
 		expect(container.querySelector('.inner')).toBeNull();
 		expect(handled).toEqual([]);
+	});
+
+	it('stops a dropped body inside another dropped body with the outer one', async () => {
+		start(BothDropped);
+		await flush();
+		expect(container.querySelector('.outer')?.textContent).toBe('Error: outer body');
+		expect(handled).toEqual(['Error: before unmount']);
 	});
 
 	it('passes on what a VDOM component of the dropped body throws as it unmounts', async () => {
