@@ -7406,9 +7406,10 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 						}
 						const Pick = props.on ? () => <s v-pick /> : () => null;
 						<section title={label}>
-							<i v-paint v-foo-bar v-mark v-a--b v-pick v-held />
+							<i v-paint v-foo-bar v-mark v-a--b v-pick v-held v-slot-held v-xY />
 							<Child />
 							<Wrap render={() => <q v-held />} />
+							<Wrap><p>{props.on && <em v-slot-held />}</p></Wrap>
 						</section>
 					}
 					@if (props.on) {
@@ -7422,7 +7423,9 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		);
 
 		// Left alone: \`v-paint\` (an authored \`vPaint\`), and \`v-mark\`, \`v-pick\`
-		// and \`v-held\`, which a function that renders apart uses too.
+		// and \`v-held\`, which a function that renders apart uses too, and
+		// \`v-slot-held\`, which an expression in \`Wrap\`'s slot uses too, and
+		// \`v-xY\`, which vue-jsx-vapor applies as \`xY\` without resolving it.
 		// \`v-a--b\` is \`vAB\`. \`v-foo-bar\` and \`v-fooBar\` share \`vFooBar\` but
 		// sit in different scopes, so each resolves its own.
 		expect(code).toContain("vAB = _$_owner_directive(_$_owner, 'a--b'),");

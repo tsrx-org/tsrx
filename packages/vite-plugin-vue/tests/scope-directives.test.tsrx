@@ -183,6 +183,26 @@ function RenderPropBranch() @{
 
 Object.assign(RenderPropBranch, { directives: { paint } });
 
+// JSX in an expression in a component's children renders in that
+// component's slot, which resolves it with that component, as on main.
+function Holder(props: { children?: unknown }) @{
+	<div class="holder">{props.children}</div>
+}
+
+Object.assign(Holder, { directives: { paint: childPaint } });
+
+function SlotExpressionBranch() @{
+	<div class="scope-directive-slot-expression">
+		@if (on.value) {
+			const label = 'slot-expression';
+			<section title={label}>
+				<Holder>{<b v-paint />}</Holder>
+			</section>
+		}
+		{'tail'}
+	</div>
+}
+
 // A directive the branch's own statements register with the app.
 let current_app: { directive(name: string, directive: unknown): unknown } | null = null;
 const late = (el: HTMLElement) => {
@@ -358,6 +378,17 @@ describe('tsrx-vue a branch rendered through TsrxScope', () => {
 		app.mount(container);
 		await nextTick();
 		expect(container.querySelector('.caller q')?.textContent).toBe('child');
+		expect(errors).toEqual([]);
+		app.unmount();
+	});
+
+	it("leaves JSX in a component's slot expression to that component", async () => {
+		const app = createVaporApp(SlotExpressionBranch);
+		const { warnings, errors } = track(app);
+		app.mount(container);
+		await nextTick();
+		expect(container.querySelector('.holder b')?.textContent).toBe('child');
+		expect(warnings).toEqual([]);
 		expect(errors).toEqual([]);
 		app.unmount();
 	});

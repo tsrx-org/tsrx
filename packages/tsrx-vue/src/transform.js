@@ -5015,13 +5015,28 @@ function resolve_scope_directives(program, transform_context) {
 					let root_at = path.length - 1;
 					while (root_at > at && !is_jsx_node(path[root_at])) root_at -= 1;
 					while (root_at - 1 > at && is_jsx_node(path[root_at - 1])) root_at -= 1;
+					// JSX in an expression or a row in a component's children, inside
+					// the scope, renders in that component's slot, where
+					// vue-jsx-vapor resolves it with the slot's component: left out,
+					// as a render prop is.
+					const scope_at = path.lastIndexOf(
+						/** @type {AST.Node} */ (chain.findLast((link) => link.scope)?.fn),
+					);
+					const in_slot = path
+						.slice(scope_at + 1, root_at)
+						.some(
+							(node, index, between) =>
+								is_slot_component(node) &&
+								(between[index + 1] ?? path[root_at]) !==
+									/** @type {AST.TSRXJSXElement} */ (node).openingElement,
+						);
 					uses.push({
 						binding,
 						directive,
 						chain,
 						root: path[root_at],
 						parent: path[root_at - 1],
-						outside: path[at + 1] !== /** @type {AST.Function} */ (innermost).body,
+						outside: in_slot || path[at + 1] !== /** @type {AST.Function} */ (innermost).body,
 					});
 				}
 			}
@@ -5243,9 +5258,9 @@ function renders_in_place(path, index) {
 
 /**
  * Whether the module already uses the binding vue-jsx-vapor would apply for
- * a directive, or the directive's own name where vue-jsx-vapor may apply that
- * instead (`PAINT` for `v-PAINT`: a name with a capital letter after its
- * first).
+ * a directive, or vue-jsx-vapor applies the directive's own name instead of
+ * resolving it (`PAINT` for `v-PAINT`: a name with a capital letter after its
+ * first), declared here or not.
  *
  * @param {Set<string>} used
  * @param {string} binding
@@ -5253,7 +5268,7 @@ function renders_in_place(path, index) {
  * @returns {boolean}
  */
 function taken(used, binding, directive) {
-	return used.has(binding) || (/^.[A-Z]/.test(directive) && used.has(directive));
+	return used.has(binding) || /^.[A-Z]/.test(directive);
 }
 
 /**
@@ -5365,6 +5380,24 @@ function is_function(node) {
 		node.type === 'FunctionExpression' ||
 		node.type === 'ArrowFunctionExpression' ||
 		node.type === 'FunctionDeclaration'
+	);
+}
+
+/**
+ * Whether `node` is a component element whose children vue-jsx-vapor
+ * renders as a slot: any tag but a lower-case one and the compiler's own
+ * `VaporFor`, scopes and boundaries.
+ *
+ * @param {AST.Node} node
+ * @returns {boolean}
+ */
+function is_slot_component(node) {
+	if (node.type !== 'JSXElement') return false;
+	const tag = /** @type {AST.TSRXJSXElement} */ (node).openingElement.name;
+	if (tag.type === 'JSXMemberExpression') return true;
+	if (tag.type !== 'JSXIdentifier' || /^[a-z]/.test(tag.name)) return false;
+	return (
+		tag.name !== VAPOR_FOR_INTERNAL_NAME && !is_scope_element(node) && !BOUNDARY_NAMES.has(tag.name)
 	);
 }
 
