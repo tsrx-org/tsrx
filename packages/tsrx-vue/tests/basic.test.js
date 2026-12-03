@@ -5592,7 +5592,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		// time it mounts; \`v-if\` / \`v-else-if\` / \`v-else\` take it.
 		expect(errors).toEqual([]);
 		expect(code).toContain(
-			"import { TsrxScope as __TsrxScope, scope_content as _$_scope_content } from '@tsrx/vue/error-boundary';",
+			"import { TsrxScope as __TsrxScope, scope_content as _$_scope_content } from '@tsrx/vue/scope';",
 		);
 		expect(flat(code)).toContain(
 			flat(`<__TsrxScope v-if={props.on} __content={_$_scope_content(() => {
@@ -5627,7 +5627,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 
 		const direct = compile(source, 'App.tsrx', { runtimeImports: 'direct' }).code;
 		expect(direct).toContain(
-			"import { TsrxScope as __TsrxScope, scope_content as _$_scope_content } from '@tsrx/vue-runtime/error-boundary';",
+			"import { TsrxScope as __TsrxScope, scope_content as _$_scope_content } from '@tsrx/vue-runtime/scope';",
 		);
 		expect(compile_to_volar_mappings(source, 'App.tsrx').code).not.toContain('TsrxScope');
 	});
@@ -7180,7 +7180,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			flat(`import {
 				TsrxFragmentScope as __TsrxFragmentScope,
 				scope_content as _$_scope_content
-			} from '@tsrx/vue/error-boundary';`),
+			} from '@tsrx/vue/scope';`),
 		);
 		// No branch has setup statements.
 		expect(code).not.toContain('TsrxScope as __TsrxScope');

@@ -105,8 +105,8 @@ const DEFINE_VAPOR_COMPONENT = 'defineVaporComponent';
 
 /**
  * @typedef {JsxPlatform & {
- *   imports: { instanceComputed: string },
- *   directRuntimeImports: { instanceComputed: string },
+ *   imports: { instanceComputed: string, scope: string },
+ *   directRuntimeImports: { instanceComputed: string, scope: string },
  * }} VuePlatform
  */
 
@@ -119,7 +119,9 @@ const DEFINE_VAPOR_COMPONENT = 'defineVaporComponent';
  *
  * `instanceComputed` is Vue's own import key: the module of the runtime's
  * `instance_computed`, kept apart from the boundary runtime so an app with a
- * lowered `@switch` and no `@try` doesn't bundle that.
+ * lowered `@switch` and no `@try` doesn't bundle that. `scope` is too: the
+ * module of `TsrxScope`, `TsrxFragmentScope` and `scope_content`, apart from
+ * the boundary runtime for the same reason.
  *
  * @type {VuePlatform}
  */
@@ -135,6 +137,7 @@ const vue_platform = {
 		dynamicFactory: { renderBlock: true },
 		errorBoundary: '@tsrx/vue/error-boundary',
 		instanceComputed: '@tsrx/vue/instance-computed',
+		scope: '@tsrx/vue/scope',
 		mergeRefs: '@tsrx/vue/ref',
 		refProp: '@tsrx/vue/ref',
 		forOfIterableHelper: '@tsrx/vue/runtime/iterable',
@@ -142,6 +145,7 @@ const vue_platform = {
 	directRuntimeImports: {
 		errorBoundary: '@tsrx/vue-runtime/error-boundary',
 		instanceComputed: '@tsrx/vue-runtime/instance-computed',
+		scope: '@tsrx/vue-runtime/scope',
 		mergeRefs: '@tsrx/vue-runtime/ref',
 		refProp: '@tsrx/vue-runtime/ref',
 		forOfIterableHelper: '@tsrx/vue-runtime/iterable',
@@ -7920,31 +7924,18 @@ function inject_vue_imports(program, transform_context) {
 		);
 	}
 
+	const scope_source = /** @type {VuePlatform} */ (transform_context.platform).imports.scope;
+
 	if (transform_context.needs_scope) {
-		ensure_named_import(
-			program,
-			transform_context.platform.imports.errorBoundary,
-			'TsrxScope',
-			SCOPE_INTERNAL_NAME,
-		);
+		ensure_named_import(program, scope_source, 'TsrxScope', SCOPE_INTERNAL_NAME);
 	}
 
 	if (transform_context.needs_fragment_scope) {
-		ensure_named_import(
-			program,
-			transform_context.platform.imports.errorBoundary,
-			'TsrxFragmentScope',
-			FRAGMENT_SCOPE_INTERNAL_NAME,
-		);
+		ensure_named_import(program, scope_source, 'TsrxFragmentScope', FRAGMENT_SCOPE_INTERNAL_NAME);
 	}
 
 	if (transform_context.needs_scope || transform_context.needs_fragment_scope) {
-		ensure_named_import(
-			program,
-			transform_context.platform.imports.errorBoundary,
-			'scope_content',
-			SCOPE_CONTENT_INTERNAL_NAME,
-		);
+		ensure_named_import(program, scope_source, 'scope_content', SCOPE_CONTENT_INTERNAL_NAME);
 	}
 
 	if (transform_context.needs_merge_refs && merge_refs_source) {
