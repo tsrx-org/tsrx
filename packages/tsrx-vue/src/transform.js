@@ -206,8 +206,8 @@ const vue_platform = {
 			ifStatement: render_if_statement,
 			switchStatement: render_switch_statement,
 		},
-		createPendingBoundary(try_content, fallback_content, ctx) {
-			return create_vapor_pending_boundary(try_content, fallback_content, ctx);
+		createPendingBoundary(try_content, fallback_content, ctx, node) {
+			return create_vapor_pending_boundary(try_content, fallback_content, ctx, node);
 		},
 		createErrorFallbackComponent(catch_body_nodes, catch_params, ctx, node) {
 			// Only the runtime `@pending` boundary renders the component (see
@@ -311,12 +311,15 @@ const SCOPE_CONTENT_INTERNAL_NAME = IDENTIFIER_OBFUSCATION_PREFIX + 'scope_conte
  * @param {ESTreeJSX.JSXRenderNode} try_content
  * @param {ESTreeJSX.JSXRenderNode} fallback_content
  * @param {TransformContext} ctx
+ * @param {AST.TryStatement} [node]
  * @returns {AST.TSRXJSXElement}
  */
-function create_vapor_pending_boundary(try_content, fallback_content, ctx) {
+function create_vapor_pending_boundary(try_content, fallback_content, ctx, node) {
 	const body = jsx_child_to_expression(try_content);
+	// With `@catch`, the default slot renders the body through a boundary
+	// instead (`createErrorBoundary`), which replaces this slot.
 	return create_vapor_pending_boundary_from_default_slot(
-		b.arrow([], ctx.typeOnly ? body : with_reactive_choice(body, ctx)),
+		b.arrow([], ctx.typeOnly || node?.handler ? body : with_reactive_choice(body, ctx)),
 		fallback_content,
 		ctx,
 	);
@@ -337,14 +340,18 @@ function create_vapor_pending_boundary(try_content, fallback_content, ctx) {
  * each time it mounts. The `computed` of a `@switch` is declared in the body,
  * after its statements, and lives as long as one render of it.
  *
- * A two-way `@if` whose branches can't take a directive, such as a fragment,
- * is a fragment around the ternary, one `createIf` that hydrates either
- * branch. Anything else keeps the shared lowering, as before: a chain of
- * `@else if` or a `@switch` with such a branch or case (the server renders a
- * later one in a fragment that the inner `createIf` doesn't hydrate), a
- * branch that may render nothing beside one that isn't an element (the
- * client's empty branch doesn't hydrate the server's `<!---->`), a branch
- * that calls an owner function, and a loop.
+ * A two-way `@if` with a branch that is a fragment (`<>`) is a fragment
+ * around the ternary, one `createIf` that hydrates either branch, when the
+ * other branch is a fragment too or an element that could take a directive.
+ * Anything else keeps the shared lowering, as before: a chain of `@else if`
+ * or a `@switch` with such a branch or case (the server renders a later one
+ * in a fragment that the inner `createIf` doesn't hydrate), a branch that may
+ * render nothing beside one that isn't an element (the client's empty branch
+ * doesn't hydrate the server's `<!---->`), an element with a `v-` directive
+ * of its own, a
+ * `<template>` or Vue's `<Fragment>` (`is_fragment_component`), a branch that
+ * calls an owner function, and a loop. With `@catch` the body renders
+ * through a boundary instead.
  *
  * @param {AST.Expression} expression
  * @param {TransformContext} ctx
@@ -398,6 +405,15 @@ function with_reactive_choice(expression, ctx) {
  */
 function reactive_choice(node, declarations, ctx) {
 	if (is_lowered_switch(node)) {
+		const statement = lowered_switch_statement(node);
+		if (
+			statement.cases.some((switch_case) => {
+				const output = switch_case.consequent[0];
+				return output.type === 'ReturnStatement' && is_fragment_component(output.argument);
+			})
+		) {
+			return node;
+		}
 		const elements = switch_directive_elements(node, declarations, ctx);
 		return elements
 			? /** @type {AST.Expression} */ (/** @type {unknown} */ (b.jsx_fragment(elements)))
@@ -415,7 +431,9 @@ function reactive_choice(node, declarations, ctx) {
 	}
 	const needs_scope = ctx.needs_scope;
 	const scoped = scope_statement_branches(node, ctx);
-	const branches = if_directive_branches(scoped, true);
+	const branches = has_fragment_component_branch(scoped)
+		? null
+		: if_directive_branches(scoped, true);
 	if (branches) {
 		const children = branches.branches.map((branch, index) =>
 			with_directive(branch.element, index ? 'v-else-if' : 'v-if', branch.test),
@@ -426,7 +444,9 @@ function reactive_choice(node, declarations, ctx) {
 	if (
 		scoped.type === 'ConditionalExpression' &&
 		[scoped.consequent, scoped.alternate].every(
-			(branch) => branch.type === 'JSXElement' || branch.type === 'JSXFragment',
+			(branch) =>
+				branch.type === 'JSXFragment' ||
+				(!is_fragment_component(branch) && takes_directive(branch, true)),
 		)
 	) {
 		return /** @type {AST.Expression} */ (
@@ -436,6 +456,39 @@ function reactive_choice(node, declarations, ctx) {
 	// The scopes made for the branches go unused.
 	ctx.needs_scope = needs_scope;
 	return node;
+}
+
+/**
+ * Whether `node` is a `<Fragment>` (or `<Vue.Fragment>`) element, which
+ * vue-jsx-vapor renders as its children, flattened into the branch on the
+ * client but in a fragment of their own on the server, which the client's
+ * branch doesn't hydrate: a choice with one keeps the shared lowering.
+ *
+ * @param {AST.Node | null | undefined} node
+ * @returns {boolean}
+ */
+function is_fragment_component(node) {
+	if (node?.type !== 'JSXElement') return false;
+	const name = /** @type {ESTreeJSX.JSXElement} */ (/** @type {unknown} */ (node)).openingElement
+		.name;
+	return (
+		(name.type === 'JSXIdentifier' && name.name === 'Fragment') ||
+		(name.type === 'JSXMemberExpression' && name.property.name === 'Fragment')
+	);
+}
+
+/**
+ * Whether a branch of the choice `node` is a `<Fragment>` element
+ * (`is_fragment_component`).
+ *
+ * @param {AST.Expression} node
+ * @returns {boolean}
+ */
+function has_fragment_component_branch(node) {
+	return node.type === 'ConditionalExpression'
+		? has_fragment_component_branch(node.consequent) ||
+				has_fragment_component_branch(node.alternate)
+		: is_fragment_component(node);
 }
 
 /**
