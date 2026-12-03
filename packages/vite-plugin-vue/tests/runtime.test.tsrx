@@ -2267,6 +2267,39 @@ function NestedChildrenApp() @{
 	</>
 }
 
+const nested_children_shown = ref(true);
+
+function BlockDestructuredChildrenCard(props: { children?: JSX.Element }) @{
+	const kids = 'outer';
+	<section class="block-card">
+		@if (nested_children_shown.value) {
+			const { children: kids = 'none' } = props;
+			<p class="branch">{kids}</p>
+		}
+		@try {
+			const { children: own } = props;
+			<p class="body">{own}</p>
+		} @catch (err) {
+			<p>{String(err)}</p>
+		}
+		<i class="outer">{kids}</i>
+		@if (nested_children_shown.value) {
+			const props = { children: 'mine' };
+			const { children: mine } = props;
+			<i class="mine">{mine}</i>
+		}
+	</section>
+}
+
+function BlockDestructuredChildrenApp() @{
+	<>
+		<BlockDestructuredChildrenCard>
+			<b>{'nested'}</b>
+		</BlockDestructuredChildrenCard>
+		<BlockDestructuredChildrenCard />
+	</>
+}
+
 function ChildrenPropApp() @{
 	<ChildrenCard title="t" children={<p>{'from prop'}</p>} />
 }
@@ -2440,6 +2473,22 @@ describe('tsrx-vue component children', () => {
 
 		await click('.inc');
 		expect(text('.nested')).toBe('child 1');
+	});
+
+	it('renders nested children destructured from props in a branch or a @try body', async () => {
+		nested_children_shown.value = true;
+		await render(BlockDestructuredChildrenApp);
+		expect(texts('.block-card .branch')).toEqual(['nested', 'none']);
+		expect(texts('.block-card .body')).toEqual(['nested', '']);
+		expect(texts('.block-card .outer')).toEqual(['outer', 'outer']);
+		// A `props` of the branch's own is not the component's.
+		expect(texts('.block-card .mine')).toEqual(['mine', 'mine']);
+
+		nested_children_shown.value = false;
+		await flush();
+		nested_children_shown.value = true;
+		await flush();
+		expect(texts('.block-card .branch')).toEqual(['nested', 'none']);
 	});
 
 	it('still renders a children prop passed explicitly', async () => {

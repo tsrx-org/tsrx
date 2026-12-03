@@ -665,6 +665,75 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		expect(code).toContain('<i>{_$_Other_slots.default?.() ?? children}</i>');
 	});
 
+	it('reads children destructured from props in a nested block from the default slot', () => {
+		const { code } = compile(
+			`export function Card(props: any) @{
+				const kids = 'outer';
+				<div>
+					@if (props.open) {
+						const { children: kids = 'none' } = props;
+						type Kids = typeof kids;
+						type Keyed = { [kids in 'x']: kids };
+						<p>{kids}</p>
+					}
+					@if (props.open) {
+						let { children: edited } = props;
+						edited = 'edited';
+						<p>{edited}</p>
+					}
+					@if (props.open) {
+						const props = { children: 'mine' };
+						const { children: mine } = props;
+						<p>{mine}</p>
+					}
+					<i>{kids}</i>
+				</div>
+			}`,
+			'Card.tsrx',
+		);
+
+		expect(code).toContain('<p>{_$_Card_slots.default?.() ?? kids}</p>');
+		expect(code).toContain('type Kids = typeof kids;');
+		expect(code).toContain("type Keyed = {[kids in 'x']: kids};");
+		// A `let` can be assigned, and a block's own `props` isn't the component's.
+		expect(code).toContain('<p>{edited}</p>');
+		expect(code).toContain('<p>{mine}</p>');
+		expect(code).toContain('<i>{kids}</i>');
+	});
+
+	it("leaves a @catch helper's reassigned let of the children as written", () => {
+		const { code } = compile(
+			`export function Card(props: any) @{
+				@try {
+					<b>{'body'}</b>
+				} @pending {
+					<i />
+				} @catch (e) {
+					let { children: kids } = props;
+					kids = 'edited';
+					<p>{kids}</p>
+				}
+			}`,
+			'Card.tsrx',
+		);
+
+		expect(code).toContain('<p>{kids}</p>');
+	});
+
+	it('leaves typeof of a destructured children binding a type', () => {
+		const { code } = compile(
+			`export function Card(props: any) @{
+				const { children: kids } = props;
+				type Kids = typeof kids;
+				<p>{kids}</p>
+			}`,
+			'Card.tsrx',
+		);
+
+		expect(code).toContain('type Kids = typeof kids;');
+		expect(code).toContain('<p>{_$_Card_slots.default?.() ?? kids}</p>');
+	});
+
 	it('leaves children reads alone when props is shadowed', () => {
 		const { code } = compile(
 			`function Card(props) @{
