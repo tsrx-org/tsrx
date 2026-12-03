@@ -46,6 +46,8 @@ export interface JsxTransformContext {
 	needs_fragment: boolean;
 	needs_dynamic_element: boolean;
 	needs_dynamic_factory: boolean;
+	/** The dynamic-tag factory's local name, when the platform gives a `local`. */
+	dynamic_factory_local?: string;
 	needs_for_of_iterable: boolean;
 	needs_for_of_iterable_async: boolean;
 	needs_show: boolean;
@@ -452,11 +454,16 @@ export interface JsxPlatform {
 		 * expression-child IIFE,
 		 * `{(() => { const TsrxDynamic_N = expr; return <TsrxDynamic_N ...>; })()}`,
 		 * relying on the host JSX compiler's reactive render block for
-		 * expression children (Vue Vapor, which never re-runs setup). In
-		 * type-only output, dynamic tags always lower to
+		 * expression children (Vue Vapor, which never re-runs setup). With
+		 * `renderBlock` and `name`/`source`, the factory is called with the
+		 * tag's value, not a thunk, and returns the tag to render:
+		 * `const TsrxDynamic_N = _tsrx_dynamic(expr);` (Vue's `element_tag`).
+		 * `local` names the factory's import in place of `_tsrx_dynamic`, with a
+		 * numeric suffix where the source already uses that name.
+		 * In type-only output, dynamic tags always lower to
 		 * `<TsrxDynamic is={expr}>` imported from `imports.dynamic`.
 		 */
-		dynamicFactory?: { name?: string; source?: string; renderBlock?: boolean };
+		dynamicFactory?: { name?: string; source?: string; renderBlock?: boolean; local?: string };
 		/**
 		 * Module to import `TsrxErrorBoundary` from when an `@try { ... } @catch (...)`
 		 * block appears. Usually `'@tsrx/<platform>/error-boundary'`.
@@ -508,6 +515,7 @@ export interface JsxPlatform {
 	 * runtime imports. Fields omitted here continue using `imports`.
 	 */
 	directRuntimeImports?: {
+		dynamicFactory?: { name?: string; source?: string; renderBlock?: boolean; local?: string };
 		errorBoundary?: string;
 		tryBody?: string;
 		mergeRefs?: string;

@@ -1325,9 +1325,67 @@ export function Card(${params}: any) @{
 			'App.tsrx',
 		);
 
-		expect(code).toContain('const TsrxDynamic_1 = Tag;');
+		expect(code).toContain(
+			"import { element_tag as _$_element_tag } from '@tsrx/vue/element-tag';",
+		);
+		expect(code).toContain('const TsrxDynamic_1 = _$_element_tag(Tag);');
 		expect(code).toContain(`<TsrxDynamic_1 class="host">{'hello'}</TsrxDynamic_1>`);
 		expect(code).not.toContain('@tsrx/vue/dynamic');
+	});
+
+	it('imports element_tag from the runtime package with direct runtime imports', () => {
+		const { code } = compile(
+			`function App() @{
+				const Tag = 'section';
+				<{Tag} class="host">{'hello'}</{Tag}>
+			}`,
+			'App.tsrx',
+			{ runtimeImports: 'direct' },
+		);
+
+		expect(code).toContain(
+			"import { element_tag as _$_element_tag } from '@tsrx/vue-runtime/element-tag';",
+		);
+		expect(code).toContain('const TsrxDynamic_1 = _$_element_tag(Tag);');
+		expect(code).not.toContain('@tsrx/vue/element-tag');
+	});
+
+	it("doesn't take a name an authored binding has for element_tag", () => {
+		const { code } = compile(
+			`const _tsrx_dynamic = 42;
+			function App() @{
+				const element_tag = 'x';
+				<{'section'}>{element_tag + _tsrx_dynamic}</{'section'}>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain("const TsrxDynamic_1 = _$_element_tag('section');");
+		expect(code).toContain('const _tsrx_dynamic = 42;');
+
+		const authored = compile(
+			`function App() @{
+				const _$_element_tag = 42;
+				<{'section'}>{_$_element_tag}</{'section'}>
+			}`,
+			'App.tsrx',
+		).code;
+		expect(authored).toContain(
+			"import { element_tag as _$_element_tag_1 } from '@tsrx/vue/element-tag';",
+		);
+		expect(authored).toContain("const TsrxDynamic_1 = _$_element_tag_1('section');");
+	});
+
+	it('imports element_tag only for a module with a dynamic tag', () => {
+		const { code } = compile(
+			`function App() @{
+				<section class="host">{'hello'}</section>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('element-tag');
+		expect(code).not.toContain('_$_element_tag');
 	});
 
 	it('declares dynamic tag aliases inside the owning control-flow scope', () => {
@@ -1341,7 +1399,7 @@ export function Card(${params}: any) @{
 		);
 
 		const callback_start = code.indexOf('(item) =>');
-		const declaration = code.indexOf('const TsrxDynamic_1 = item.tag;');
+		const declaration = code.indexOf('const TsrxDynamic_1 = _$_element_tag(item.tag);');
 		expect(callback_start).toBeGreaterThan(-1);
 		expect(declaration).toBeGreaterThan(callback_start);
 	});
@@ -7169,10 +7227,10 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		// so the element still follows the tag.
 		expect(flat(code)).toContain(
 			flat(`<__TsrxFragmentScope v-if={props.on} __content={_$_scope_content(() => <>{(() => {
-				const TsrxDynamic_1 = props.tag;
+				const TsrxDynamic_1 = _$_element_tag(props.tag);
 				return <TsrxDynamic_1 class="t">{'dynamic'}</TsrxDynamic_1>;
 			})()}</>)} />{props.name}<i v-if={props.away}>{'away'}</i><__TsrxFragmentScope v-else-if={props.on} __content={_$_scope_content(() => <>{(() => {
-				const TsrxDynamic_2 = props.tag;
+				const TsrxDynamic_2 = _$_element_tag(props.tag);
 				return <TsrxDynamic_2>{'chain'}</TsrxDynamic_2>;
 			})()}</>)} />`),
 		);
@@ -7189,7 +7247,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(flat(code)).toContain(
 			flat(`<Item>{props.on
 				? <>{(() => {
-					const TsrxDynamic_3 = props.tag;
+					const TsrxDynamic_3 = _$_element_tag(props.tag);
 					return <TsrxDynamic_3>{'child'}</TsrxDynamic_3>;
 				})()}</>
 				: null}{props.name}</Item>`),
@@ -7318,10 +7376,10 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		// (a \`createIf\` of its own), whose \`createIf\` already keeps it, and
 		// where a component tag hydrates.
 		expect(code).not.toContain('__TsrxFragmentScope');
-		expect(code).toContain('const TsrxDynamic_1 = props.tag;');
-		expect(code).toContain('const TsrxDynamic_2 = props.tag;');
-		expect(code).toContain('const TsrxDynamic_3 = props.tag;');
-		expect(code).toContain('const TsrxDynamic_4 = props.tag;');
+		expect(code).toContain('const TsrxDynamic_1 = _$_element_tag(props.tag);');
+		expect(code).toContain('const TsrxDynamic_2 = _$_element_tag(props.tag);');
+		expect(code).toContain('const TsrxDynamic_3 = _$_element_tag(props.tag);');
+		expect(code).toContain('const TsrxDynamic_4 = _$_element_tag(props.tag);');
 	});
 
 	it('keeps the shared lowering for a dynamic tag branch in an element with an element child', () => {
@@ -7440,7 +7498,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			flat(`<section><__TsrxFragmentScope v-if={props.on} __content={_$_scope_content(() => <><b>{'first'}</b><b>{'second'}</b></>)} /><__TsrxFragmentScope v-if={props.on} __content={_$_scope_content(() => {
 				const label = 'tag';
 				return <>{(() => {
-					const TsrxDynamic_1 = props.tag;
+					const TsrxDynamic_1 = _$_element_tag(props.tag);
 					return <TsrxDynamic_1 title={label}>{'dynamic'}</TsrxDynamic_1>;
 				})()}</>;
 			})} />{props.name}</section>`),
