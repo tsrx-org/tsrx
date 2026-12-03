@@ -5097,6 +5097,159 @@ describe("@tsrx/vue an element's @switch", () => {
 		expect(compile_to_volar_mappings(source, 'App.tsrx').code).not.toContain('_$_case');
 	});
 
+	it('renders a @try body beside @pending without @catch that is only a choice as v-if elements', () => {
+		const source = `export function App(props: { kind: string }) @{
+			<div>
+				@try {
+					@if (props.kind === 'a') {
+						const label = props.kind + '!';
+						<b>{label}</b>
+					} @else {
+						<i>{'other'}</i>
+					}
+				} @pending {
+					<s>{'wait'}</s>
+				}
+				@try {
+					@switch (props.kind) {
+						@case 'a': {
+							<b>{'a'}</b>
+						}
+					}
+				} @pending {
+					<s>{'wait'}</s>
+				}
+			</div>
+		}`;
+		const { code, errors } = compile(source, 'App.tsrx');
+
+		expect(errors).toEqual([]);
+		expect(flat(code)).toContain(
+			flat(`return <><__TsrxScope v-if={props.kind === 'a'} __content={_$_scope_content(() => {
+				const label = props.kind + '!';
+				return <b>{label}</b>;
+			})} /><i v-else>{'other'}</i></>;`),
+		);
+		expect(code.match(/_\$_instance_computed\(/g)).toHaveLength(1);
+		expect(code).toMatch(/return <><b v-if=\{[^]*?\}>\{'a'\}<\/b><\/>;/);
+		expect(compile_to_volar_mappings(source, 'App.tsrx').code).not.toContain('v-if');
+	});
+
+	it('keeps the shared lowering for a @try body beside @pending whose choice has no v-if form', () => {
+		const { code, errors } = compile(
+			`export function App(props: { kind: string }) @{
+				@try {
+					@if (props.kind === 'a') {
+						const label = props.kind + '!';
+						<b>{label}</b>
+					} @else if (props.kind === 'b') {
+						<>
+							<i>{'b'}</i>
+							<i>{'b'}</i>
+						</>
+					} @else {
+						<u>{'other'}</u>
+					}
+				} @pending {
+					<s>{'wait'}</s>
+				}
+			}`,
+			'App.tsrx',
+		);
+
+		expect(errors).toEqual([]);
+		expect(code).not.toContain('v-if');
+		// The scope made for the first branch goes unused, and so does its import.
+		expect(code).not.toContain('TsrxScope');
+		expect(code).not.toContain('instance_computed');
+		expect(flat(code)).toContain(
+			flat(`return props.kind === 'a'
+				? (() => {
+					const label = props.kind + '!';
+					return <b>{label}</b>;
+				})()
+				: props.kind === 'b'`),
+		);
+	});
+
+	it.each([
+		['an element with a v- directive', `<b v-if={props.on}>{'a'}</b>`],
+		['a <template>', `<template><b>{'a'}</b></template>`],
+		["Vue's <Fragment>", `<Fragment><b>{'a'}</b><i>{'b'}</i></Fragment>`],
+		[
+			"Vue's <Fragment> after setup statements",
+			`const label = 'a';
+			<Fragment><b>{label}</b><i>{'b'}</i></Fragment>`,
+		],
+	])(
+		'keeps the shared lowering for a choice beside @pending with %s as a branch',
+		(_name, branch) => {
+			const { code, errors } = compile(
+				`import { Fragment } from 'vue';
+			export function App(props: { kind: string, on: boolean }) @{
+				<div>
+					@try {
+						@if (props.kind === 'a') {
+							${branch}
+						} @else {
+							<>
+								<i />
+								<u />
+							</>
+						}
+					} @pending {
+						<s>{'wait'}</s>
+					}
+					@try {
+						@switch (props.kind) {
+							@case 'a': {
+								${branch}
+							}
+							@default: {
+								<u />
+							}
+						}
+					} @pending {
+						<s>{'wait'}</s>
+					}
+				</div>
+			}`,
+				'App.tsrx',
+			);
+
+			expect(errors).toEqual([]);
+			expect(code).toMatch(/return props\.kind === 'a'\s*\?/);
+			expect(code).toContain('switch (props.kind)');
+			expect(code).not.toContain('instance_computed');
+			expect(code).not.toMatch(/v-else|<>\{props\.kind/);
+		},
+	);
+
+	it('lowers nothing for a choice beside @pending and @catch, which a boundary renders', () => {
+		const { code, errors } = compile(
+			`export function App(props: { kind: string }) @{
+				@try {
+					@switch (props.kind) {
+						@case 'a': {
+							const label = 'one';
+							<b>{label}</b>
+						}
+					}
+				} @pending {
+					<s>{'wait'}</s>
+				} @catch (e) {
+					<i>{String(e)}</i>
+				}
+			}`,
+			'App.tsrx',
+		);
+
+		expect(errors).toEqual([]);
+		expect(code).not.toContain('instance_computed');
+		expect(code).not.toContain('TsrxScope');
+		expect(code).not.toContain('scope_content');
+	});
+
 	it("leaves the default slot of an authored element named like the compiler's Suspense", () => {
 		const { code, errors } = compile(
 			`import { Widget as __Suspense } from './widget';
