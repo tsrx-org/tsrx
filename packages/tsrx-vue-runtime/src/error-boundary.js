@@ -482,7 +482,8 @@ const anchored_fragments = new WeakMap();
 function normalize_block(node, anchor) {
 	if (node instanceof Node) return node;
 	if (vapor.isFragment(node)) {
-		if (node.anchor) return node;
+		// One whose anchor a hydrated boundary holds (`held_anchors`) has one.
+		if (node.anchor || held_anchors.has(node)) return node;
 		// A fragment with no anchor of its own, such as the one Vapor makes for
 		// a VDOM component like `Suspense`, gets one, so that a later render can
 		// find where it is to replace it. The same fragment keeps the same

@@ -1,6 +1,10 @@
 import {
+	createComponent,
+	createSSRApp,
 	createVaporApp,
 	createVaporSSRApp,
+	defineVaporComponent as vapor_component,
+	Transition,
 	defineComponent,
 	h,
 	KeepAlive,
@@ -11,6 +15,7 @@ import {
 	VaporTeleport,
 	vaporInteropPlugin,
 } from 'vue';
+import { TsrxErrorBoundary } from '@tsrx/vue/error-boundary';
 
 // In its own file: vue-jsx-vapor caches the component proxies it makes with
 // the instance of the first app that renders them (see
@@ -193,6 +198,36 @@ function KeptBoundaryOutput() @{
 		<em>{'after'}</em>
 	</div>
 }
+
+// Boundaries called as plain functions, one inside the other, in a VDOM
+// `KeepAlive` inside a `Transition`: the outer one wraps the inner one's block.
+function PlainBody() @{
+	<p class="plain">{'body'}</p>
+}
+
+const NestedCalls = vapor_component(() =>
+	TsrxErrorBoundary({
+		content: () =>
+			TsrxErrorBoundary({
+				content: () => createComponent(PlainBody as any),
+				fallback: () => document.createElement('b'),
+			}),
+		fallback: () => document.createElement('i'),
+	}),
+);
+
+const OtherVdom = defineComponent({ setup: () => () => h('b', { class: 'other' }, 'other') });
+
+const KeptCalls = defineComponent({
+	setup: () => () =>
+		h(
+			Transition,
+			{ css: false },
+			{
+				default: () => h(KeepAlive, null, [host_shown.value ? h(NestedCalls) : h(OtherVdom)]),
+			},
+		),
+});
 
 // Client-only, a body that is a fragment of Vue's own keeps its anchor.
 const late_shown = ref(false);
@@ -530,6 +565,29 @@ describe('tsrx-vue a component that is a @try body’s whole output, after hydra
 			}
 		},
 	);
+
+	it('switches a VDOM KeepAlive away from nested plain-function boundaries it hydrated', async () => {
+		host_shown.value = true;
+		container.innerHTML = '<p class="plain">body</p>';
+		const handled: string[] = [];
+		const app = createSSRApp(KeptCalls).use(vaporInteropPlugin);
+		app.config.errorHandler = (error) => {
+			handled.push(String(error));
+		};
+		try {
+			app.mount(container);
+			await flush();
+			host_shown.value = false;
+			await flush();
+			expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe('<b class="other">other</b>');
+			host_shown.value = true;
+			await flush();
+			expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe('<p class="plain">body</p>');
+			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
 
 	it("leaves a client-only body that is Vue's own fragment its anchor", async () => {
 		late_shown.value = false;
