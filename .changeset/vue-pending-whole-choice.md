@@ -14,7 +14,10 @@ statements runs them once each time it mounts, through `TsrxScope`. A two-way
 `@if` whose branch is a fragment is one `createIf` around the choice. A chain of
 `@else if`, or a `@switch`, with a branch or case that can't take a `v-if` (a
 fragment), a fragment branch beside an empty one, a branch that is an element
-with a `v-` directive of its own, a `<template>` or Vue's `<Fragment>` (also
-after setup statements), a branch
-that calls an owner function such as `useAttrs`, and a loop keep the branch they
-picked first, as before.
+with a `v-` directive of its own, a `<template>`, `<slot>`, `<component>` or
+Vue's `<Fragment>` (also after setup statements), a branch that is itself an
+`@if` or `@switch`, a branch that calls an owner function such as `useAttrs`,
+and a loop keep the branch they picked first, as before. Known limit (Vue
+Vapor): switching away from a branch whose async component (an async setup or
+`defineVaporAsyncComponent`) hasn't resolved yet leaves the `@pending` body
+showing, as it already does for the same choice inside an element.

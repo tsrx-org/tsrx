@@ -431,9 +431,11 @@ function reactive_choice(node, declarations, ctx) {
 	) {
 		return node;
 	}
-	if (has_fragment_component_branch(node)) return node;
+	// `node` is a choice, and stays one.
+	const unwrapped = /** @type {AST.ConditionalExpression} */ (unwrap_single_element_branches(node));
+	if (has_fragment_component_branch(unwrapped)) return node;
 	const needs_scope = ctx.needs_scope;
-	const scoped = scope_statement_branches(node, ctx);
+	const scoped = scope_statement_branches(unwrapped, ctx);
 	const branches = if_directive_branches(scoped, true);
 	if (branches) {
 		const children = branches.branches.map((branch, index) =>
@@ -474,6 +476,33 @@ function is_fragment_component(node) {
 		(name.type === 'JSXIdentifier' && name.name === 'Fragment') ||
 		(name.type === 'JSXMemberExpression' && name.property.name === 'Fragment')
 	);
+}
+
+/**
+ * The choice `node` with each branch that is a fragment around one element
+ * (`<><b /></>`) replaced by that element. vue-jsx-vapor's client build
+ * renders such a fragment as the element, while its server build keeps the
+ * fragment's `<!--[-->` range, which the client's branch then doesn't
+ * hydrate.
+ *
+ * @param {AST.Expression} node
+ * @returns {AST.Expression}
+ */
+function unwrap_single_element_branches(node) {
+	if (node.type === 'ConditionalExpression') {
+		const consequent = unwrap_single_element_branches(node.consequent);
+		const alternate = unwrap_single_element_branches(node.alternate);
+		return consequent === node.consequent && alternate === node.alternate
+			? node
+			: { ...node, consequent, alternate };
+	}
+	if (/** @type {AST.Node} */ (node).type !== 'JSXFragment') return node;
+	const children = /** @type {ESTreeJSX.JSXFragment} */ (
+		/** @type {unknown} */ (node)
+	).children.filter((child) => !(child.type === 'JSXText' && !child.value.trim()));
+	return children.length === 1 && children[0].type === 'JSXElement'
+		? /** @type {AST.Expression} */ (/** @type {unknown} */ (children[0]))
+		: node;
 }
 
 /**

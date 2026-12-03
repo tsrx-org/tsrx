@@ -107,6 +107,17 @@ export function App() @{
 		} @pending {
 			<s>{'wait'}</s>
 		}
+		@try {
+			@if (picked.value === 2) {
+				<>
+					<em>{'single'}</em>
+				</>
+			} @else {
+				<u>{'other'}</u>
+			}
+		} @pending {
+			<s>{'wait'}</s>
+		}
 	</div>
 }`,
 
@@ -289,7 +300,7 @@ describe.each(/** @type {const} */ (['node', 'bundler']))(
 		// elements in a fragment, which the client hydrates.
 		it('renders the branch or case a body that is only a choice picks, in a fragment', async () => {
 			expect(await render(build, 'pending-choice.tsrx')).toEqual({
-				html: '<div><!--[--><b>two</b><!--]--><!--[--><b>case 2</b><!--]--><!--[--><!----><!--]--></div>',
+				html: '<div><!--[--><b>two</b><!--]--><!--[--><b>case 2</b><!--]--><!--[--><!----><!--]--><!--[--><em>single</em><!--]--></div>',
 				handled: [],
 			});
 		});

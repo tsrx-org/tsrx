@@ -173,6 +173,23 @@ function WholeFragmentIf() @{
 	</div>
 }
 
+// A fragment around one element renders as that element (no range of its own).
+function WholeSingleFragmentIf() @{
+	<div>
+		@try {
+			@if (picked.value === 2) {
+				<>
+					<b class="body">{'two ' + count.value}</b>
+				</>
+			} @else {
+				<u class="body">{'other'}</u>
+			}
+		} @pending {
+			<s class="wait">{'wait'}</s>
+		}
+	</div>
+}
+
 const choices = [
 	['an @if / @else if / @else', WholeIf, '<b class="body">two 1</b>', 'two 2', true],
 	['a @switch', WholeSwitch, '<b class="body">two 1</b>', 'two 2', true],
@@ -182,6 +199,13 @@ const choices = [
 		WholeFragmentIf,
 		'<!--[--><b class="body">two 1</b><i>!</i><!--]-->',
 		'two 2!',
+		true,
+	],
+	[
+		'an @if / @else with a branch that is a fragment around one element',
+		WholeSingleFragmentIf,
+		'<b class="body">two 1</b>',
+		'two 2',
 		true,
 	],
 ] as const;
