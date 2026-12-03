@@ -812,6 +812,73 @@ const Never = defineComponent({
 	},
 });
 
+const inner_shown = ref(true);
+
+// A @try whose body's own statement reads `inner_shown`, so it renders its
+// body again when that changes, and drops the @try holding the error.
+function OuterUpdating() @{
+	@try {
+		const shown = inner_shown.value;
+		<div class="outer-body">
+			@if (shown) {
+				<HeldTry />
+			} @else {
+				<p class="inner-gone">{'gone'}</p>
+			}
+		</div>
+	} @catch (err) {
+		<b class="outer-caught">{String(err)}</b>
+	}
+}
+
+const outer_failed = ref(true);
+let outer_reset: () => void = () => {};
+
+function outer_first(): string {
+	if (outer_failed.value) throw new Error('first');
+	return 'ok';
+}
+
+// A @try whose @catch holds the @try holding the error; its reset drops it.
+function OuterResetting() @{
+	@try {
+		<p class="outer-ok">{outer_first()}</p>
+	} @catch (_err, reset) {
+		outer_reset = reset;
+		<div class="outer-fallback">
+			<HeldTry />
+		</div>
+	}
+}
+
+function UpdatingApp() @{
+	const AsyncSibling = defineVaporAsyncComponent(load_sibling);
+	<div>
+		@try {
+			<section>
+				<AsyncSibling />
+				<OuterUpdating />
+			</section>
+		} @pending {
+			<s class="sibling-wait">{'wait'}</s>
+		}
+	</div>
+}
+
+function ResettingApp() @{
+	const AsyncSibling = defineVaporAsyncComponent(load_sibling);
+	<div>
+		@try {
+			<section>
+				<AsyncSibling />
+				<OuterResetting />
+			</section>
+		} @pending {
+			<s class="sibling-wait">{'wait'}</s>
+		}
+	</div>
+}
+
 describe('tsrx-vue a @try whose own inline code throws while an outer @pending waits', () => {
 	async function settle() {
 		await flush();
@@ -907,6 +974,48 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		expect(container.querySelector('.sibling-done')?.textContent).toBe('done');
 		expect(container.querySelector('.inner-caught')).toBeNull();
 		expect(handled).toEqual(['Error: nine']);
+		app.unmount();
+	});
+
+	// It went on to the @try around it before: it still does.
+	it('passes its held error on when a @try around it renders its body again without it', async () => {
+		held_broken.value = false;
+		inner_shown.value = true;
+		const { app, handled } = mount_sibling(UpdatingApp);
+		await flush();
+		held_broken.value = true;
+		await flush();
+		inner_shown.value = false;
+		await flush();
+		finish_sibling(SiblingDone);
+		await settle();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		expect(container.querySelector('.outer-caught')?.textContent).toBe('Error: held');
+		expect(handled).toEqual([]);
+		held_broken.value = false;
+		inner_shown.value = true;
+		app.unmount();
+	});
+
+	// It went on past the @catch that held it before: it still does.
+	it('passes its held error on when the @try around it resets and drops its @catch', async () => {
+		held_broken.value = false;
+		outer_failed.value = true;
+		const { app, handled } = mount_sibling(ResettingApp);
+		await flush();
+		held_broken.value = true;
+		await flush();
+		outer_failed.value = false;
+		outer_reset();
+		await flush();
+		finish_sibling(SiblingDone);
+		await settle();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		expect(container.querySelector('.outer-ok')?.textContent).toBe('ok');
+		expect(handled).toEqual(['Error: held']);
+		held_broken.value = false;
 		app.unmount();
 	});
 

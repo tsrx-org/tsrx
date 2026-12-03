@@ -63,6 +63,10 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * as its teardown began: the one around it showing other content, such as
  * after a reset; null when nothing rendering removed it, as when the app
  * unmounts
+ * @property {'catch' | 'fallback' | 'content' | null} dropped_as what the
+ * render that removed this one, as its teardown began, did: swap that
+ * boundary's content for its `@catch` (`'catch'`), remove its `@catch`, as
+ * after a reset (`'fallback'`), or render its content again (`'content'`)
  * @property {number} epoch bumped when the boundary resets or shows an error:
  * a swap still waiting from before then no longer applies
  * @property {number} waits counts the swaps that waited: only the latest one
@@ -971,6 +975,13 @@ function dropping_for(instance, remove) {
 let re_rendering = null;
 
 /**
+ * The boundary a held error being passed on goes past (`capture_when_settled`).
+ *
+ * @type {unknown}
+ */
+let passing_over = null;
+
+/**
  * A reusable Vue error boundary component.
  *
  * Used by the `@tsrx/vue` compiler to implement `try/catch` blocks.
@@ -1490,6 +1501,7 @@ function create_boundary_state() {
 		fallback_rendered: null,
 		unmounting: false,
 		dropped_by: null,
+		dropped_as: null,
 		epoch: 0,
 		waits: 0,
 		rendered: undefined,
@@ -1519,6 +1531,18 @@ function initialize_boundary_state(instance) {
 	onBeforeUnmount(() => {
 		state.unmounting = true;
 		state.dropped_by = re_rendering;
+		const by = re_rendering
+			? boundary_states.get(
+					/** @type {ComponentInternalInstance} */ (/** @type {unknown} */ (re_rendering)),
+				)
+			: undefined;
+		state.dropped_as = !by
+			? null
+			: by.removes_fallback
+				? 'fallback'
+				: by.removes_for_catch
+					? 'catch'
+					: 'content';
 		state.stopping?.end();
 	});
 
@@ -1529,6 +1553,9 @@ function initialize_boundary_state(instance) {
 	 * @returns {false | undefined}
 	 */
 	const capture = (captured_error, source, info) => {
+		// A held error from this boundary's `@catch`, passed on after a reset
+		// removed it: it goes on, as an error from the `@catch` does.
+		if (passing_over === instance) return;
 		if (passes_to_twin(instance)) return;
 		// The boundary inside this one that renders the same `@catch` let this
 		// error from that `@catch` go on: let it go on too.
@@ -1667,8 +1694,11 @@ function initialize_boundary_state(instance) {
  * Calls `take` once `suspense` stops waiting, as it resolves or goes back to
  * the branch it shows, unless the boundary `instance` resets or shows another
  * error first. If the boundary goes away first, `pass` hands the error on, as
- * before the boundary held it, unless a boundary around it removed it to
- * show its own `@catch`, whose error came later. A later error replaces the
+ * before the boundary held it (`dropped_as`). A boundary around it that
+ * rendered its content again gets it, as it did then. One that removed its
+ * `@catch` with it, as it reset, is passed over, as it let an error from its
+ * `@catch` go on then. One that removed it to show its own `@catch` for a
+ * later error keeps that error: the held one is dropped. A later error replaces the
  * one it holds. A `Suspense` runs its `effects` as it resolves; it drops them
  * when a new round replaces the branch it waits for, so the boundary also
  * checks every `ROUND_RECHECK_MS`, as a waiting swap does. One check waits
@@ -1703,7 +1733,7 @@ function capture_when_settled(instance, state, suspense, take, pass) {
 		if (index !== -1) suspense.effects?.splice(index, 1);
 		if (!current) return;
 		if (!gone) held.take();
-		else if (!state.dropped_by) held.pass();
+		else if (state.dropped_as !== 'catch') held.pass();
 	};
 	const settled = () => check(false);
 	suspense.effects?.push(settled);
@@ -1770,7 +1800,15 @@ function take_own_errors(instance, state, capture) {
 				() => capture(captured_error, instance, info),
 				// The `@try` went first: on to the next `@try` out, or to
 				// `app.config.errorHandler`, as before.
-				() => handleError(captured_error, instance, ErrorCodes.COMPONENT_UPDATE, false),
+				() => {
+					const outer = passing_over;
+					passing_over = state.dropped_as === 'fallback' ? state.dropped_by : null;
+					try {
+						handleError(captured_error, instance, ErrorCodes.COMPONENT_UPDATE, false);
+					} finally {
+						passing_over = outer;
+					}
+				},
 			);
 			return false;
 		}
