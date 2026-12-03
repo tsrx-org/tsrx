@@ -6289,7 +6289,7 @@ export function App() @{
 			TsrxTryBody: '@tsrx/preact/try-body',
 		},
 		hono: {
-			Suspense: 'hono/jsx',
+			Suspense: '@tsrx/hono/suspense',
 			Fragment: 'hono/jsx',
 			TsrxErrorBoundary: '@tsrx/hono/error-boundary',
 			TsrxTryBody: '@tsrx/hono/try-body',

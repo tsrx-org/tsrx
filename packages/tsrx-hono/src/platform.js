@@ -129,7 +129,9 @@ function create_hono_platform(mode) {
 		name: is_dom ? 'Hono JSX DOM' : 'Hono JSX',
 		imports: {
 			fragment: jsx_source,
-			suspense: jsx_source,
+			// The server `Suspense` keeps the children's promises handled when
+			// the fallback fails (see `src/suspense.js`).
+			suspense: is_dom ? HONO_DOM_SOURCE : '@tsrx/hono/suspense',
 			dynamic: '@tsrx/hono/dynamic',
 			dynamicFactory: {},
 			errorBoundary: is_dom ? '@tsrx/hono/dom/error-boundary' : '@tsrx/hono/error-boundary',
@@ -167,6 +169,12 @@ function create_hono_platform(mode) {
 			scriptBody: 'dangerouslySetInnerHTML',
 			// Hono's `Suspense` doesn't take a `null` fallback.
 			pendingFallbackNode: true,
+			// The server `Suspense` renders its fallback only while its children
+			// suspend, so a fallback component runs only then, and a throw in
+			// it reaches the enclosing `ErrorBoundary`. Hono's DOM renderer
+			// can't render a fallback component that throws, so the DOM output
+			// keeps the fallback inline.
+			...(is_dom ? {} : { pendingFallback: /** @type {const} */ ('try-body') }),
 		},
 		validation: {
 			// Server JSX supports async function components. The DOM renderer is
