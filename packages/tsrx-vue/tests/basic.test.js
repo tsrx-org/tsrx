@@ -7223,7 +7223,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		);
 
 		// The component keeps the instance current where its JSX starts (slot
-		// content included); each scope's content resolves with it after its
+		// content included); the scope's content resolves with it after its
 		// own statements, as the binding vue-jsx-vapor applies in place of
 		// resolving the directive in the scope.
 		expect(flat(code)).toContain(
@@ -7231,11 +7231,11 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 				const _$_owner = _$_scope_owner();
 				return <Wrap>`),
 		);
+		// Only the scope whose own JSX uses them: the outer one, which may
+		// show while the inner one doesn't, resolves nothing.
 		expect(flat(code)).toContain(
 			flat(`register();
 				const label = 'x';
-				const vPaint = _$_owner_directive(_$_owner, 'paint');
-				const vMyDir = _$_owner_directive(_$_owner, 'my-dir');
 				return <section title={label}>`),
 		);
 		expect(flat(code)).toContain(
@@ -7250,6 +7250,53 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			flat(`scope_owner as _$_scope_owner,
 				owner_directive as _$_owner_directive`),
 		);
+	});
+
+	it("resolves each of a scope's directives before its own first use", () => {
+		const { code } = compile(
+			`import { Caller, register } from './caller';
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const a = <b v-first />;
+						register();
+						const b = <i v-second />;
+						<section>
+							{a}
+							{b}
+						</section>
+					}
+					<Caller
+						render={() => (
+							<p>
+								@if (props.on) {
+									const x = 'r';
+									<i v-third title={x} />
+								}
+								{'t'}
+							</p>
+						)}
+					/>
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(flat(code)).toContain(
+			flat(`const vFirst = _$_owner_directive(_$_owner, 'first');
+				const a = <b v-first />;
+				register();
+				const vSecond = _$_owner_directive(_$_owner, 'second');
+				const b = <i v-second />;`),
+		);
+		// A render prop renders when its caller calls it: its scope resolves
+		// with what is current then, as its JSX does without the scope.
+		expect(flat(code)).toContain(
+			flat(`render={() => {
+				const _$_owner_1 = _$_scope_owner();
+				return <p>`),
+		);
+		expect(code).toContain("const vThird = _$_owner_directive(_$_owner_1, 'third');");
 	});
 
 	it('leaves a directive whose binding would reach something else', () => {

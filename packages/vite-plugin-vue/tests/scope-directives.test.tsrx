@@ -202,6 +202,40 @@ function LateBranch() @{
 	</div>
 }
 
+// A scope in a render prop resolves with the component that calls it, as
+// the render prop's JSX does without the scope.
+function RenderPropScope() @{
+	<Caller
+		render={() => (
+			<div class="scope-directive-prop-scope">
+				@if (on.value) {
+					const label = 'prop';
+					<i v-paint title={label} />
+				}
+				{'tail'}
+			</div>
+		)}
+	/>
+}
+
+Object.assign(RenderPropScope, { directives: { paint } });
+
+// A nested branch that doesn't show resolves nothing.
+function HiddenNested() @{
+	<div class="scope-directive-hidden">
+		@if (on.value) {
+			const shown = 1;
+			<section title={String(shown)}>
+				@if (shown < 0) {
+					const hidden = 'h';
+					<i v-unregistered title={hidden} />
+				}
+			</section>
+		}
+		{'tail'}
+	</div>
+}
+
 let container: HTMLElement;
 
 beforeEach(() => {
@@ -342,5 +376,27 @@ describe('tsrx-vue a branch rendered through TsrxScope', () => {
 			current_app = null;
 			app.unmount();
 		}
+	});
+
+	it('resolves a scope in a render prop with the component that calls it', async () => {
+		const app = createVaporApp(RenderPropScope);
+		const { warnings, errors } = track(app);
+		app.mount(container);
+		await nextTick();
+		expect(container.querySelector('.scope-directive-prop-scope i')?.textContent).toBe('child');
+		expect(warnings).toEqual([]);
+		expect(errors).toEqual([]);
+		app.unmount();
+	});
+
+	it("resolves nothing for a nested branch that doesn't show", async () => {
+		const app = createVaporApp(HiddenNested);
+		const { warnings, errors } = track(app);
+		app.mount(container);
+		await nextTick();
+		expect(container.querySelector('.scope-directive-hidden section')).not.toBe(null);
+		expect(warnings).toEqual([]);
+		expect(errors).toEqual([]);
+		app.unmount();
 	});
 });
