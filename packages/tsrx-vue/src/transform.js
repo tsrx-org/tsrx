@@ -409,7 +409,9 @@ function reactive_choice(node, declarations, ctx) {
 		if (
 			statement.cases.some((switch_case) => {
 				const output = switch_case.consequent[0];
-				return output.type === 'ReturnStatement' && is_fragment_component(output.argument);
+				return is_fragment_component(
+					output.type === 'ReturnStatement' ? output.argument : returned_output(output),
+				);
 			})
 		) {
 			return node;
@@ -429,11 +431,10 @@ function reactive_choice(node, declarations, ctx) {
 	) {
 		return node;
 	}
+	if (has_fragment_component_branch(node)) return node;
 	const needs_scope = ctx.needs_scope;
 	const scoped = scope_statement_branches(node, ctx);
-	const branches = has_fragment_component_branch(scoped)
-		? null
-		: if_directive_branches(scoped, true);
+	const branches = if_directive_branches(scoped, true);
 	if (branches) {
 		const children = branches.branches.map((branch, index) =>
 			with_directive(branch.element, index ? 'v-else-if' : 'v-if', branch.test),
@@ -444,9 +445,7 @@ function reactive_choice(node, declarations, ctx) {
 	if (
 		scoped.type === 'ConditionalExpression' &&
 		[scoped.consequent, scoped.alternate].every(
-			(branch) =>
-				branch.type === 'JSXFragment' ||
-				(!is_fragment_component(branch) && takes_directive(branch, true)),
+			(branch) => branch.type === 'JSXFragment' || takes_directive(branch, true),
 		)
 	) {
 		return /** @type {AST.Expression} */ (
@@ -478,17 +477,41 @@ function is_fragment_component(node) {
 }
 
 /**
- * Whether a branch of the choice `node` is a `<Fragment>` element
- * (`is_fragment_component`).
+ * Whether a branch of the choice `node` renders a `<Fragment>` element
+ * (`is_fragment_component`), also after its setup statements.
  *
  * @param {AST.Expression} node
  * @returns {boolean}
  */
 function has_fragment_component_branch(node) {
-	return node.type === 'ConditionalExpression'
-		? has_fragment_component_branch(node.consequent) ||
-				has_fragment_component_branch(node.alternate)
-		: is_fragment_component(node);
+	if (node.type === 'ConditionalExpression') {
+		return (
+			has_fragment_component_branch(node.consequent) ||
+			has_fragment_component_branch(node.alternate)
+		);
+	}
+	return is_fragment_component(node) || is_fragment_component(returned_output(node));
+}
+
+/**
+ * What a branch with setup statements, the shared lowering's
+ * `(() => { …statements; return <p />; })()`, or a case's block returns.
+ *
+ * @param {AST.Node | null | undefined} node
+ * @returns {AST.Node | null}
+ */
+function returned_output(node) {
+	const block =
+		node?.type === 'BlockStatement'
+			? node
+			: node?.type === 'CallExpression' &&
+				  node.arguments.length === 0 &&
+				  node.callee.type === 'ArrowFunctionExpression' &&
+				  node.callee.body.type === 'BlockStatement'
+				? node.callee.body
+				: null;
+	const last = block?.body.at(-1);
+	return last?.type === 'ReturnStatement' ? (last.argument ?? null) : null;
 }
 
 /**

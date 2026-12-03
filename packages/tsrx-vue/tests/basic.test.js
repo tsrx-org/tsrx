@@ -5001,6 +5001,11 @@ describe("@tsrx/vue an element's @switch", () => {
 		['an element with a v- directive', `<b v-if={props.on}>{'a'}</b>`],
 		['a <template>', `<template><b>{'a'}</b></template>`],
 		["Vue's <Fragment>", `<Fragment><b>{'a'}</b><i>{'b'}</i></Fragment>`],
+		[
+			"Vue's <Fragment> after setup statements",
+			`const label = 'a';
+			<Fragment><b>{label}</b><i>{'b'}</i></Fragment>`,
+		],
 	])(
 		'keeps the shared lowering for a choice beside @pending with %s as a branch',
 		(_name, branch) => {
