@@ -30,6 +30,10 @@
       "types": "./types/scope.d.ts",
       "default": "./src/scope.js"
     },
+    "./element-tag": {
+      "types": "./types/element-tag.d.ts",
+      "default": "./src/element-tag.js"
+    },
     "./dynamic": {
       "types": "./types/dynamic.d.ts"
     },

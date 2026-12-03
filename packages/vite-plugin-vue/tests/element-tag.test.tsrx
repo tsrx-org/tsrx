@@ -1,0 +1,154 @@
+import { createVaporSSRApp, onMounted, ref } from 'vue';
+
+// A dynamic tag's string resolves on the client against the component that
+// renders it, by that component's name first. A component named after the
+// element its tag renders rendered itself instead, where the server renders
+// the element. Each component here stops at a depth of 3, so the test fails
+// instead of overflowing the stack where it renders itself.
+
+const tag = ref('button');
+const depths = new Map<string, number>();
+
+function depth(name: string) {
+	const next = (depths.get(name) ?? 0) + 1;
+	depths.set(name, next);
+	return next;
+}
+
+function Button() @{
+	const d = depth('Button');
+	const source = d < 3 ? tag : { value: 'i' };
+	<{source.value} class={'b' + d}>{'x'}</{source.value}>
+}
+
+function Section() @{
+	const d = depth('Section');
+	const t = d < 3 ? 'section' : 'i';
+	<div class={'s' + d}>
+		<{t}>{'y'}</{t}>
+	</div>
+}
+
+const seen: string[] = [];
+
+function Input() @{
+	const d = depth('Input');
+	const t = d < 3 ? 'input' : 'i';
+	const field = ref<unknown>(null);
+	onMounted(() => {
+		seen.push(field.value instanceof HTMLElement ? field.value.tagName : String(field.value));
+	});
+	<{t} ref={field} class={'n' + d} />
+}
+
+// Slot content renders with the component that renders the slot current.
+function Article(props: { children?: unknown }) @{
+	const d = depth('Article');
+	<div class={'a' + d}>{d < 3 ? props.children : null}</div>
+}
+
+function SlotHost() @{
+	const t = 'article';
+	<Article>
+		<{t} class="in">{'w'}</{t}>
+	</Article>
+}
+
+function Local() @{
+	<b>{'local'}</b>
+}
+
+// A string a component registers resolves to that component, as before.
+function Registered() @{
+	<div>
+		<{tag.value} class="r">{'z'}</{tag.value}>
+	</div>
+}
+Object.assign(Registered, { components: { Button: Local } });
+
+// A string that isn't an element name still renders the component itself.
+function MyCard() @{
+	const d = depth('MyCard');
+	const t = d < 3 ? 'my-card' : 'i';
+	<{t} class={'k' + d}>{'k'}</{t}>
+}
+
+/** The container's markup without Vapor's anchor comments. */
+function html() {
+	return container.innerHTML.replace(/<!--[^]*?-->/g, '');
+}
+
+beforeEach(() => {
+	tag.value = 'button';
+	depths.clear();
+	seen.length = 0;
+});
+
+describe('tsrx-vue a dynamic tag naming the element its component is named after', () => {
+	it('renders the element, and follows the tag', async () => {
+		await render(Button);
+		expect(html()).toBe('<button class="b1">x</button>');
+		tag.value = 'a';
+		await flush();
+		expect(html()).toBe('<a class="b1">x</a>');
+		tag.value = 'button';
+		await flush();
+		expect(html()).toBe('<button class="b1">x</button>');
+		expect(depths.get('Button')).toBe(1);
+	});
+
+	it('renders a string literal tag as the element', async () => {
+		await render(Section);
+		expect(html()).toBe('<div class="s1"><section>y</section></div>');
+	});
+
+	it('hands a ref on the tag the element', async () => {
+		await render(Input);
+		expect(container.querySelector('input.n1')).not.toBe(null);
+		expect(seen).toEqual(['INPUT']);
+	});
+
+	it('renders the element in slot content of a component named after it', async () => {
+		await render(SlotHost);
+		expect(html()).toBe('<div class="a1"><article class="in">w</article></div>');
+	});
+
+	it('still renders a component registered under the element name', async () => {
+		await render(Registered);
+		expect(html()).toBe('<div><b class="r">local</b></div>');
+		tag.value = 'a';
+		await flush();
+		expect(html()).toBe('<div><a class="r">z</a></div>');
+	});
+
+	it("still renders the component itself for a string that isn't an element name", async () => {
+		await render(MyCard);
+		expect(depths.get('MyCard')).toBe(3);
+		expect(container.querySelector('i.k3')).not.toBe(null);
+	});
+
+	// What `vapor-for-ssr.test.js` renders `Button` as on the server. A
+	// dynamic tag at a component's root doesn't keep the server's nodes in
+	// hydration, for any component: the client renders it again.
+	it('hydrates the server markup into the element, and follows the tag', async () => {
+		container.innerHTML = '<!--[--><button class="b1">x</button><!--]-->';
+		const errors: unknown[] = [];
+		const app = createVaporSSRApp(Button);
+		app.config.errorHandler = (error) => {
+			errors.push(error);
+		};
+		app.config.warnHandler = () => {};
+		try {
+			app.mount(container);
+			await flush();
+			expect(errors).toEqual([]);
+			expect(html()).toBe('<button class="b1">x</button>');
+			tag.value = 'a';
+			await flush();
+			expect(html()).toBe('<a class="b1">x</a>');
+			expect(depths.get('Button')).toBe(1);
+		} finally {
+			app.unmount();
+		}
+	});
+});

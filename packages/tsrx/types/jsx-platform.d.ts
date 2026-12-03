@@ -452,8 +452,12 @@ export interface JsxPlatform {
 		 * expression-child IIFE,
 		 * `{(() => { const TsrxDynamic_N = expr; return <TsrxDynamic_N ...>; })()}`,
 		 * relying on the host JSX compiler's reactive render block for
-		 * expression children (Vue Vapor, which never re-runs setup). In
-		 * type-only output, dynamic tags always lower to
+		 * expression children (Vue Vapor, which never re-runs setup). With
+		 * `renderBlock` and `name`/`source`, the factory is called with the
+		 * tag's value, not a thunk, and returns the tag to render:
+		 * `const TsrxDynamic_N = _tsrx_dynamic(expr);` (Vue:
+		 * `{ renderBlock: true, name: 'element_tag', source: '@tsrx/vue/element-tag' }`).
+		 * In type-only output, dynamic tags always lower to
 		 * `<TsrxDynamic is={expr}>` imported from `imports.dynamic`.
 		 */
 		dynamicFactory?: { name?: string; source?: string; renderBlock?: boolean };
@@ -508,6 +512,7 @@ export interface JsxPlatform {
 	 * runtime imports. Fields omitted here continue using `imports`.
 	 */
 	directRuntimeImports?: {
+		dynamicFactory?: { name?: string; source?: string; renderBlock?: boolean };
 		errorBoundary?: string;
 		tryBody?: string;
 		mergeRefs?: string;

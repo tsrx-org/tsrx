@@ -132,9 +132,15 @@ const vue_platform = {
 		dynamic: '@tsrx/vue/dynamic',
 		// Production output aliases dynamic tags to a scoped component const
 		// inside an expression-child IIFE — vue-jsx-vapor's own render block
-		// keeps the tag reactive, so no runtime import is needed; the type-only
-		// transform keeps the `Dynamic` component shape.
-		dynamicFactory: { renderBlock: true },
+		// keeps the tag reactive; the type-only transform keeps the `Dynamic`
+		// component shape. The alias is the runtime's `element_tag(expr)`,
+		// which keeps a string naming an element from resolving to the
+		// component that renders it.
+		dynamicFactory: {
+			renderBlock: true,
+			name: 'element_tag',
+			source: '@tsrx/vue/element-tag',
+		},
 		errorBoundary: '@tsrx/vue/error-boundary',
 		instanceComputed: '@tsrx/vue/instance-computed',
 		scope: '@tsrx/vue/scope',
@@ -143,6 +149,11 @@ const vue_platform = {
 		forOfIterableHelper: '@tsrx/vue/runtime/iterable',
 	},
 	directRuntimeImports: {
+		dynamicFactory: {
+			renderBlock: true,
+			name: 'element_tag',
+			source: '@tsrx/vue-runtime/element-tag',
+		},
 		errorBoundary: '@tsrx/vue-runtime/error-boundary',
 		instanceComputed: '@tsrx/vue-runtime/instance-computed',
 		scope: '@tsrx/vue-runtime/scope',

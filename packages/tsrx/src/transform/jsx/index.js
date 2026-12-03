@@ -1028,7 +1028,7 @@ function lower_dynamic_jsx_element(node, transform_context) {
 		transform_context.needs_dynamic_factory = true;
 
 		if (factory.renderBlock) {
-			// Import-free alias inside a reactive render block (Vue): the const
+			// An alias inside a reactive render block (Vue): the const
 			// is a plain snapshot and Vapor never re-runs setup, so the whole
 			// element is rebuilt in a native fragment whose expression-container
 			// child holds
@@ -1037,12 +1037,22 @@ function lower_dynamic_jsx_element(node, transform_context) {
 			// render blocks, which re-run the IIFE when the tag expression
 			// changes. The container is marked so downstream lone-child
 			// collapsing keeps it in expression-child position instead of
-			// unwrapping to a bare call.
+			// unwrapping to a bare call. With a `name` and `source`, the factory
+			// takes the tag's value and returns the tag to render:
+			// `const TsrxDynamic_1 = _tsrx_dynamic(expr);`.
 			const element = mark_dynamic_element(rebuild_element(local_id));
 			const wrapper = b.arrow(
 				[],
 				b.block(
-					[b.const(b.id(local), generated_expression), b.return(element)],
+					[
+						b.const(
+							b.id(local),
+							factory.name && factory.source
+								? b.call(b.id(DYNAMIC_FACTORY_LOCAL), generated_expression)
+								: generated_expression,
+						),
+						b.return(element),
+					],
 					has_location(node) ? node : undefined,
 				),
 			);
