@@ -665,6 +665,75 @@ export function Inner({ label = PREFIX }: { label?: string }) @{
 		expect(code).toContain('<i>{_$_Other_slots.default?.() ?? children}</i>');
 	});
 
+	it('reads children destructured from props in a nested block from the default slot', () => {
+		const { code } = compile(
+			`export function Card(props: any) @{
+				const kids = 'outer';
+				<div>
+					@if (props.open) {
+						const { children: kids = 'none' } = props;
+						type Kids = typeof kids;
+						type Keyed = { [kids in 'x']: kids };
+						<p>{kids}</p>
+					}
+					@if (props.open) {
+						let { children: edited } = props;
+						edited = 'edited';
+						<p>{edited}</p>
+					}
+					@if (props.open) {
+						const props = { children: 'mine' };
+						const { children: mine } = props;
+						<p>{mine}</p>
+					}
+					<i>{kids}</i>
+				</div>
+			}`,
+			'Card.tsrx',
+		);
+
+		expect(code).toContain('<p>{_$_Card_slots.default?.() ?? kids}</p>');
+		expect(code).toContain('type Kids = typeof kids;');
+		expect(code).toContain("type Keyed = {[kids in 'x']: kids};");
+		// A `let` can be assigned, and a block's own `props` isn't the component's.
+		expect(code).toContain('<p>{edited}</p>');
+		expect(code).toContain('<p>{mine}</p>');
+		expect(code).toContain('<i>{kids}</i>');
+	});
+
+	it("leaves a @catch helper's reassigned let of the children as written", () => {
+		const { code } = compile(
+			`export function Card(props: any) @{
+				@try {
+					<b>{'body'}</b>
+				} @pending {
+					<i />
+				} @catch (e) {
+					let { children: kids } = props;
+					kids = 'edited';
+					<p>{kids}</p>
+				}
+			}`,
+			'Card.tsrx',
+		);
+
+		expect(code).toContain('<p>{kids}</p>');
+	});
+
+	it('leaves typeof of a destructured children binding a type', () => {
+		const { code } = compile(
+			`export function Card(props: any) @{
+				const { children: kids } = props;
+				type Kids = typeof kids;
+				<p>{kids}</p>
+			}`,
+			'Card.tsrx',
+		);
+
+		expect(code).toContain('type Kids = typeof kids;');
+		expect(code).toContain('<p>{_$_Card_slots.default?.() ?? kids}</p>');
+	});
+
 	it('leaves children reads alone when props is shadowed', () => {
 		const { code } = compile(
 			`function Card(props) @{
@@ -2947,6 +3016,112 @@ export function Card(${params}: any) @{
 		expect(code).not.toContain('{<__TsrxErrorBoundary');
 	});
 
+	it('renders a @try whose body is a fragment through TsrxFragmentErrorBoundary', () => {
+		const source = `export function App() @{
+			<div>
+				@try {
+					<>
+						<Child />
+						<p>{'b'}</p>
+					</>
+				} @catch (error) {
+					<p>{'Failed'}</p>
+				}
+				@try {
+					<Child />
+				} @catch (error) {
+					<p>{'Failed'}</p>
+				}
+				@try {
+					const label = 'c';
+					<>
+						<Child />
+						<p>{label}</p>
+					</>
+				} @pending {
+					<i>{'wait'}</i>
+				} @catch (error) {
+					<p>{'Failed'}</p>
+				}
+			</div>
+		}`;
+		const { code, errors } = compile(source, 'App.tsrx');
+
+		expect(errors).toEqual([]);
+		expect(code).toContain('TsrxFragmentErrorBoundary as __TsrxFragmentErrorBoundary');
+		// The first body and the one in the Suspense: a fragment each.
+		expect(code.match(/<__TsrxFragmentErrorBoundary /g)).toHaveLength(2);
+		expect(code).toMatch(/default: \(\) => <__TsrxFragmentErrorBoundary [\s\S]*? sharesCatch \/>/);
+		// The second body, and the boundary around the Suspense.
+		expect(code.match(/<__TsrxErrorBoundary /g)).toHaveLength(2);
+		expect(compile_to_volar_mappings(source, 'App.tsrx').code).not.toContain(
+			'TsrxFragmentErrorBoundary',
+		);
+	});
+
+	it('imports only TsrxFragmentErrorBoundary when every @try body is a fragment', () => {
+		const { code } = compile(
+			`export function App() @{
+				@try {
+					<>
+						<Child />
+						<p>{'b'}</p>
+					</>
+				} @catch (error) {
+					<p>{'Failed'}</p>
+				}
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain(
+			"import { TsrxFragmentErrorBoundary as __TsrxFragmentErrorBoundary } from '@tsrx/vue/error-boundary';",
+		);
+		expect(code).not.toMatch(/\bTsrxErrorBoundary\b/);
+	});
+
+	it.each([
+		[
+			'a parameter',
+			`function custom(__TsrxErrorBoundary: any) {
+				return <__TsrxErrorBoundary content={() => <><b /><i /></>} />;
+			}`,
+		],
+		['a namespace', `namespace Widgets { export namespace __TsrxErrorBoundary {} }`],
+		['a class expression', `const Widget = class __TsrxErrorBoundary {};`],
+		["the fragment boundary's name", `const __TsrxFragmentErrorBoundary = 1;`],
+	])('leaves a module that binds a boundary name in %s as written', (_name, declaration) => {
+		const { code } = compile(
+			`${declaration}
+			export function App() @{
+				@try {
+					<>
+						<p />
+						<u />
+					</>
+				} @catch (e) {
+					<em />
+				}
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('TsrxFragmentErrorBoundary as');
+	});
+
+	it('leaves an authored element of the error boundary name in a module with no @catch', () => {
+		const { code } = compile(
+			`import { Widget as __TsrxErrorBoundary } from './widget';
+			export function App() @{
+				<__TsrxErrorBoundary content={() => <><b /><i /></>} />
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('TsrxFragmentErrorBoundary');
+		expect(code).toContain('<__TsrxErrorBoundary content=');
+	});
+
 	it('renders a @try with @pending and no @catch inside element children as a child element', () => {
 		const { code } = compile(
 			`function App() @{
@@ -4920,6 +5095,159 @@ describe("@tsrx/vue an element's @switch", () => {
 		expect(code.match(/_\$_instance_computed\(/g)).toHaveLength(1);
 		expect(code).toMatch(/<b v-if=\{[^]*?\}>\{'body'\}<\/b>/);
 		expect(compile_to_volar_mappings(source, 'App.tsrx').code).not.toContain('_$_case');
+	});
+
+	it('renders a @try body beside @pending without @catch that is only a choice as v-if elements', () => {
+		const source = `export function App(props: { kind: string }) @{
+			<div>
+				@try {
+					@if (props.kind === 'a') {
+						const label = props.kind + '!';
+						<b>{label}</b>
+					} @else {
+						<i>{'other'}</i>
+					}
+				} @pending {
+					<s>{'wait'}</s>
+				}
+				@try {
+					@switch (props.kind) {
+						@case 'a': {
+							<b>{'a'}</b>
+						}
+					}
+				} @pending {
+					<s>{'wait'}</s>
+				}
+			</div>
+		}`;
+		const { code, errors } = compile(source, 'App.tsrx');
+
+		expect(errors).toEqual([]);
+		expect(flat(code)).toContain(
+			flat(`return <><__TsrxScope v-if={props.kind === 'a'} __content={_$_scope_content(() => {
+				const label = props.kind + '!';
+				return <b>{label}</b>;
+			})} /><i v-else>{'other'}</i></>;`),
+		);
+		expect(code.match(/_\$_instance_computed\(/g)).toHaveLength(1);
+		expect(code).toMatch(/return <><b v-if=\{[^]*?\}>\{'a'\}<\/b><\/>;/);
+		expect(compile_to_volar_mappings(source, 'App.tsrx').code).not.toContain('v-if');
+	});
+
+	it('keeps the shared lowering for a @try body beside @pending whose choice has no v-if form', () => {
+		const { code, errors } = compile(
+			`export function App(props: { kind: string }) @{
+				@try {
+					@if (props.kind === 'a') {
+						const label = props.kind + '!';
+						<b>{label}</b>
+					} @else if (props.kind === 'b') {
+						<>
+							<i>{'b'}</i>
+							<i>{'b'}</i>
+						</>
+					} @else {
+						<u>{'other'}</u>
+					}
+				} @pending {
+					<s>{'wait'}</s>
+				}
+			}`,
+			'App.tsrx',
+		);
+
+		expect(errors).toEqual([]);
+		expect(code).not.toContain('v-if');
+		// The scope made for the first branch goes unused, and so does its import.
+		expect(code).not.toContain('TsrxScope');
+		expect(code).not.toContain('instance_computed');
+		expect(flat(code)).toContain(
+			flat(`return props.kind === 'a'
+				? (() => {
+					const label = props.kind + '!';
+					return <b>{label}</b>;
+				})()
+				: props.kind === 'b'`),
+		);
+	});
+
+	it.each([
+		['an element with a v- directive', `<b v-if={props.on}>{'a'}</b>`],
+		['a <template>', `<template><b>{'a'}</b></template>`],
+		["Vue's <Fragment>", `<Fragment><b>{'a'}</b><i>{'b'}</i></Fragment>`],
+		[
+			"Vue's <Fragment> after setup statements",
+			`const label = 'a';
+			<Fragment><b>{label}</b><i>{'b'}</i></Fragment>`,
+		],
+	])(
+		'keeps the shared lowering for a choice beside @pending with %s as a branch',
+		(_name, branch) => {
+			const { code, errors } = compile(
+				`import { Fragment } from 'vue';
+			export function App(props: { kind: string, on: boolean }) @{
+				<div>
+					@try {
+						@if (props.kind === 'a') {
+							${branch}
+						} @else {
+							<>
+								<i />
+								<u />
+							</>
+						}
+					} @pending {
+						<s>{'wait'}</s>
+					}
+					@try {
+						@switch (props.kind) {
+							@case 'a': {
+								${branch}
+							}
+							@default: {
+								<u />
+							}
+						}
+					} @pending {
+						<s>{'wait'}</s>
+					}
+				</div>
+			}`,
+				'App.tsrx',
+			);
+
+			expect(errors).toEqual([]);
+			expect(code).toMatch(/return props\.kind === 'a'\s*\?/);
+			expect(code).toContain('switch (props.kind)');
+			expect(code).not.toContain('instance_computed');
+			expect(code).not.toMatch(/v-else|<>\{props\.kind/);
+		},
+	);
+
+	it('lowers nothing for a choice beside @pending and @catch, which a boundary renders', () => {
+		const { code, errors } = compile(
+			`export function App(props: { kind: string }) @{
+				@try {
+					@switch (props.kind) {
+						@case 'a': {
+							const label = 'one';
+							<b>{label}</b>
+						}
+					}
+				} @pending {
+					<s>{'wait'}</s>
+				} @catch (e) {
+					<i>{String(e)}</i>
+				}
+			}`,
+			'App.tsrx',
+		);
+
+		expect(errors).toEqual([]);
+		expect(code).not.toContain('instance_computed');
+		expect(code).not.toContain('TsrxScope');
+		expect(code).not.toContain('scope_content');
 	});
 
 	it("leaves the default slot of an authored element named like the compiler's Suspense", () => {

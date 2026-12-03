@@ -60,6 +60,30 @@ export function App() @{
 	</div>
 }`,
 
+	'fragment.tsrx': `function boom(): string {
+	throw new Error('fragment');
+}
+export function App() @{
+	<div>
+		@try {
+			<>
+				<p>{'a'}</p>
+				<p>{'b'}</p>
+			</>
+		} @catch (e) {
+			<b>{String(e)}</b>
+		}
+		@try {
+			<>
+				<p>{boom()}</p>
+				<p>{'b'}</p>
+			</>
+		} @catch (e) {
+			<b>{String(e)}</b>
+		}
+	</div>
+}`,
+
 	'pending.tsrx': `export function App() @{
 	<div>
 		@try {
@@ -68,6 +92,55 @@ export function App() @{
 			<i>{'wait'}</i>
 		} @catch (e) {
 			<b>{String(e)}</b>
+		}
+	</div>
+}`,
+
+	'pending-choice.tsrx': `import { ref } from 'vue';
+const picked = ref(2);
+export function App() @{
+	<div>
+		@try {
+			@if (picked.value === 1) {
+				<i>{'one'}</i>
+			} @else if (picked.value === 2) {
+				<b>{'two'}</b>
+			} @else {
+				<u>{'other'}</u>
+			}
+		} @pending {
+			<s>{'wait'}</s>
+		}
+		@try {
+			@switch (picked.value) {
+				@case 1: {
+					<i>{'one'}</i>
+				}
+				@case 2: {
+					const label = 'case ' + picked.value;
+					<b>{label}</b>
+				}
+			}
+		} @pending {
+			<s>{'wait'}</s>
+		}
+		@try {
+			@if (picked.value === 1) {
+				<i>{'one'}</i>
+			}
+		} @pending {
+			<s>{'wait'}</s>
+		}
+		@try {
+			@if (picked.value === 2) {
+				<>
+					<em>{'single'}</em>
+				</>
+			} @else {
+				<u>{'other'}</u>
+			}
+		} @pending {
+			<s>{'wait'}</s>
 		}
 	</div>
 }`,
@@ -240,9 +313,27 @@ describe.each(/** @type {const} */ (['node', 'bundler']))(
 			});
 		});
 
+		// A fragment body renders through `TsrxFragmentErrorBoundary`, between
+		// the markers the client claims as it hydrates, and so does its @catch.
+		it('renders a fragment body between fragment markers, or the @catch', async () => {
+			expect(await render(build, 'fragment.tsrx')).toEqual({
+				html: '<div><!--[--><p>a</p><p>b</p><!--]--><!--[--><b>Error: fragment</b><!--]--></div>',
+				handled: [],
+			});
+		});
+
 		it('renders the body of a @try with @pending', async () => {
 			expect(await render(build, 'pending.tsrx')).toEqual({
 				html: '<div><p>body</p></div>',
+				handled: [],
+			});
+		});
+
+		// A body that is only an @if or a @switch renders its branches as `v-if`
+		// elements in a fragment, which the client hydrates.
+		it('renders the branch or case a body that is only a choice picks, in a fragment', async () => {
+			expect(await render(build, 'pending-choice.tsrx')).toEqual({
+				html: '<div><!--[--><b>two</b><!--]--><!--[--><b>case 2</b><!--]--><!--[--><!----><!--]--><!--[--><em>single</em><!--]--></div>',
 				handled: [],
 			});
 		});

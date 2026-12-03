@@ -206,8 +206,8 @@ const vue_platform = {
 			ifStatement: render_if_statement,
 			switchStatement: render_switch_statement,
 		},
-		createPendingBoundary(try_content, fallback_content, ctx) {
-			return create_vapor_pending_boundary(try_content, fallback_content, ctx);
+		createPendingBoundary(try_content, fallback_content, ctx, node) {
+			return create_vapor_pending_boundary(try_content, fallback_content, ctx, node);
 		},
 		createErrorFallbackComponent(catch_body_nodes, catch_params, ctx, node) {
 			// Only the runtime `@pending` boundary renders the component (see
@@ -269,6 +269,7 @@ const vue_platform = {
 			if (!ctx.typeOnly) {
 				read_catch_helper_children(program, ctx);
 				render_element_switches_as_directives(program, ctx);
+				mark_fragment_boundaries(program, ctx);
 			}
 			inject_vue_imports(program, ctx);
 		},
@@ -302,6 +303,20 @@ export function transform(ast, source, filename, options, analysis) {
 /** Local name for the `TsrxPendingBody` that renders a `@pending` body. */
 const PENDING_BODY_INTERNAL_NAME = '__TsrxPendingBody';
 
+/**
+ * Local name for the `TsrxFragmentErrorBoundary` a `@try` whose body is a
+ * fragment renders (`mark_fragment_boundaries`).
+ */
+const FRAGMENT_ERROR_BOUNDARY_INTERNAL_NAME = '__TsrxFragmentErrorBoundary';
+
+/**
+ * The compiles that render a `TsrxFragmentErrorBoundary`, and whether one
+ * still renders a `TsrxErrorBoundary`.
+ *
+ * @type {WeakMap<TransformContext, { plain: boolean }>}
+ */
+const fragment_boundary_contexts = new WeakMap();
+
 /** Local name for the `TsrxScope` a branch with setup statements renders in. */
 const SCOPE_INTERNAL_NAME = '__TsrxScope';
 /** Local name for the `scope_content` that wraps a scope's `content`. */
@@ -311,14 +326,236 @@ const SCOPE_CONTENT_INTERNAL_NAME = IDENTIFIER_OBFUSCATION_PREFIX + 'scope_conte
  * @param {ESTreeJSX.JSXRenderNode} try_content
  * @param {ESTreeJSX.JSXRenderNode} fallback_content
  * @param {TransformContext} ctx
+ * @param {AST.TryStatement} [node]
  * @returns {AST.TSRXJSXElement}
  */
-function create_vapor_pending_boundary(try_content, fallback_content, ctx) {
+function create_vapor_pending_boundary(try_content, fallback_content, ctx, node) {
+	const body = jsx_child_to_expression(try_content);
+	// With `@catch`, the default slot renders the body through a boundary
+	// instead (`createErrorBoundary`), which replaces this slot.
 	return create_vapor_pending_boundary_from_default_slot(
-		b.arrow([], jsx_child_to_expression(try_content)),
+		b.arrow([], ctx.typeOnly || node?.handler ? body : with_reactive_choice(body, ctx)),
 		fallback_content,
 		ctx,
 	);
+}
+
+/**
+ * The body of a `@try` with `@pending` and no `@catch`, with the output of a
+ * body that is one `@if` or `@switch` made to follow what it reads.
+ * `Suspense` calls its `default` slot once, so the shared lowering, a ternary
+ * or the IIFE of a `switch` that the body returns, would keep the branch or
+ * case it picked first. Instead the body returns a fragment of the branches
+ * or cases as `v-if` / `v-else-if` / `v-else` elements, as a host element's
+ * child choice renders (`render_element_ifs_as_directives`,
+ * `switch_directive_elements`): vue-jsx-vapor makes them `createIf`s, which
+ * switch when the choice does, keep the branch mounted while it stays chosen,
+ * and hydrate the branch the server rendered, or its `<!---->`. A branch or
+ * case with setup statements renders through `TsrxScope`, so they run once
+ * each time it mounts. The `computed` of a `@switch` is declared in the body,
+ * after its statements, and lives as long as one render of it.
+ *
+ * A two-way `@if` with a branch that is a fragment (`<>`) is a fragment
+ * around the ternary, one `createIf` that hydrates either branch, when the
+ * other branch is a fragment too or an element that could take a directive.
+ * Anything else keeps the shared lowering, as before: a chain of `@else if`
+ * or a `@switch` with such a branch or case (the server renders a later one
+ * in a fragment that the inner `createIf` doesn't hydrate), a branch that may
+ * render nothing beside one that isn't an element (the client's empty branch
+ * doesn't hydrate the server's `<!---->`), an element with a `v-` directive
+ * of its own, a
+ * `<template>` or Vue's `<Fragment>` (`is_fragment_component`), a branch that
+ * calls an owner function, and a loop. With `@catch` the body renders
+ * through a boundary instead.
+ *
+ * @param {AST.Expression} expression
+ * @param {TransformContext} ctx
+ * @returns {AST.Expression}
+ */
+function with_reactive_choice(expression, ctx) {
+	// The shared lowering's `(() => { …statements; return output; })()`.
+	if (
+		expression.type === 'CallExpression' &&
+		expression.arguments.length === 0 &&
+		expression.callee.type === 'ArrowFunctionExpression' &&
+		!expression.callee.async &&
+		expression.callee.body.type === 'BlockStatement'
+	) {
+		const callee = expression.callee;
+		const body = /** @type {AST.BlockStatement} */ (callee.body);
+		const last = body.body.at(-1);
+		if (last?.type !== 'ReturnStatement' || !last.argument) return expression;
+		/** @type {AST.Statement[]} */
+		const declarations = [];
+		const argument = reactive_choice(last.argument, declarations, ctx);
+		if (argument === last.argument) return expression;
+		return {
+			...expression,
+			callee: {
+				...callee,
+				body: {
+					...body,
+					body: [...body.body.slice(0, -1), ...declarations, { ...last, argument }],
+				},
+			},
+		};
+	}
+	/** @type {AST.Statement[]} */
+	const declarations = [];
+	const output = reactive_choice(expression, declarations, ctx);
+	return declarations.length
+		? b.call(b.arrow([], b.block([...declarations, b.return(output)])))
+		: output;
+}
+
+/**
+ * `node`, the output of a `@try` body (`with_reactive_choice`), as a fragment
+ * that follows the choice it makes, pushing the `computed` of a `@switch` to
+ * `declarations`; `node` itself when it isn't a choice that can.
+ *
+ * @param {AST.Expression} node
+ * @param {AST.Statement[]} declarations
+ * @param {TransformContext} ctx
+ * @returns {AST.Expression}
+ */
+function reactive_choice(node, declarations, ctx) {
+	if (is_lowered_switch(node)) {
+		const statement = lowered_switch_statement(node);
+		if (
+			statement.cases.some((switch_case) => {
+				const output = switch_case.consequent[0];
+				return is_fragment_component(
+					output.type === 'ReturnStatement' ? output.argument : returned_output(output),
+				);
+			})
+		) {
+			return node;
+		}
+		const elements = switch_directive_elements(node, declarations, ctx);
+		return elements
+			? /** @type {AST.Expression} */ (/** @type {unknown} */ (b.jsx_fragment(elements)))
+			: node;
+	}
+	if (
+		node.type !== 'ConditionalExpression' ||
+		!(
+			/** @type {Record<string, unknown> | undefined} */ (/** @type {unknown} */ (node.metadata))?.[
+				VAPOR_IF_METADATA
+			]
+		)
+	) {
+		return node;
+	}
+	// `node` is a choice, and stays one.
+	const unwrapped = /** @type {AST.ConditionalExpression} */ (unwrap_single_element_branches(node));
+	if (has_fragment_component_branch(unwrapped)) return node;
+	const needs_scope = ctx.needs_scope;
+	const scoped = scope_statement_branches(unwrapped, ctx);
+	const branches = if_directive_branches(scoped, true);
+	if (branches) {
+		const children = branches.branches.map((branch, index) =>
+			with_directive(branch.element, index ? 'v-else-if' : 'v-if', branch.test),
+		);
+		if (branches.else) children.push(with_directive(branches.else, 'v-else'));
+		return /** @type {AST.Expression} */ (/** @type {unknown} */ (b.jsx_fragment(children)));
+	}
+	if (
+		scoped.type === 'ConditionalExpression' &&
+		[scoped.consequent, scoped.alternate].every(
+			(branch) => branch.type === 'JSXFragment' || takes_directive(branch, true),
+		)
+	) {
+		return /** @type {AST.Expression} */ (
+			/** @type {unknown} */ (b.jsx_fragment([to_jsx_expression_container(scoped)]))
+		);
+	}
+	// The scopes made for the branches go unused.
+	ctx.needs_scope = needs_scope;
+	return node;
+}
+
+/**
+ * Whether `node` is a `<Fragment>` (or `<Vue.Fragment>`) element, which
+ * vue-jsx-vapor renders as its children, flattened into the branch on the
+ * client but in a fragment of their own on the server, which the client's
+ * branch doesn't hydrate: a choice with one keeps the shared lowering.
+ *
+ * @param {AST.Node | null | undefined} node
+ * @returns {boolean}
+ */
+function is_fragment_component(node) {
+	if (node?.type !== 'JSXElement') return false;
+	const name = /** @type {ESTreeJSX.JSXElement} */ (/** @type {unknown} */ (node)).openingElement
+		.name;
+	return (
+		(name.type === 'JSXIdentifier' && name.name === 'Fragment') ||
+		(name.type === 'JSXMemberExpression' && name.property.name === 'Fragment')
+	);
+}
+
+/**
+ * The choice `node` with each branch that is a fragment around one element
+ * (`<><b /></>`) replaced by that element. vue-jsx-vapor's client build
+ * renders such a fragment as the element, while its server build keeps the
+ * fragment's `<!--[-->` range, which the client's branch then doesn't
+ * hydrate.
+ *
+ * @param {AST.Expression} node
+ * @returns {AST.Expression}
+ */
+function unwrap_single_element_branches(node) {
+	if (node.type === 'ConditionalExpression') {
+		const consequent = unwrap_single_element_branches(node.consequent);
+		const alternate = unwrap_single_element_branches(node.alternate);
+		return consequent === node.consequent && alternate === node.alternate
+			? node
+			: { ...node, consequent, alternate };
+	}
+	if (/** @type {AST.Node} */ (node).type !== 'JSXFragment') return node;
+	const children = /** @type {ESTreeJSX.JSXFragment} */ (
+		/** @type {unknown} */ (node)
+	).children.filter((child) => !(child.type === 'JSXText' && !child.value.trim()));
+	return children.length === 1 && children[0].type === 'JSXElement'
+		? /** @type {AST.Expression} */ (/** @type {unknown} */ (children[0]))
+		: node;
+}
+
+/**
+ * Whether a branch of the choice `node` renders a `<Fragment>` element
+ * (`is_fragment_component`), also after its setup statements.
+ *
+ * @param {AST.Expression} node
+ * @returns {boolean}
+ */
+function has_fragment_component_branch(node) {
+	if (node.type === 'ConditionalExpression') {
+		return (
+			has_fragment_component_branch(node.consequent) ||
+			has_fragment_component_branch(node.alternate)
+		);
+	}
+	return is_fragment_component(node) || is_fragment_component(returned_output(node));
+}
+
+/**
+ * What a branch with setup statements, the shared lowering's
+ * `(() => { …statements; return <p />; })()`, or a case's block returns.
+ *
+ * @param {AST.Node | null | undefined} node
+ * @returns {AST.Node | null}
+ */
+function returned_output(node) {
+	const block =
+		node?.type === 'BlockStatement'
+			? node
+			: node?.type === 'CallExpression' &&
+				  node.arguments.length === 0 &&
+				  node.callee.type === 'ArrowFunctionExpression' &&
+				  node.callee.body.type === 'BlockStatement'
+				? node.callee.body
+				: null;
+	const last = block?.body.at(-1);
+	return last?.type === 'ReturnStatement' ? (last.argument ?? null) : null;
 }
 
 /**
@@ -2191,6 +2428,8 @@ function rewrite_children_reads(body, state) {
 				if (
 					is_children_binding(node, state) &&
 					parent &&
+					// `typeof kids` or a mapped type's key in a type isn't a read.
+					!path.some(is_type_node) &&
 					is_runtime_reference(node, parent) &&
 					!is_written(node, path) &&
 					!is_binding_position(node, parent, path.at(-2))
@@ -2218,13 +2457,96 @@ function rewrite_children_reads(body, state) {
 			StaticBlock: rewrite_static_block_shadowed_refs,
 			TSEnumDeclaration: rewrite_enum_shadowed_refs,
 			BlockStatement(node, context) {
+				const destructured = children_destructured_in(
+					node,
+					context.path.length === 0,
+					context.state,
+				);
+				const children_names = destructured.size
+					? new Set([...context.state.children_names, ...destructured])
+					: context.state.children_names;
 				// The component body declares the destructured `children` binding;
 				// it cannot redeclare the props parameter or its bindings.
-				if (context.path.length === 0) return context.next();
-				return rewrite_block_shadowed_refs(node, context);
+				if (context.path.length === 0) return context.next({ ...context.state, children_names });
+				const shadowed_names = new Set(context.state.shadowed_names);
+				collect_block_lexical_names(node.body, shadowed_names);
+				for (const name of destructured) shadowed_names.delete(name);
+				return context.next({ ...context.state, children_names, shadowed_names });
 			},
 		})
 	);
+}
+
+/**
+ * TypeScript nodes whose children are read at runtime, unlike a type's.
+ */
+const RUNTIME_TS_NODES = new Set([
+	'TSAsExpression',
+	'TSSatisfiesExpression',
+	'TSNonNullExpression',
+	'TSTypeAssertion',
+	'TSInstantiationExpression',
+	'TSEnumDeclaration',
+	'TSEnumBody',
+	'TSEnumMember',
+	'TSModuleDeclaration',
+	'TSModuleBlock',
+	'TSExportAssignment',
+	'TSParameterProperty',
+	'TSImportEqualsDeclaration',
+	'TSExternalModuleReference',
+]);
+
+/**
+ * Whether `node` is part of a type, where an identifier is a type's name,
+ * `typeof x` or a mapped type's key, not a read.
+ *
+ * @param {AST.Node} node
+ * @returns {boolean}
+ */
+function is_type_node(node) {
+	return node.type.startsWith('TS') && !RUNTIME_TS_NODES.has(node.type);
+}
+
+/**
+ * The `children` bindings `block` destructures from the props, as
+ * `const { children: kids } = props;`, where `props` is the component's: in
+ * a branch, a `@try` or `@catch` body, a `@catch` helper's body or a
+ * function, as at the top of the component's body (where
+ * `read_children_from_default_slot` takes any of them, as it did). Only a
+ * `const` counts here: a nested `var` belongs to the function, and a `let`
+ * can be assigned another value, which a read must then render rather than
+ * the slot.
+ *
+ * @param {AST.BlockStatement} block
+ * @param {boolean} root the body of the function the walk started at
+ * @param {ChildrenReadState} state
+ * @returns {Set<string>}
+ */
+function children_destructured_in(block, root, state) {
+	/** @type {Set<string>} */
+	const names = new Set();
+	const props_name = state.props_name;
+	if (!props_name || state.shadowed_names.has(props_name)) return names;
+	if (!root) {
+		/** @type {Set<string>} */
+		const declared = new Set();
+		collect_block_lexical_names(block.body, declared);
+		if (declared.has(props_name)) return names;
+	}
+	for (const statement of block.body) {
+		if (statement.type !== 'VariableDeclaration' || statement.kind !== 'const') continue;
+		for (const declarator of statement.declarations) {
+			if (
+				declarator.id.type === 'ObjectPattern' &&
+				declarator.init?.type === 'Identifier' &&
+				declarator.init.name === props_name
+			) {
+				add_children_binding_names(declarator.id, names);
+			}
+		}
+	}
+	return names;
 }
 
 /**
@@ -2702,15 +3024,19 @@ function read_children_or_default_slot(read, parent, state) {
 	state.rewrites.count += 1;
 	const slot = b.member(clone_identifier(state.slots_id), 'default');
 	const fallback = read.type === 'Identifier' ? state.children_defaults.get(read.name) : undefined;
-	const prop = state.children_prop_id
-		? clone_identifier(state.children_prop_id)
-		: read.type === 'Identifier' && fallback
-			? b.conditional(
-					b.binary('===', read, b.unary('void', b.literal(0))),
-					clone_ast_node(fallback),
-					clone_identifier(read),
-				)
-			: read;
+	// A `@catch` helper reads the component's `children` prop through the prop
+	// the component passes it (`children_prop_id`); a binding it destructures
+	// from the component's props holds that prop already, with its default.
+	const prop =
+		state.children_prop_id && read.type !== 'Identifier'
+			? clone_identifier(state.children_prop_id)
+			: read.type === 'Identifier' && fallback
+				? b.conditional(
+						b.binary('===', read, b.unary('void', b.literal(0))),
+						clone_ast_node(fallback),
+						clone_identifier(read),
+					)
+				: read;
 	return b.logical('??', is_test_position(read, parent) ? slot : b.maybe_call(slot), prop);
 }
 
@@ -4175,6 +4501,178 @@ function render_element_ifs_as_directives(program, transform_context) {
 		})
 	);
 	program.body = walked.body;
+}
+
+/**
+ * Renders each boundary whose body is a fragment as `TsrxFragmentErrorBoundary`,
+ * the same boundary marked `__multiRoot`. The server renders a fragment body
+ * between `<!--[-->` and `<!--]-->`, and Vapor hydrates that range only for a
+ * component marked so: as `TsrxErrorBoundary`, the body's first node met the
+ * range's start, Vue threw reading `nodeType`, and the body stopped updating.
+ * A body that is a component or an element keeps `TsrxErrorBoundary`: the
+ * server renders no range around it, or the component's own (a VDOM
+ * component hydrates its own). Runs after the passes that find the boundary
+ * by name, and only in a module that renders one and binds neither name
+ * itself (`binds_name`), so an authored element of that name stays as
+ * written and an authored binding doesn't take the new one's place.
+ *
+ * @param {AST.Program} program
+ * @param {TransformContext} transform_context
+ * @returns {void}
+ */
+function mark_fragment_boundaries(program, transform_context) {
+	if (
+		!transform_context.needs_error_boundary ||
+		binds_name(/** @type {AST.Node} */ (program), ERROR_BOUNDARY_INTERNAL_NAME) ||
+		binds_name(/** @type {AST.Node} */ (program), FRAGMENT_ERROR_BOUNDARY_INTERNAL_NAME)
+	) {
+		return;
+	}
+	const state = { plain: false, fragment: false };
+	walk(/** @type {AST.Node} */ (program), null, {
+		JSXElement(node, { next }) {
+			const element = /** @type {ESTreeJSX.JSXElement} */ (/** @type {unknown} */ (node));
+			const name = element.openingElement.name;
+			if (name.type === 'JSXIdentifier' && name.name === ERROR_BOUNDARY_INTERNAL_NAME) {
+				if (renders_fragment_content(element)) {
+					name.name = FRAGMENT_ERROR_BOUNDARY_INTERNAL_NAME;
+					if (element.closingElement?.name.type === 'JSXIdentifier') {
+						element.closingElement.name.name = FRAGMENT_ERROR_BOUNDARY_INTERNAL_NAME;
+					}
+					state.fragment = true;
+				} else {
+					state.plain = true;
+				}
+			}
+			next();
+		},
+	});
+	if (state.fragment) fragment_boundary_contexts.set(transform_context, { plain: state.plain });
+}
+
+/**
+ * Whether `node` declares a binding named `name` anywhere: an import, a
+ * declaration, a function's, class's, enum's or namespace's name, a parameter
+ * or a `catch` parameter. The compiler's own import of that name comes later.
+ *
+ * @param {AST.Node} node
+ * @param {string} name
+ * @returns {boolean}
+ */
+function binds_name(node, name) {
+	let found = false;
+	/** @param {AST.Pattern | null | undefined} pattern */
+	const check = (pattern) => {
+		if (pattern && get_pattern_names([pattern]).has(name)) found = true;
+	};
+	walk(node, null, {
+		ImportSpecifier(node) {
+			if (node.local.name === name) found = true;
+		},
+		ImportDefaultSpecifier(node) {
+			if (node.local.name === name) found = true;
+		},
+		ImportNamespaceSpecifier(node) {
+			if (node.local.name === name) found = true;
+		},
+		VariableDeclarator(node, { next }) {
+			check(/** @type {AST.Pattern} */ (node.id));
+			next();
+		},
+		FunctionDeclaration(node, { next }) {
+			if (node.id?.name === name) found = true;
+			for (const param of node.params) check(/** @type {AST.Pattern} */ (param));
+			next();
+		},
+		FunctionExpression(node, { next }) {
+			if (node.id?.name === name) found = true;
+			for (const param of node.params) check(/** @type {AST.Pattern} */ (param));
+			next();
+		},
+		ArrowFunctionExpression(node, { next }) {
+			for (const param of node.params) check(/** @type {AST.Pattern} */ (param));
+			next();
+		},
+		ClassDeclaration(node, { next }) {
+			if (node.id?.name === name) found = true;
+			next();
+		},
+		ClassExpression(node, { next }) {
+			if (node.id?.name === name) found = true;
+			next();
+		},
+		TSEnumDeclaration(node, { next }) {
+			if (node.id.name === name) found = true;
+			next();
+		},
+		TSModuleDeclaration(node, { next }) {
+			if (node.id.type === 'Identifier' && node.id.name === name) found = true;
+			next();
+		},
+		TSImportEqualsDeclaration(node, { next }) {
+			if (node.id.name === name) found = true;
+			next();
+		},
+		CatchClause(node, { next }) {
+			check(/** @type {AST.Pattern | null} */ (node.param));
+			next();
+		},
+	});
+	return found;
+}
+
+/**
+ * Whether a boundary's `content` returns a fragment: `() => <>…</>`, or the
+ * shared lowering's `() => (() => { …; return <>…</>; })()`, or a body
+ * whose `@switch`es lowered, `() => { …; return <>…</>; }`.
+ *
+ * @param {ESTreeJSX.JSXElement} element
+ * @returns {boolean}
+ */
+function renders_fragment_content(element) {
+	const attribute = element.openingElement.attributes.find(
+		(attribute) =>
+			attribute.type === 'JSXAttribute' &&
+			attribute.name.type === 'JSXIdentifier' &&
+			attribute.name.name === 'content',
+	);
+	const value =
+		attribute?.type === 'JSXAttribute' && attribute.value?.type === 'JSXExpressionContainer'
+			? /** @type {AST.Expression} */ (attribute.value.expression)
+			: null;
+	if (value?.type !== 'ArrowFunctionExpression' || value.params.length) return false;
+	return returns_fragment(/** @type {AST.Expression | AST.BlockStatement} */ (value.body));
+}
+
+/**
+ * @param {AST.Expression | AST.BlockStatement} body
+ * @returns {boolean}
+ */
+function returns_fragment(body) {
+	if (body.type === 'BlockStatement') {
+		const last = body.body.at(-1);
+		return last?.type === 'ReturnStatement' && !!last.argument && returns_fragment(last.argument);
+	}
+	if (
+		body.type === 'ParenthesizedExpression' ||
+		body.type === 'TSAsExpression' ||
+		body.type === 'TSSatisfiesExpression' ||
+		body.type === 'TSNonNullExpression'
+	) {
+		return returns_fragment(
+			/** @type {{ expression: AST.Expression }} */ (/** @type {unknown} */ (body)).expression,
+		);
+	}
+	if (
+		body.type === 'CallExpression' &&
+		body.arguments.length === 0 &&
+		body.callee.type === 'ArrowFunctionExpression' &&
+		body.callee.params.length === 0 &&
+		!body.callee.async
+	) {
+		return returns_fragment(/** @type {AST.Expression | AST.BlockStatement} */ (body.callee.body));
+	}
+	return /** @type {{ type: string }} */ (body).type === 'JSXFragment';
 }
 
 /**
@@ -6815,12 +7313,25 @@ function inject_vue_imports(program, transform_context) {
 		}
 	}
 
-	if (transform_context.needs_error_boundary) {
+	const fragment_boundaries = fragment_boundary_contexts.get(transform_context);
+	if (
+		transform_context.needs_error_boundary &&
+		(!fragment_boundaries || fragment_boundaries.plain)
+	) {
 		ensure_named_import(
 			program,
 			transform_context.platform.imports.errorBoundary,
 			'TsrxErrorBoundary',
 			ERROR_BOUNDARY_INTERNAL_NAME,
+		);
+	}
+
+	if (fragment_boundaries) {
+		ensure_named_import(
+			program,
+			transform_context.platform.imports.errorBoundary,
+			'TsrxFragmentErrorBoundary',
+			FRAGMENT_ERROR_BOUNDARY_INTERNAL_NAME,
 		);
 	}
 

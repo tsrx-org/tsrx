@@ -35,6 +35,12 @@ export interface TsrxErrorBoundaryComponent {
 
 export const TsrxErrorBoundary: TsrxErrorBoundaryComponent;
 
+/**
+ * `TsrxErrorBoundary` for a `@try` body that is a fragment: marked
+ * `__multiRoot`, so hydration claims the fragment's server range.
+ */
+export const TsrxFragmentErrorBoundary: TsrxErrorBoundaryComponent & { __multiRoot: true };
+
 export interface TsrxPendingBodyProps {
 	/** Renders the `@pending` body. See {@link TsrxErrorBoundaryProps.content}. */
 	content: () => unknown;

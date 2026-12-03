@@ -637,6 +637,85 @@ function BodySwitchSuspendsApp(props: { promise: Loader }) @{
 	}
 }
 
+let branch_setups = 0;
+
+function WholeIfApp() @{
+	@try {
+		@if (body_case.value === 1) {
+			<i>{'one'}</i>
+		} @else if (body_case.value === 2) {
+			<b>{'two'}</b>
+		} @else {
+			<BodyCounter />
+		}
+	} @pending {
+		<s>{'wait'}</s>
+	}
+}
+
+function WholeIfStatementsApp() @{
+	@try {
+		@if (body_case.value > 1) {
+			const picked = body_case.value;
+			branch_setups++;
+			<p class="picked">
+				{'picked ' + picked}
+				<BodyCounter />
+			</p>
+		}
+	} @pending {
+		<s>{'wait'}</s>
+	}
+}
+
+function WholeSwitchApp() @{
+	@try {
+		@switch (body_case.value) {
+			@case 1: {
+				<i>{'one'}</i>
+			}
+			@case 2: {
+				const picked = body_case.value;
+				branch_setups++;
+				<p class="picked">{'picked ' + picked}</p>
+			}
+			@default: {
+				<BodyCounter />
+			}
+		}
+	} @pending {
+		<s>{'wait'}</s>
+	}
+}
+
+function WholeFragmentIfApp() @{
+	@try {
+		@if (body_case.value === 1) {
+			<>
+				<i>{'one'}</i>
+				<b>{'b'}</b>
+			</>
+		} @else {
+			<BodyCounter />
+		}
+	} @pending {
+		<s>{'wait'}</s>
+	}
+}
+
+function WholeIfSuspendsApp(props: { promise: Loader }) @{
+	const AsyncChild = defineVaporAsyncComponent(() => props.promise);
+	@try {
+		@if (body_case.value === 1) {
+			<AsyncChild value="loaded" />
+		} @else {
+			<BodyCounter />
+		}
+	} @pending {
+		<s>{'wait'}</s>
+	}
+}
+
 const kid_count = ref(0);
 
 function throw_now(): string {
@@ -675,6 +754,27 @@ function AliasCatch(props: any) @{
 			<b class="member">{props.children}</b>
 		</section>
 	}
+}
+
+function DestructuredCatch(props: any) @{
+	@try {
+		<b>{throw_now()}</b>
+	} @pending {
+		<i />
+	} @catch (e) {
+		const { children: kids = 'none' } = props;
+		<p class="destructured">{kids}</p>
+	}
+}
+
+function DestructuredCatchApp() @{
+	<>
+		<DestructuredCatch>
+			<u>{'kid'}</u>
+		</DestructuredCatch>
+		<DestructuredCatch />
+		<DestructuredCatch children="prop" />
+	</>
 }
 
 function NestedCatch(props: any) @{
@@ -1388,6 +1488,124 @@ describe('tsrx-vue @try body beside @pending, without @catch', () => {
 	});
 });
 
+describe('tsrx-vue @try body beside @pending, without @catch, that is only a choice', () => {
+	// `Suspense` calls the body once: a lone `@if` or `@switch` renders as
+	// `v-if` / `v-else-if` / `v-else` elements in a fragment, which follow it.
+	function text() {
+		return container.innerHTML.replace(/<!--.*?-->/g, '');
+	}
+
+	beforeEach(() => {
+		body_case.value = 1;
+		body_counter_setups = 0;
+		branch_setups = 0;
+	});
+
+	it('follows an @if / @else if / @else, and keeps the branch while it stays chosen', async () => {
+		await render(WholeIfApp);
+		expect(text()).toBe('<i>one</i>');
+
+		body_case.value = 2;
+		await flush();
+		expect(text()).toBe('<b>two</b>');
+
+		body_case.value = 3;
+		await flush();
+		(container.querySelector('.count') as HTMLElement).click();
+		await flush();
+		body_case.value = 4;
+		await flush();
+		expect(text()).toBe('<button class="count">count 1</button>');
+		expect(body_counter_setups).toBe(1);
+
+		body_case.value = 1;
+		await flush();
+		expect(text()).toBe('<i>one</i>');
+	});
+
+	it("runs a branch's setup statements once each time it mounts", async () => {
+		await render(WholeIfStatementsApp);
+		expect(text()).toBe('');
+
+		body_case.value = 2;
+		await flush();
+		(container.querySelector('.count') as HTMLElement).click();
+		await flush();
+		body_case.value = 3;
+		await flush();
+		expect(text()).toBe('<p class="picked">picked 2<button class="count">count 1</button></p>');
+		expect(branch_setups).toBe(1);
+
+		body_case.value = 1;
+		await flush();
+		expect(text()).toBe('');
+
+		body_case.value = 3;
+		await flush();
+		expect(text()).toBe('<p class="picked">picked 3<button class="count">count 0</button></p>');
+		expect(branch_setups).toBe(2);
+	});
+
+	it('follows a @switch, and keeps the case while it stays picked', async () => {
+		await render(WholeSwitchApp);
+		expect(text()).toBe('<i>one</i>');
+
+		body_case.value = 2;
+		await flush();
+		expect(text()).toBe('<p class="picked">picked 2</p>');
+		expect(branch_setups).toBe(1);
+
+		body_case.value = 3;
+		await flush();
+		(container.querySelector('.count') as HTMLElement).click();
+		await flush();
+		body_case.value = 4;
+		await flush();
+		expect(text()).toBe('<button class="count">count 1</button>');
+		expect(body_counter_setups).toBe(1);
+
+		body_case.value = 2;
+		await flush();
+		expect(text()).toBe('<p class="picked">picked 2</p>');
+		expect(branch_setups).toBe(2);
+	});
+
+	it('follows an @if / @else whose branch is a fragment', async () => {
+		await render(WholeFragmentIfApp);
+		expect(text()).toBe('<i>one</i><b>b</b>');
+
+		body_case.value = 2;
+		await flush();
+		(container.querySelector('.count') as HTMLElement).click();
+		await flush();
+		body_case.value = 3;
+		await flush();
+		expect(text()).toBe('<button class="count">count 1</button>');
+
+		body_case.value = 1;
+		await flush();
+		expect(text()).toBe('<i>one</i><b>b</b>');
+	});
+
+	it('shows the @pending body while the chosen branch suspends, then follows', async () => {
+		const { promise, resolve } = deferred();
+		await render(WholeIfSuspendsApp, { promise });
+		expect(html()).toBe('<s>wait</s>');
+
+		resolve(Resolved);
+		await flush();
+		expect(text()).toBe('<p class="resolved">loaded</p>');
+
+		body_case.value = 2;
+		await flush();
+		expect(text()).toBe('<button class="count">count 0</button>');
+
+		body_case.value = 1;
+		await flush();
+		expect(text()).toBe('<p class="resolved">loaded</p>');
+	});
+});
+
 describe('tsrx-vue @catch beside @pending', () => {
 	// The @catch body renders through a helper component, which reads the
 	// component's children and bindings as the component does.
@@ -1419,6 +1637,13 @@ describe('tsrx-vue @catch beside @pending', () => {
 		await render(AliasCatchApp);
 		expect(html()).toBe(
 			'<section><i class="alias"><u>kid</u></i><b class="member"><u>kid</u></b></section>',
+		);
+	});
+
+	it('renders the children destructured from props in the @catch body, or its default', async () => {
+		await render(DestructuredCatchApp);
+		expect(html()).toBe(
+			'<p class="destructured"><u>kid</u></p><p class="destructured">none</p><p class="destructured">prop</p>',
 		);
 	});
 
