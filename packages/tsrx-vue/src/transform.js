@@ -269,6 +269,7 @@ const vue_platform = {
 			if (!ctx.typeOnly) {
 				read_catch_helper_children(program, ctx);
 				render_element_switches_as_directives(program, ctx);
+				mark_fragment_boundaries(program, ctx);
 			}
 			inject_vue_imports(program, ctx);
 		},
@@ -301,6 +302,20 @@ export function transform(ast, source, filename, options, analysis) {
 
 /** Local name for the `TsrxPendingBody` that renders a `@pending` body. */
 const PENDING_BODY_INTERNAL_NAME = '__TsrxPendingBody';
+
+/**
+ * Local name for the `TsrxFragmentErrorBoundary` a `@try` whose body is a
+ * fragment renders (`mark_fragment_boundaries`).
+ */
+const FRAGMENT_ERROR_BOUNDARY_INTERNAL_NAME = '__TsrxFragmentErrorBoundary';
+
+/**
+ * The compiles that render a `TsrxFragmentErrorBoundary`, and whether one
+ * still renders a `TsrxErrorBoundary`.
+ *
+ * @type {WeakMap<TransformContext, { plain: boolean }>}
+ */
+const fragment_boundary_contexts = new WeakMap();
 
 /** Local name for the `TsrxScope` a branch with setup statements renders in. */
 const SCOPE_INTERNAL_NAME = '__TsrxScope';
@@ -4178,6 +4193,100 @@ function render_element_ifs_as_directives(program, transform_context) {
 }
 
 /**
+ * Renders each boundary whose body is a fragment as `TsrxFragmentErrorBoundary`,
+ * the same boundary marked `__multiRoot`. The server renders a fragment body
+ * between `<!--[-->` and `<!--]-->`, and Vapor hydrates that range only for a
+ * component marked so: as `TsrxErrorBoundary`, the body's first node met the
+ * range's start, Vue threw reading `nodeType`, and the body stopped updating.
+ * A body that is a component or an element keeps `TsrxErrorBoundary`: the
+ * server renders no range around it, or the component's own (a VDOM
+ * component hydrates its own). Runs after the passes that find the boundary
+ * by name, and only in a module that renders one: an authored element of that
+ * name elsewhere stays as written.
+ *
+ * @param {AST.Program} program
+ * @param {TransformContext} transform_context
+ * @returns {void}
+ */
+function mark_fragment_boundaries(program, transform_context) {
+	if (!transform_context.needs_error_boundary) return;
+	const state = { plain: false, fragment: false };
+	walk(/** @type {AST.Node} */ (program), null, {
+		JSXElement(node, { next }) {
+			const element = /** @type {ESTreeJSX.JSXElement} */ (/** @type {unknown} */ (node));
+			const name = element.openingElement.name;
+			if (name.type === 'JSXIdentifier' && name.name === ERROR_BOUNDARY_INTERNAL_NAME) {
+				if (renders_fragment_content(element)) {
+					name.name = FRAGMENT_ERROR_BOUNDARY_INTERNAL_NAME;
+					if (element.closingElement?.name.type === 'JSXIdentifier') {
+						element.closingElement.name.name = FRAGMENT_ERROR_BOUNDARY_INTERNAL_NAME;
+					}
+					state.fragment = true;
+				} else {
+					state.plain = true;
+				}
+			}
+			next();
+		},
+	});
+	if (state.fragment) fragment_boundary_contexts.set(transform_context, { plain: state.plain });
+}
+
+/**
+ * Whether a boundary's `content` returns a fragment: `() => <>…</>`, or the
+ * shared lowering's `() => (() => { …; return <>…</>; })()`, or a body
+ * whose `@switch`es lowered, `() => { …; return <>…</>; }`.
+ *
+ * @param {ESTreeJSX.JSXElement} element
+ * @returns {boolean}
+ */
+function renders_fragment_content(element) {
+	const attribute = element.openingElement.attributes.find(
+		(attribute) =>
+			attribute.type === 'JSXAttribute' &&
+			attribute.name.type === 'JSXIdentifier' &&
+			attribute.name.name === 'content',
+	);
+	const value =
+		attribute?.type === 'JSXAttribute' && attribute.value?.type === 'JSXExpressionContainer'
+			? /** @type {AST.Expression} */ (attribute.value.expression)
+			: null;
+	if (value?.type !== 'ArrowFunctionExpression' || value.params.length) return false;
+	return returns_fragment(/** @type {AST.Expression | AST.BlockStatement} */ (value.body));
+}
+
+/**
+ * @param {AST.Expression | AST.BlockStatement} body
+ * @returns {boolean}
+ */
+function returns_fragment(body) {
+	if (body.type === 'BlockStatement') {
+		const last = body.body.at(-1);
+		return last?.type === 'ReturnStatement' && !!last.argument && returns_fragment(last.argument);
+	}
+	if (
+		body.type === 'ParenthesizedExpression' ||
+		body.type === 'TSAsExpression' ||
+		body.type === 'TSSatisfiesExpression' ||
+		body.type === 'TSNonNullExpression'
+	) {
+		return returns_fragment(
+			/** @type {{ expression: AST.Expression }} */ (/** @type {unknown} */ (body)).expression,
+		);
+	}
+	if (
+		body.type === 'CallExpression' &&
+		body.arguments.length === 0 &&
+		body.callee.type === 'ArrowFunctionExpression' &&
+		body.callee.params.length === 0 &&
+		!body.callee.async
+	) {
+		return returns_fragment(/** @type {AST.Expression | AST.BlockStatement} */ (body.callee.body));
+	}
+	return /** @type {{ type: string }} */ (body).type === 'JSXFragment';
+}
+
+/**
  * Puts the boundary a `@try` renders among an element's or fragment's
  * children as a child element, where the shared lowering puts it in an
  * expression container (`{<__TsrxErrorBoundary … />}`). vue-jsx-vapor renders
@@ -6815,12 +6924,25 @@ function inject_vue_imports(program, transform_context) {
 		}
 	}
 
-	if (transform_context.needs_error_boundary) {
+	const fragment_boundaries = fragment_boundary_contexts.get(transform_context);
+	if (
+		transform_context.needs_error_boundary &&
+		(!fragment_boundaries || fragment_boundaries.plain)
+	) {
 		ensure_named_import(
 			program,
 			transform_context.platform.imports.errorBoundary,
 			'TsrxErrorBoundary',
 			ERROR_BOUNDARY_INTERNAL_NAME,
+		);
+	}
+
+	if (fragment_boundaries) {
+		ensure_named_import(
+			program,
+			transform_context.platform.imports.errorBoundary,
+			'TsrxFragmentErrorBoundary',
+			FRAGMENT_ERROR_BOUNDARY_INTERNAL_NAME,
 		);
 	}
 
