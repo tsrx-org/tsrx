@@ -3552,12 +3552,13 @@ function scope_statement_branches(node, transform_context, dynamic_tags = false)
 
 /**
  * Whether the child at `index` has an expression child right before or after
- * it that is neither an `@if` nor a `@switch`. vue-jsx-vapor renders adjacent
- * expression children in one `setNodes` effect, so a choice there renders its
- * branch again whenever what that effect reads changes (#1402). A dynamic
- * tag branch scopes only there: alone, its `createIf` already keeps the
- * branch, and a component tag hydrates there, which it doesn't in
- * `TsrxFragmentScope` (the fragment's anchor is never inserted).
+ * it that is not a choice (an `@if`, an authored ternary) or a `@switch`.
+ * vue-jsx-vapor renders adjacent expression children in one `setNodes`
+ * effect, so a choice there renders its branch again whenever what that
+ * effect reads changes (#1402); a ternary neighbour is a `createIf` of its
+ * own. A dynamic tag branch scopes only there: elsewhere its `createIf`
+ * already keeps the branch, and a component tag hydrates, which it doesn't
+ * in `TsrxFragmentScope` (the fragment's anchor is never inserted).
  *
  * @param {ESTreeJSX.JSXElement['children']} children
  * @param {number} index
@@ -3568,12 +3569,7 @@ function beside_expression_child(children, index) {
 		(child) =>
 			child?.type === 'JSXExpressionContainer' &&
 			child.expression.type !== 'JSXEmptyExpression' &&
-			!(
-				child.expression.type === 'ConditionalExpression' &&
-				/** @type {Record<string, unknown> | undefined} */ (
-					/** @type {unknown} */ (child.expression.metadata)
-				)?.[VAPOR_IF_METADATA]
-			) &&
+			child.expression.type !== 'ConditionalExpression' &&
 			!is_lowered_switch(/** @type {AST.Expression} */ (child.expression)),
 	);
 }
@@ -3587,8 +3583,10 @@ function beside_expression_child(children, index) {
  * effect, so the branch rendered again, components and all, whenever what the
  * condition reads changed (#1402). In a `TsrxFragmentScope` the fragment
  * renders once per mount of the branch and still follows the tag. Not one
- * that resolves something against the component rendering it (`reads_owner`:
- * a `<slot>`, a string `ref`, an owner call), which would get the scope.
+ * that resolves something against the component rendering it, which would
+ * get the scope: a `<slot>`, a string `ref` or an owner call (`reads_owner`),
+ * or a `v-` directive other than `v-show` (`takes_directive`), which
+ * vue-jsx-vapor resolves with `resolveDirective`.
  *
  * @param {AST.Expression} node
  * @returns {boolean}
@@ -3597,6 +3595,16 @@ function is_dynamic_tag_branch(node) {
 	if (node.type !== 'JSXFragment' || node.children.length !== 1) return false;
 	if (reads_owner(node)) return false;
 	const child = node.children[0];
+	const returned =
+		child.type === 'JSXExpressionContainer' &&
+		child.expression.type === 'CallExpression' &&
+		child.expression.callee.type === 'ArrowFunctionExpression' &&
+		child.expression.callee.body.type === 'BlockStatement'
+			? child.expression.callee.body.body.at(-1)
+			: null;
+	if (returned?.type !== 'ReturnStatement' || !takes_directive(returned.argument, true)) {
+		return false;
+	}
 	return (
 		child.type === 'JSXExpressionContainer' &&
 		!!(
