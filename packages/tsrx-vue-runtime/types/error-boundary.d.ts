@@ -80,6 +80,14 @@ export interface TsrxScopeComponent {
 
 export const TsrxScope: TsrxScopeComponent;
 
+export interface TsrxFragmentScopeComponent extends TsrxScopeComponent {
+	/** Vapor hydrates the server's `<!--[-->` … `<!--]-->` range for it. */
+	__multiRoot: true;
+}
+
+/** `TsrxScope` for content that is a fragment, such as a dynamic tag's branch. */
+export const TsrxFragmentScope: TsrxFragmentScopeComponent;
+
 /**
  * What the compiler passes `TsrxScope` as `__content`: on the server, runs
  * `content` now and returns what it rendered; elsewhere returns `content`.

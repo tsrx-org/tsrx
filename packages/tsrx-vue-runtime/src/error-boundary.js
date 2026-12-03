@@ -1800,6 +1800,35 @@ TsrxScope.props = ['__content'];
 define_vapor_flag(TsrxScope);
 
 /**
+ * `TsrxScope` for content that is a fragment: the `@tsrx/vue` compiler uses
+ * it for an `@if` branch that is a dynamic tag (`<{tag}>`), whose element
+ * vue-jsx-vapor renders in a fragment's expression child so it follows the
+ * tag. The server renders that fragment between `<!--[-->` and `<!--]-->`,
+ * and Vapor hydrates the range only for a component marked `__multiRoot`, as
+ * `TsrxFragmentErrorBoundary` is. Made by a pure call, so an app that
+ * doesn't render one leaves it out.
+ */
+export const TsrxFragmentScope = /* @__PURE__ */ create_fragment_scope();
+
+/**
+ * @returns {typeof TsrxScope & { __multiRoot: true }}
+ */
+function create_fragment_scope() {
+	/**
+	 * @param {TsrxScopeProps} props
+	 * @param {unknown} [ctx]
+	 * @returns {unknown}
+	 */
+	function TsrxFragmentScope(props, ctx) {
+		return TsrxScope(props, ctx);
+	}
+	TsrxFragmentScope.props = TsrxScope.props;
+	TsrxFragmentScope.__multiRoot = /** @type {const} */ (true);
+	define_vapor_flag(TsrxFragmentScope);
+	return TsrxFragmentScope;
+}
+
+/**
  * The `__content` the `@tsrx/vue` compiler passes `TsrxScope`. On the server,
  * Vue renders the scope as a functional component after the content around
  * it has returned, outside any setup, so this runs `content` right away, as

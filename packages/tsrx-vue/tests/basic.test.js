@@ -7105,9 +7105,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 							<i>{label}</i>
 						</>
 					}
-					@if (props.on) {
-						<{props.tag}>{'dynamic'}</{props.tag}>
-					}
 					{props.tag}
 					@if (props.on) {
 						const label = 'slot';
@@ -7138,7 +7135,62 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		// them, which a scope would replace.
 		expect(code).not.toContain('__TsrxScope');
 		expect(code).not.toContain('_$_case');
-		// A dynamic tag reads its tag in an effect of its own, so it follows it.
-		expect(code).toContain('const TsrxDynamic_1 = props.tag;');
+	});
+
+	it('renders a branch that is a dynamic tag through TsrxFragmentScope', () => {
+		const { code } = compile(
+			`import { Item } from './item';
+			export function App(props: { on: boolean; away: boolean; tag: string; name: string }) @{
+				<div>
+					@if (props.on) {
+						<{props.tag} class="t">{'dynamic'}</{props.tag}>
+					}
+					{props.name}
+					@if (props.away) {
+						<i>{'away'}</i>
+					} @else if (props.on) {
+						<{props.tag}>{'chain'}</{props.tag}>
+					}
+					<Item>
+						@if (props.on) {
+							<{props.tag}>{'child'}</{props.tag}>
+						}
+						{props.name}
+					</Item>
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// The scope renders the fragment once per mount of the branch; the
+		// alias stays in the fragment's expression child, an effect of its own,
+		// so the element still follows the tag.
+		expect(flat(code)).toContain(
+			flat(`<__TsrxFragmentScope v-if={props.on} __content={_$_scope_content(() => <>{(() => {
+				const TsrxDynamic_1 = props.tag;
+				return <TsrxDynamic_1 class="t">{'dynamic'}</TsrxDynamic_1>;
+			})()}</>)} />{props.name}<i v-if={props.away}>{'away'}</i><__TsrxFragmentScope v-else-if={props.on} __content={_$_scope_content(() => <>{(() => {
+				const TsrxDynamic_2 = props.tag;
+				return <TsrxDynamic_2>{'chain'}</TsrxDynamic_2>;
+			})()}</>)} />`),
+		);
+		expect(flat(code)).toContain(
+			flat(`import {
+				TsrxFragmentScope as __TsrxFragmentScope,
+				scope_content as _$_scope_content
+			} from '@tsrx/vue/error-boundary';`),
+		);
+		// No branch has setup statements.
+		expect(code).not.toContain('TsrxScope as __TsrxScope');
+		// A component's child keeps the shared lowering, as a statement branch
+		// there does.
+		expect(flat(code)).toContain(
+			flat(`<Item>{props.on
+				? <>{(() => {
+					const TsrxDynamic_3 = props.tag;
+					return <TsrxDynamic_3>{'child'}</TsrxDynamic_3>;
+				})()}</>
+				: null}{props.name}</Item>`),
+		);
 	});
 });

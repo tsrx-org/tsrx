@@ -291,6 +291,70 @@ export function Local({ n }: { n: number }) {
 	return view;
 }`,
 
+	// dynamic-tag-branch-hydration.test.tsrx hydrates what these render.
+	'dynamic-tag-branch.tsrx': `import { ref } from 'vue';
+
+type State = { on: boolean; away: boolean; name: string };
+
+const tag = ref('section');
+
+function BranchCounter(props: { label: string }) @{
+	const count = ref(0);
+	<button class="counter" onClick={() => count.value++}>
+		{props.label + ':' + count.value}
+	</button>
+}
+
+export function Beside({ state }: { state: State }) @{
+	<div>
+		@if (state.on) {
+			<{tag.value} class="tag">
+				<BranchCounter label="on" />
+			</{tag.value}>
+		}
+		{state.name}
+	</div>
+}
+
+export function Else({ state }: { state: State }) @{
+	<div>
+		{state.name}
+		@if (state.on) {
+			<{tag.value} class="tag">
+				<BranchCounter label="on" />
+			</{tag.value}>
+		} @else {
+			<i>{'off'}</i>
+		}
+	</div>
+}
+
+export function Chain({ state }: { state: State }) @{
+	<div>
+		@if (state.away) {
+			<i>{'away'}</i>
+		} @else if (state.on) {
+			<{tag.value} class="tag">
+				<BranchCounter label="on" />
+			</{tag.value}>
+		} @else {
+			<b>{'off'}</b>
+		}
+		{state.name}
+	</div>
+}
+
+export function Alone({ state }: { state: State }) @{
+	<div>
+		@if (state.on) {
+			<{tag.value} class="tag">
+				<BranchCounter label="on" />
+			</{tag.value}>
+		}
+	</div>
+}
+`,
+
 	// if-chain-hydration.test.tsrx hydrates what these render.
 	'if-chain.tsrx': `import { ref } from 'vue';
 
@@ -870,6 +934,52 @@ describe("[vue] an element's @switch on the server", () => {
 // An element's `@else if` chain renders as `v-if` / `v-else-if` / `v-else`
 // elements, without the fragment the nested ternary put around a later
 // branch; if-chain-hydration.test.tsrx hydrates this markup.
+// An `@if` branch that is a dynamic tag renders through `TsrxFragmentScope`,
+// whose content the server renders where the branch is, between fragment
+// markers; dynamic-tag-branch-hydration.test.tsrx hydrates this markup.
+describe("[vue] an element's @if branch that is a dynamic tag on the server", () => {
+	it('renders the picked branch, or a comment', async () => {
+		const shapes = await server.ssrLoadModule('/dynamic-tag-branch.tsrx');
+		const states = {
+			on: { on: true, away: false, name: 'Ann' },
+			away: { on: false, away: true, name: 'Ann' },
+			off: { on: false, away: false, name: 'Ann' },
+		};
+		/** @type {Record<string, Record<string, string>>} */
+		const rendered = {};
+		for (const shape of ['Beside', 'Else', 'Chain', 'Alone']) {
+			rendered[shape] = {};
+			for (const [name, state] of Object.entries(states)) {
+				rendered[shape][name] = await renderToString(createSSRApp(shapes[shape], { state }));
+			}
+		}
+		const section =
+			'<!--[--><section class="tag"><button class="counter">on:0</button></section><!--]-->';
+		expect(rendered).toEqual({
+			Beside: {
+				on: `<div>${section}Ann</div>`,
+				away: '<div><!---->Ann</div>',
+				off: '<div><!---->Ann</div>',
+			},
+			Else: {
+				on: `<div>Ann${section}</div>`,
+				away: '<div>Ann<i>off</i></div>',
+				off: '<div>Ann<i>off</i></div>',
+			},
+			Chain: {
+				on: `<div>${section}Ann</div>`,
+				away: '<div><i>away</i>Ann</div>',
+				off: '<div><b>off</b>Ann</div>',
+			},
+			Alone: {
+				on: `<div>${section}</div>`,
+				away: '<div><!----></div>',
+				off: '<div><!----></div>',
+			},
+		});
+	});
+});
+
 describe("[vue] an element's @else if chain or v-show branch on the server", () => {
 	it('renders the picked branch, or a comment', async () => {
 		const shapes = await server.ssrLoadModule('/if-chain.tsrx');

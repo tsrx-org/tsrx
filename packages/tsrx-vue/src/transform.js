@@ -178,6 +178,7 @@ const vue_platform = {
 			needs_use_slots: false,
 			needs_pending_body: false,
 			needs_scope: false,
+			needs_fragment_scope: false,
 		}),
 		wrapHelperComponent(helper_fn, helper_id, ctx, source_node) {
 			ctx.needs_define_vapor_component = true;
@@ -319,6 +320,8 @@ const fragment_boundary_contexts = new WeakMap();
 
 /** Local name for the `TsrxScope` a branch with setup statements renders in. */
 const SCOPE_INTERNAL_NAME = '__TsrxScope';
+/** Local name for the `TsrxFragmentScope` a dynamic tag's branch renders in. */
+const FRAGMENT_SCOPE_INTERNAL_NAME = '__TsrxFragmentScope';
 /** Local name for the `scope_content` that wraps a scope's `content`. */
 const SCOPE_CONTENT_INTERNAL_NAME = IDENTIFIER_OBFUSCATION_PREFIX + 'scope_content';
 
@@ -450,6 +453,7 @@ function reactive_choice(node, declarations, ctx) {
 	const unwrapped = /** @type {AST.ConditionalExpression} */ (unwrap_single_element_branches(node));
 	if (has_fragment_component_branch(unwrapped)) return node;
 	const needs_scope = ctx.needs_scope;
+	const needs_fragment_scope = ctx.needs_fragment_scope;
 	const scoped = scope_statement_branches(unwrapped, ctx);
 	const branches = if_directive_branches(scoped, true);
 	if (branches) {
@@ -471,6 +475,7 @@ function reactive_choice(node, declarations, ctx) {
 	}
 	// The scopes made for the branches go unused.
 	ctx.needs_scope = needs_scope;
+	ctx.needs_fragment_scope = needs_fragment_scope;
 	return node;
 }
 
@@ -3532,12 +3537,46 @@ function scope_statement_branches(node, transform_context) {
 						branch,
 						transform_context,
 					)
-				: branch;
+				: is_dynamic_tag_branch(branch)
+					? scope_element(b.arrow([], branch), branch, transform_context, true)
+					: branch;
 	const consequent = scoped(node.consequent);
 	const alternate = scoped(node.alternate);
 	return consequent === node.consequent && alternate === node.alternate
 		? node
 		: { ...node, consequent, alternate };
+}
+
+/**
+ * Whether `node` is a branch that is one dynamic tag (`<{tag}>`). The shared
+ * lowering renders it as a fragment whose one child is an IIFE that aliases
+ * the tag and returns the element (`tsrx_reactive_block`), which vue-jsx-vapor
+ * renders in an effect so the element follows the tag. As a branch beside
+ * another expression child, the choice around it rendered in that child's
+ * effect, so the branch rendered again, components and all, whenever what the
+ * condition reads changed (#1402). In a `TsrxFragmentScope` the fragment
+ * renders once per mount of the branch and still follows the tag.
+ *
+ * @param {AST.Expression} node
+ * @returns {boolean}
+ */
+function is_dynamic_tag_branch(node) {
+	if (node.type !== 'JSXFragment' || node.children.length !== 1) return false;
+	const child = node.children[0];
+	return (
+		child.type === 'JSXExpressionContainer' &&
+		!!(
+			/** @type {Record<string, unknown> | undefined} */ (/** @type {unknown} */ (child.metadata))
+				?.tsrx_reactive_block
+		) &&
+		child.expression.type === 'CallExpression' &&
+		child.expression.callee.type === 'ArrowFunctionExpression' &&
+		!!(
+			/** @type {Record<string, unknown> | undefined} */ (
+				/** @type {unknown} */ (child.expression.callee.metadata)
+			)?.tsrx_dynamic_wrapper
+		)
+	);
 }
 
 /**
@@ -4371,20 +4410,23 @@ function member_name(member) {
 /**
  * `<__TsrxScope __content={scope_content(content)} />`: `TsrxScope` runs
  * `content` as its setup, and on the server `scope_content` runs it where
- * the branch is rendered.
+ * the branch is rendered. With `fragment`, `<__TsrxFragmentScope …>`, for
+ * content that is a fragment (`TsrxFragmentScope`).
  *
  * @param {AST.ArrowFunctionExpression} content
  * @param {AST.Node} source
  * @param {TransformContext} transform_context
+ * @param {boolean} [fragment]
  * @returns {AST.Expression}
  */
-function scope_element(content, source, transform_context) {
-	transform_context.needs_scope = true;
+function scope_element(content, source, transform_context, fragment = false) {
+	if (fragment) transform_context.needs_fragment_scope = true;
+	else transform_context.needs_scope = true;
 	return /** @type {AST.Expression} */ (
 		/** @type {unknown} */ (
 			b.jsx_element_fresh(
 				b.jsx_opening_element(
-					b.jsx_id(SCOPE_INTERNAL_NAME),
+					b.jsx_id(fragment ? FRAGMENT_SCOPE_INTERNAL_NAME : SCOPE_INTERNAL_NAME),
 					[
 						b.jsx_attribute(
 							b.jsx_id('__content'),
@@ -5747,6 +5789,7 @@ function scope_branch_switches(element, transform_context) {
 	// asked for and the `_$_case` numbers it took.
 	const recorded = {
 		needs_scope: transform_context.needs_scope,
+		needs_fragment_scope: transform_context.needs_fragment_scope,
 		needs_vapor_computed: transform_context.needs_vapor_computed,
 		instance_computed: instance_computed_contexts.has(transform_context),
 		switches: switch_counts.get(transform_context),
@@ -5775,6 +5818,7 @@ function scope_branch_switches(element, transform_context) {
 	}
 	if (reads_owner(branch)) {
 		transform_context.needs_scope = recorded.needs_scope;
+		transform_context.needs_fragment_scope = recorded.needs_fragment_scope;
 		transform_context.needs_vapor_computed = recorded.needs_vapor_computed;
 		if (!recorded.instance_computed) instance_computed_contexts.delete(transform_context);
 		if (recorded.switches === undefined) switch_counts.delete(transform_context);
@@ -7351,6 +7395,18 @@ function inject_vue_imports(program, transform_context) {
 			'TsrxScope',
 			SCOPE_INTERNAL_NAME,
 		);
+	}
+
+	if (transform_context.needs_fragment_scope) {
+		ensure_named_import(
+			program,
+			transform_context.platform.imports.errorBoundary,
+			'TsrxFragmentScope',
+			FRAGMENT_SCOPE_INTERNAL_NAME,
+		);
+	}
+
+	if (transform_context.needs_scope || transform_context.needs_fragment_scope) {
 		ensure_named_import(
 			program,
 			transform_context.platform.imports.errorBoundary,
