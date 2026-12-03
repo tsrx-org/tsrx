@@ -4201,9 +4201,9 @@ function render_element_ifs_as_directives(program, transform_context) {
  * A body that is a component or an element keeps `TsrxErrorBoundary`: the
  * server renders no range around it, or the component's own (a VDOM
  * component hydrates its own). Runs after the passes that find the boundary
- * by name, and only in a module that renders one and binds nothing of that
- * name itself (`binds_name`), so an authored element of that name stays as
- * written.
+ * by name, and only in a module that renders one and binds neither name
+ * itself (`binds_name`), so an authored element of that name stays as
+ * written and an authored binding doesn't take the new one's place.
  *
  * @param {AST.Program} program
  * @param {TransformContext} transform_context
@@ -4212,7 +4212,8 @@ function render_element_ifs_as_directives(program, transform_context) {
 function mark_fragment_boundaries(program, transform_context) {
 	if (
 		!transform_context.needs_error_boundary ||
-		binds_name(/** @type {AST.Node} */ (program), ERROR_BOUNDARY_INTERNAL_NAME)
+		binds_name(/** @type {AST.Node} */ (program), ERROR_BOUNDARY_INTERNAL_NAME) ||
+		binds_name(/** @type {AST.Node} */ (program), FRAGMENT_ERROR_BOUNDARY_INTERNAL_NAME)
 	) {
 		return;
 	}
@@ -4240,8 +4241,8 @@ function mark_fragment_boundaries(program, transform_context) {
 
 /**
  * Whether `node` declares a binding named `name` anywhere: an import, a
- * declaration, a function's or a class's name, a parameter or a `catch`
- * parameter. The compiler's own import of that name comes later.
+ * declaration, a function's, class's, enum's or namespace's name, a parameter
+ * or a `catch` parameter. The compiler's own import of that name comes later.
  *
  * @param {AST.Node} node
  * @param {string} name
@@ -4283,6 +4284,22 @@ function binds_name(node, name) {
 		},
 		ClassDeclaration(node, { next }) {
 			if (node.id?.name === name) found = true;
+			next();
+		},
+		ClassExpression(node, { next }) {
+			if (node.id?.name === name) found = true;
+			next();
+		},
+		TSEnumDeclaration(node, { next }) {
+			if (node.id.name === name) found = true;
+			next();
+		},
+		TSModuleDeclaration(node, { next }) {
+			if (node.id.type === 'Identifier' && node.id.name === name) found = true;
+			next();
+		},
+		TSImportEqualsDeclaration(node, { next }) {
+			if (node.id.name === name) found = true;
 			next();
 		},
 		CatchClause(node, { next }) {

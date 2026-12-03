@@ -109,7 +109,7 @@ function InBranch() @{
 			@try {
 				<>
 					<p class="first">{String(checked(n.value))}</p>
-					<i>{'two'}</i>
+					<Counted n={n.value} />
 				</>
 			} @catch (err) {
 				<b class="caught">{String(err)}</b>
@@ -235,11 +235,11 @@ describe('tsrx-vue a @try body that is a fragment, after hydration', () => {
 		},
 	);
 
-	it('hydrates a fragment body in an @if branch, which then switches', async () => {
+	it('hydrates a fragment body that ends with a component in an @if branch, which then switches', async () => {
 		n.value = 1;
 		shown.value = true;
 		container.innerHTML =
-			'<div><!--[--><p class="first">1</p><i>two</i><!--]--><em>after</em></div>';
+			'<div><!--[--><p class="first">1</p><button class="counted">1:0</button><!--]--><em>after</em></div>';
 		const first = container.querySelector('.first');
 		const errors: unknown[] = [];
 		const app = createVaporSSRApp(InBranch);
@@ -258,7 +258,9 @@ describe('tsrx-vue a @try body that is a fragment, after hydration', () => {
 			expect(strip()).toBe('<div><em>after</em></div>');
 			shown.value = true;
 			await flush();
-			expect(strip()).toBe('<div><p class="first">2</p><i>two</i><em>after</em></div>');
+			expect(strip()).toBe(
+				'<div><p class="first">2</p><button class="counted">2:0</button><em>after</em></div>',
+			);
 			expect(errors).toEqual([]);
 		} finally {
 			app.unmount();
