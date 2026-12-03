@@ -7198,8 +7198,9 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 
 	it("resolves a scope branch's custom directives where its component renders", () => {
 		const { code } = compile(
-			`import { Wrap } from './wrap';
+			`import { Wrap, register } from './wrap';
 			export function App(props: { on: boolean; name: string }) @{
+				register();
 				<Wrap>
 					<div>
 						@if (props.on) {
@@ -7208,7 +7209,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 								@if (props.on) {
 									const inner = 'y';
 									<p title={inner}>
-										<i v-paint={inner} v-my-dir:arg_mod />
+										<i v-paint={inner} v-my-dir:arg_mod v-on={{}} />
 									</p>
 								}
 								<b v-show={props.on} />
@@ -7221,41 +7222,48 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'App.tsrx',
 		);
 
-		// Once each, at the start of the component, past both scopes and the
-		// slot: vue-jsx-vapor applies a binding named after a directive in place
+		// Once each, around the component's JSX, where vue-jsx-vapor resolves
+		// its other directives (after its setup statements), past both scopes
+		// and the slot: it applies a binding named after a directive in place
 		// of resolving it in the scope.
 		expect(flat(code)).toContain(
-			flat(`export const App = defineVaporComponent(function App(props: { on: boolean; name: string }) {
-				const vPaint = _$_resolveDirective('paint');
-				const vMyDir = _$_resolveDirective('my-dir');
-				return <Wrap>`),
+			flat(`register();
+				return ((vPaint, vMyDir) => <Wrap>`),
+		);
+		expect(flat(code)).toContain(
+			flat(`</Wrap>)(_$_resolveDirective('paint'), _$_resolveDirective('my-dir'));`),
 		);
 		expect(code.match(/_\$_resolveDirective\(/g)).toHaveLength(2);
 		expect(code).toContain("import { resolveDirective as _$_resolveDirective } from 'vue';");
-		expect(code).not.toContain("_$_resolveDirective('show')");
 	});
 
-	it('leaves a directive whose binding name the module uses to resolve as before', () => {
+	it('leaves a directive whose binding would reach something else', () => {
 		const { code } = compile(
 			`const vPaint = { mounted() {} };
 			export function App(props: { on: boolean; name: string }) @{
 				<div>
 					@if (props.on) {
 						const label = 'x';
+						function Child() @{
+							<u v-mark />
+						}
 						<section title={label}>
-							<i v-paint />
+							<i v-paint v-foo-bar v-mark v-a--b />
+							<Child />
 						</section>
 					}
+					<b v-fooBar />
 					{props.name}
 				</div>
-			}
-			export function Other(props: { on: boolean }) @{
-				<p v-paint={props.on} />
 			}`,
 			'App.tsrx',
 		);
 
-		expect(code).not.toContain('resolveDirective');
+		// An authored \`vPaint\`; \`v-foo-bar\` beside \`v-fooBar\`; \`v-mark\`
+		// in a component declared in the branch. \`v-a--b\` is \`vAB\`.
+		expect(code).toContain('((vAB) => <div>');
+		expect(code).toContain("_$_resolveDirective('a--b')");
+		expect(code.match(/_\$_resolveDirective\(/g)).toHaveLength(1);
 	});
 
 	it('keeps the shared lowering for a dynamic tag branch that resolves against its component', () => {

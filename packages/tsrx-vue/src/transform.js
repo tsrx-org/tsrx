@@ -4591,6 +4591,13 @@ function member_name(member) {
 }
 
 /**
+ * Directives vue-jsx-vapor compiles itself, without `resolveDirective` or a
+ * binding named after them: `BUILT_IN_DIRECTIVES`, and the ones it drops or
+ * turns into props.
+ */
+const COMPILED_DIRECTIVES = new Set([...BUILT_IN_DIRECTIVES, 'v-on', 'v-bind', 'v-cloak', 'v-pre']);
+
+/**
  * Resolves each custom directive a `TsrxScope` or `TsrxFragmentScope` branch
  * uses where its component renders, instead of in the scope. vue-jsx-vapor
  * compiles `v-paint` to `resolveDirective('paint')` at the start of the JSX
@@ -4600,18 +4607,20 @@ function member_name(member) {
  * itself (`directives: { paint }`) warned `Failed to resolve directive` and
  * did nothing in the branch.
  *
- * vue-jsx-vapor uses a binding named after a directive (`vPaint` for
- * `v-paint`) instead of resolving it, as Vue's SFC compiler does. So each
- * such directive becomes `const vPaint = resolveDirective('paint');` at the
- * start of the function whose JSX holds the scope (`rendering_function`),
- * where its component is current: as vue-jsx-vapor resolves the directives of
- * the component's own JSX, slot content included, so a branch in a slot
- * resolves its author's directive, not the slot component's. A scope inside
- * a `@try` body or a loop's row resolves there too, past the boundary or the
- * row. The binding is made once, when that function runs, as vue-jsx-vapor
- * resolves the rest of the component's JSX. A directive whose binding name
- * the module already uses anywhere keeps resolving in the branch, so an
- * authored `vPaint` still wins and nothing is shadowed.
+ * vue-jsx-vapor applies a binding named after a directive (`vPaint` for
+ * `v-paint`) in place of resolving it, as Vue's SFC compiler does. So the
+ * outermost JSX around the scope, which vue-jsx-vapor resolves the rest of
+ * the component's directives at the start of, slot content included,
+ * becomes `((vPaint) => <jsx />)(resolveDirective('paint'))`: each directive
+ * resolves at the same moment, with the component current, and the binding
+ * reaches no further than that JSX. A scope inside a `@try` body or a loop's
+ * row resolves there too, past the boundary or the row.
+ *
+ * A directive keeps resolving where it is when the binding would reach
+ * something else: a name the module already uses (an authored `vPaint` still
+ * wins), another directive name with the same binding (`v-foo-bar` beside
+ * `v-fooBar`), or a use in a function that renders on its own, such as a
+ * component or a helper declared in the branch.
  *
  * @param {AST.Program} program
  * @param {TransformContext} transform_context
@@ -4621,8 +4630,8 @@ function resolve_scope_directives(program, transform_context) {
 	if (!transform_context.needs_scope && !transform_context.needs_fragment_scope) return;
 	/** @type {Set<string>} */
 	const used = new Set();
-	/** @type {Map<AST.Function, Map<string, string>>} */
-	const targets = new Map();
+	/** @type {Map<AST.Node, AST.Node>} the outermost JSX around a scope, to its parent */
+	const roots = new Map();
 	walk(/** @type {AST.Node} */ (program), null, {
 		Identifier(node, { next }) {
 			used.add(node.name);
@@ -4638,32 +4647,54 @@ function resolve_scope_directives(program, transform_context) {
 				name.type === 'JSXIdentifier' &&
 				(name.name === SCOPE_INTERNAL_NAME || name.name === FRAGMENT_SCOPE_INTERNAL_NAME)
 			) {
-				const directives = custom_directives(node);
-				const target = directives.size ? rendering_function(path) : null;
-				if (target) {
-					let names = targets.get(target);
-					if (!names) targets.set(target, (names = new Map()));
-					for (const [binding, directive] of directives) names.set(binding, directive);
+				const index = path.findIndex((ancestor) => ancestor.type.startsWith('JSX'));
+				const root = index === -1 ? node : path[index];
+				const parent = index === -1 ? path.at(-1) : path[index - 1];
+				// At a module's top level there is no component to resolve with.
+				if (parent && path.slice(0, index === -1 ? path.length : index).some(is_function)) {
+					roots.set(root, parent);
 				}
 			}
 			next();
 		},
 	});
 	let resolves = false;
-	for (const [target, names] of targets) {
-		const declarations = [...names]
-			.filter(([binding]) => !used.has(binding))
-			.map(([binding, directive]) =>
-				b.const(b.id(binding), b.call(RESOLVE_DIRECTIVE_INTERNAL_NAME, b.literal(directive))),
-			);
-		if (!declarations.length) continue;
+	for (const [root, parent] of roots) {
+		/** @type {Map<string, { directive: string, scoped: boolean, shared: boolean }>} */
+		const bindings = new Map();
+		walk(root, null, {
+			JSXAttribute(attribute, { path, next }) {
+				const directive = custom_directive(attribute);
+				const binding = directive && directive_binding(directive);
+				if (binding) {
+					const scoped = path.some(is_scope_element);
+					const shared = renders_apart(path);
+					const seen = bindings.get(binding);
+					if (!seen) {
+						bindings.set(binding, { directive, scoped, shared });
+					} else {
+						seen.scoped ||= scoped;
+						seen.shared ||= shared || seen.directive !== directive;
+					}
+				}
+				next();
+			},
+		});
+		const resolved = [...bindings].filter(
+			([binding, { scoped, shared }]) => scoped && !shared && !used.has(binding),
+		);
+		if (!resolved.length) continue;
 		resolves = true;
-		if (target.body.type === 'BlockStatement') {
-			target.body.body.unshift(...declarations);
-		} else {
-			target.body = b.block([...declarations, b.return(target.body)]);
-			/** @type {{ expression?: boolean }} */ (target).expression = false;
-		}
+		const call = b.call(
+			b.arrow(
+				resolved.map(([binding]) => b.id(binding)),
+				/** @type {AST.Expression} */ (root),
+			),
+			...resolved.map(([, { directive }]) =>
+				b.call(RESOLVE_DIRECTIVE_INTERNAL_NAME, b.literal(directive)),
+			),
+		);
+		replace_child(parent, root, call);
 	}
 	if (resolves) {
 		ensure_named_import(
@@ -4676,56 +4707,131 @@ function resolve_scope_directives(program, transform_context) {
 }
 
 /**
- * The custom directives an element's attributes and children use, keyed by
- * the binding name vue-jsx-vapor uses in place of resolving one (`vPaint`
- * for `v-paint`, `v-paint:arg` or `v-paint_mod`).
+ * The name of the custom directive a JSX attribute applies (`paint` for
+ * `v-paint`, `v-paint:arg` or `v-paint_mod`), or null.
  *
- * @param {AST.Node} node
- * @returns {Map<string, string>}
+ * @param {AST.Node} attribute
+ * @returns {string | null}
  */
-function custom_directives(node) {
-	/** @type {Map<string, string>} */
-	const found = new Map();
-	walk(node, null, {
-		JSXAttribute(attribute, { next }) {
-			const name = /** @type {ESTreeJSX.JSXAttribute} */ (/** @type {unknown} */ (attribute)).name;
-			const full = name.type === 'JSXNamespacedName' ? name.namespace.name : String(name.name);
-			const base = full.split('_')[0];
-			if (base.startsWith('v-') && !BUILT_IN_DIRECTIVES.has(base)) {
-				const directive = base.slice(2);
-				const camel = directive.replace(/-(\w)/g, (_, c) => c.toUpperCase());
-				found.set('v' + camel.charAt(0).toUpperCase() + camel.slice(1), directive);
-			}
-			next();
-		},
-	});
-	return found;
+function custom_directive(attribute) {
+	const name = /** @type {ESTreeJSX.JSXAttribute} */ (/** @type {unknown} */ (attribute)).name;
+	const full = name.type === 'JSXNamespacedName' ? name.namespace.name : String(name.name);
+	const base = full.split('_')[0];
+	return base.startsWith('v-') && !COMPILED_DIRECTIVES.has(base) ? base.slice(2) : null;
 }
 
 /**
- * The function whose JSX holds the node at the end of `path`: the innermost
- * function around it with no JSX around the function itself. A function in
- * JSX (a scope's or a boundary's content, a loop's row, an IIFE in one) runs
- * when Vue renders that part, with whatever instance is current then. Null
- * at the top level of a module.
+ * The binding vue-jsx-vapor applies for a directive in place of resolving
+ * it: `v`, then each `-`-separated part capitalized (`vPaint`, `vMyDir`),
+ * or null where that isn't an identifier.
+ *
+ * @param {string} directive
+ * @returns {string | null}
+ */
+function directive_binding(directive) {
+	const binding =
+		'v' +
+		directive
+			.split('-')
+			.filter(Boolean)
+			.map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+			.join('');
+	return /^v[\w$]+$/.test(binding) ? binding : null;
+}
+
+/**
+ * Whether an attribute at the end of `path` (from the outermost JSX) is in a
+ * function that renders on its own: a function declaration, or one stored
+ * (in a variable, a property or an assignment, through calls such as
+ * `defineVaporComponent(…)`), such as a component or a helper declared in a
+ * branch. A function in JSX or passed straight to a call (a scope's
+ * content, a row, an IIFE, a `map` callback) renders as the JSX around it.
  *
  * @param {AST.Node[]} path
- * @returns {AST.Function | null}
+ * @returns {boolean}
  */
-function rendering_function(path) {
-	/** @type {AST.Function | null} */
-	let found = null;
-	for (const node of path) {
-		if (node.type.startsWith('JSX')) break;
-		if (
-			node.type === 'FunctionExpression' ||
-			node.type === 'ArrowFunctionExpression' ||
-			node.type === 'FunctionDeclaration'
-		) {
-			found = /** @type {AST.Function} */ (node);
+function renders_apart(path) {
+	for (let index = 1; index < path.length; index += 1) {
+		const node = path[index];
+		if (node.type === 'FunctionDeclaration') return true;
+		if (!is_function(node)) continue;
+		for (let up = index - 1; up >= 0; up -= 1) {
+			const type = path[up].type;
+			if (WRAPPING_EXPRESSIONS.has(type)) continue;
+			if (STORING_NODES.has(type)) return true;
+			break;
 		}
 	}
-	return found;
+	return false;
+}
+
+/** Expressions a function passes through to where it is stored or used. */
+const WRAPPING_EXPRESSIONS = new Set([
+	'CallExpression',
+	'ChainExpression',
+	'TSAsExpression',
+	'TSSatisfiesExpression',
+	'TSNonNullExpression',
+]);
+
+/** Nodes that store a function for later. */
+const STORING_NODES = new Set([
+	'VariableDeclarator',
+	'AssignmentExpression',
+	'Property',
+	'MethodDefinition',
+	'PropertyDefinition',
+]);
+
+/**
+ * @param {AST.Node} node
+ * @returns {boolean}
+ */
+function is_function(node) {
+	return (
+		node.type === 'FunctionExpression' ||
+		node.type === 'ArrowFunctionExpression' ||
+		node.type === 'FunctionDeclaration'
+	);
+}
+
+/**
+ * @param {AST.Node} node
+ * @returns {boolean}
+ */
+function is_scope_element(node) {
+	if (node.type !== 'JSXElement') return false;
+	const name = /** @type {AST.TSRXJSXElement} */ (node).openingElement.name;
+	return (
+		name.type === 'JSXIdentifier' &&
+		(name.name === SCOPE_INTERNAL_NAME || name.name === FRAGMENT_SCOPE_INTERNAL_NAME)
+	);
+}
+
+/**
+ * Puts `replacement` where `child` is in `parent`.
+ *
+ * @param {AST.Node} parent
+ * @param {AST.Node} child
+ * @param {AST.Node} replacement
+ * @returns {void}
+ */
+function replace_child(parent, child, replacement) {
+	const record = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (parent));
+	for (const key of Object.keys(record)) {
+		const value = record[key];
+		if (value === child) {
+			record[key] = replacement;
+			return;
+		}
+		if (Array.isArray(value)) {
+			const index = value.indexOf(child);
+			if (index !== -1) {
+				value[index] = replacement;
+				return;
+			}
+		}
+	}
 }
 
 /**
