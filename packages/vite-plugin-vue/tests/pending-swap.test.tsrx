@@ -14,6 +14,8 @@ import {
 	vaporInteropPlugin,
 	watch,
 } from 'vue';
+import * as Vue from 'vue';
+import { TsrxErrorBoundary, TsrxFragmentErrorBoundary } from '@tsrx/vue/error-boundary';
 
 const active_broken = ref(false);
 
@@ -2547,6 +2549,265 @@ describe('tsrx-vue a @try whose body throws while its Suspense is pending, again
 		await settle();
 		expect(container.querySelector('.newer-caught')?.textContent).toBe('Error: newer error');
 		expect(handled).toEqual([]);
+		app.unmount();
+	});
+});
+
+// TsrxErrorBoundary used directly, so each case can set up what the
+// boundary's own inline code does (Codex's fixtures for #1590).
+describe('tsrx-vue a held @try error, delivered where it went before', () => {
+	const vapor = Vue as unknown as {
+		renderEffect: (fn: () => void) => void;
+		createComponent: (component: unknown) => unknown;
+		defineVaporComponent: (setup: () => unknown) => unknown;
+	};
+	const text = (tag: string, value: string) =>
+		Object.assign(document.createElement(tag), { textContent: value });
+	const caught = (name: string) => (error: unknown) =>
+		text('b', `${name} ${(error as Error).message}`);
+	const boundary = (
+		content: () => unknown,
+		fallback: (error: unknown) => unknown,
+		fragment = false,
+	) =>
+		h((fragment ? TsrxFragmentErrorBoundary : TsrxErrorBoundary) as never, { content, fallback });
+	const own = (broken: { value: boolean }, error: unknown) => () => {
+		const p = text('p', 'body');
+		vapor.renderEffect(() => {
+			if (broken.value) throw error;
+		});
+		return p;
+	};
+	const pending = (child: unknown, Wait: unknown = Never) =>
+		h(Suspense, null, {
+			default: () => h('section', [h(Wait as never), child as never]),
+			fallback: () => h('i', 'loading'),
+		});
+
+	function mount(Root: unknown) {
+		const handled: string[] = [];
+		const app = createApp(Root as never).use(vaporInteropPlugin);
+		app.config.errorHandler = (error) => {
+			handled.push((error as Error).message);
+		};
+		app.mount(container);
+		return { app, handled };
+	}
+
+	const html = () => container.innerHTML.replace(/<!--[^]*?-->/g, '');
+
+	// Holding it doesn't cancel the swap for an earlier error that waits.
+	it('keeps the swap for an earlier component error when it delivers a held one', async () => {
+		const component_bad = ref(false);
+		const own_bad = ref(false);
+		const page = ref(true);
+		let finish: (value: unknown) => void = () => {};
+		const Load = vapor.defineVaporComponent(() => new Promise((resolve) => (finish = resolve)));
+		const Child = defineComponent({
+			setup() {
+				watch(component_bad, () => {
+					throw new Error('component');
+				});
+				return () => h('p', 'child');
+			},
+		});
+		const Page = defineComponent({
+			setup: () => () =>
+				h(Suspense, null, {
+					default: () =>
+						boundary(
+							() => {
+								const p = text('p', 'own');
+								vapor.renderEffect(() => {
+									if (own_bad.value) throw new Error('own');
+								});
+								return [vapor.createComponent(Load), vapor.createComponent(Child), p];
+							},
+							caught('caught'),
+							true,
+						),
+					fallback: () => h('i', 'loading'),
+				}),
+		});
+		const Other = { render: () => h('u', 'other') };
+		const Root = {
+			setup: () => () =>
+				h(KeepAlive, null, {
+					default: () => (page.value ? h(Page, { key: 'page' }) : h(Other, { key: 'other' })),
+				}),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		component_bad.value = true;
+		await flush();
+		own_bad.value = true;
+		await flush();
+		page.value = false;
+		await flush();
+		expect(handled).toEqual(['own']);
+		finish(text('u', 'loaded'));
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		await flush();
+		page.value = true;
+		await flush();
+		expect(html()).toBe('<b>caught component</b>');
+		expect(handled).toEqual(['own']);
+		app.unmount();
+	});
+
+	// A teardown error, as `capture` lets it go on.
+	it('lets a cleanup that throws as it swaps in its @catch go on', async () => {
+		const broken = ref(false);
+		let finish: () => void = () => {};
+		const Wait = defineComponent({
+			async setup() {
+				await new Promise<void>((resolve) => (finish = resolve));
+				return () => h('u', 'ready');
+			},
+		});
+		const Child = defineComponent({
+			setup() {
+				watch(broken, () => {
+					throw new Error('primary');
+				});
+				return () => h('p', 'body');
+			},
+		});
+		const Root = {
+			setup: () => () =>
+				pending(
+					boundary(() => {
+						onScopeDispose(() => {
+							throw new Error('cleanup');
+						});
+						return vapor.createComponent(Child);
+					}, caught('caught')),
+					Wait,
+				),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		broken.value = true;
+		await flush();
+		finish();
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		expect(html()).toBe('<section><u>ready</u><b>caught primary</b></section>');
+		expect(handled).toEqual(['cleanup']);
+		app.unmount();
+	});
+
+	it('leaves the same error thrown elsewhere as a hook on the way sees it to its own @try', async () => {
+		const broken = ref(false);
+		const shown = ref(true);
+		const ping = ref(0);
+		const shared = new Error('shared');
+		let armed = true;
+		const OtherTry = defineComponent({
+			setup: () => () =>
+				boundary(() => {
+					watch(
+						ping,
+						() => {
+							throw shared;
+						},
+						{ flush: 'sync' },
+					);
+					return text('p', 'other body');
+				}, caught('other catch')),
+		});
+		const Root = {
+			setup() {
+				onErrorCaptured((error) => {
+					if (armed && error === shared) {
+						armed = false;
+						ping.value++;
+					}
+				});
+				return () =>
+					h('div', [
+						h(OtherTry),
+						pending(shown.value ? boundary(own(broken, shared), caught('inner')) : null),
+					]);
+			},
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		broken.value = true;
+		await flush();
+		shown.value = false;
+		await flush();
+		await flush();
+		expect(html()).toBe('<div><b>other catch shared</b><i>loading</i></div>');
+		expect(handled).toEqual(['shared']);
+		app.unmount();
+	});
+
+	it('gives the @try that takes its held error that error, over one a hook on the way throws', async () => {
+		const broken = ref(false);
+		const shown = ref(true);
+		const original = new Error('original');
+		let armed = true;
+		const Relay = defineComponent({
+			setup() {
+				onErrorCaptured((error) => {
+					if (armed && error === original) {
+						armed = false;
+						throw new Error('nested');
+					}
+				});
+				return () => pending(shown.value ? boundary(own(broken, original), caught('inner')) : null);
+			},
+		});
+		const Root = {
+			setup: () => () => boundary(() => vapor.createComponent(Relay), caught('outer')),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		broken.value = true;
+		await flush();
+		shown.value = false;
+		await flush();
+		await flush();
+		expect(html()).toBe('<b>outer original</b>');
+		expect(handled).toEqual([]);
+		app.unmount();
+	});
+
+	it('passes the error hooks on the way the info string Vue gave it', async () => {
+		const broken = ref(false);
+		const shown = ref(true);
+		const seen: string[] = [];
+		const Root = {
+			setup() {
+				onErrorCaptured((_error, _source, info) => {
+					seen.push(info);
+					if (info === 'component update') return false;
+				});
+				return () =>
+					pending(
+						shown.value
+							? boundary(() => {
+									watch(broken, () => {
+										throw new Error('watch failure');
+									});
+									return text('p', 'body');
+								}, caught('inner'))
+							: null,
+					);
+			},
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		broken.value = true;
+		await flush();
+		shown.value = false;
+		await flush();
+		await flush();
+		expect(seen).toEqual(['watcher callback']);
+		expect(handled).toEqual(['watch failure']);
 		app.unmount();
 	});
 });

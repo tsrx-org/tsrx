@@ -86,11 +86,13 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
 /**
  * @typedef {object} HeldError
  * @property {unknown} error
+ * @property {unknown} info what Vue passed the error hook as its origin
  * @property {number} order when it came (`error_order`)
  * @property {unknown} target the boundary that would have taken it as it
  * came, or null for `app.config.errorHandler` (`taking_boundary`)
  * @property {number} at the boundary's `epoch` as it came
- * @property {number} ticket the boundary's `waits` as it came
+ * @property {number} ticket the boundary's `waits` as it came: a swap that
+ * waits since takes a later error
  * @property {() => void} take shows it in the boundary's own `@catch`
  */
 
@@ -991,12 +993,13 @@ function dropping_for(instance, remove) {
 let re_rendering = null;
 
 /**
- * A held error being delivered (`deliver_held`): the boundary that takes it,
- * the one that would have as it came, or null for `app.config.errorHandler`;
+ * A held error being delivered (`deliver_held`), from `source`, the boundary
+ * that held it as Vue's error hooks see it: the boundary that takes it, the
+ * one that would have as it came, or null for `app.config.errorHandler`;
  * when it came; and whether that boundary has taken a later error or reset
  * since, as the delivery begins (`shown_order`).
  *
- * @type {{ error: unknown, target: unknown, order: number, later: boolean } | null}
+ * @type {{ error: unknown, source: unknown, target: unknown, order: number, later: boolean } | null}
  */
 let passing = null;
 
@@ -1641,7 +1644,7 @@ function initialize_boundary_state(instance) {
 	const capture = (captured_error, source, info) => {
 		// A held error delivered later (`deliver_held`): only the boundary that
 		// would have taken it as it came takes it.
-		if (passing && Object.is(passing.error, captured_error)) {
+		if (passing && passing.source === source && Object.is(passing.error, captured_error)) {
 			if (passing.target !== instance) return;
 			// Gone since: the error went with it.
 			if (is_gone(instance, state)) return false;
@@ -1822,10 +1825,11 @@ function capture_when_settled(instance, state, suspense, error, info, take) {
 	/** @type {HeldError} */
 	const entry = {
 		error,
+		info,
 		order: ++error_order,
 		target: taking_boundary(instance, error, info),
 		at: state.epoch,
-		ticket: ++state.waits,
+		ticket: state.waits,
 		take,
 	};
 	// The check already waiting takes it too.
@@ -1887,12 +1891,43 @@ function deliver_held(instance, held) {
 	const target = /** @type {ComponentInternalInstance | null} */ (held.target);
 	const shown = target ? (boundary_states.get(target)?.shown_order ?? 0) : 0;
 	const outer = passing;
-	passing = { error: held.error, target, order: held.order, later: shown > held.order };
+	passing = {
+		error: held.error,
+		source: /** @type {{ proxy?: unknown }} */ (instance).proxy || instance,
+		target,
+		order: held.order,
+		later: shown > held.order,
+	};
 	try {
-		handleError(held.error, instance, ErrorCodes.COMPONENT_UPDATE, false);
+		handleError(
+			held.error,
+			instance,
+			/** @type {ErrorCodes} */ (/** @type {unknown} */ (error_type(held.info))),
+			false,
+		);
 	} finally {
 		passing = outer;
 	}
+}
+
+/**
+ * What `handleError` takes to pass an error hook `info` again: the key of
+ * Vue's `ErrorTypeStrings` that names it in development, or the one that
+ * ends its error reference in production; otherwise `COMPONENT_UPDATE`.
+ *
+ * @param {unknown} info
+ * @returns {unknown}
+ */
+function error_type(info) {
+	if (typeof info === 'string') {
+		const reference = /#runtime-(.+)$/.exec(info);
+		if (reference) return reference[1];
+		const strings = /** @type {{ ErrorTypeStrings?: Record<string, string> }} */ (
+			/** @type {unknown} */ (Vue)
+		).ErrorTypeStrings;
+		for (const key in strings) if (strings[key] === info) return key;
+	}
+	return ErrorCodes.COMPONENT_UPDATE;
 }
 
 /**
@@ -1936,7 +1971,7 @@ function take_own_errors(instance, state, capture) {
 		const source = /** @type {unknown} */ (proxy);
 		if (source !== instance && source !== instance.proxy) return;
 		// One it held, delivered now (`deliver_held`).
-		if (passing && Object.is(passing.error, captured_error)) return;
+		if (passing && passing.source === source && Object.is(passing.error, captured_error)) return;
 		if (!state.shows_content || state.unmounting || instance.isUnmounted) return;
 		const suspense = /** @type {{ suspense?: SuspenseState | null }} */ (instance).suspense;
 		// Also in the branch a `Suspense` (`timeout: -1`) keeps showing while
@@ -1950,6 +1985,9 @@ function take_own_errors(instance, state, capture) {
 			// While a boundary further out renders around it, the error goes on,
 			// as before: the boundary's hook that takes it adds it to that render.
 			if (find_render_frame(instance, null)) return;
+			// What its own render tears down, such as a cleanup that throws as
+			// it swaps in its `@catch`, goes on, as `capture` lets it.
+			if (goes_past(captured_error, instance, info, instance, state, false)) return;
 			capture_when_settled(instance, state, suspense, captured_error, info, () =>
 				capture(captured_error, instance, info),
 			);
