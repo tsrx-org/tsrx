@@ -478,28 +478,42 @@ describe('@tsrx/hono/suspense', () => {
 		expect(ours).toBe(hono_html);
 	});
 
-	it('keeps the rejection of a child in an array handled when the fallback fails', async () => {
-		const { Suspense } = await import('@tsrx/hono/suspense');
-		const Fails = () => {
-			throw new Error('fallback failed');
-		};
-		const Rejects = async () => {
-			await new Promise((resolve) => setTimeout(resolve, 5));
-			throw new Error('child rejected');
-		};
-		const result = await with_unhandled(async () => {
-			const app = hono.jsx(
-				hono.ErrorBoundary,
-				{ fallbackRender: (/** @type {Error} */ error) => hono.jsx('p', {}, error.message) },
-				hono.jsx(Suspense, { fallback: hono.jsx(Fails, {}) }, [hono.jsx(Rejects, {})], 'after'),
+	// Hono's renderer keeps the callbacks of a value in an array for the
+	// stream, which calls them with its own phases.
+	it('keeps the callbacks of a value in an array child as Hono’s Suspense does', async () => {
+		const { raw } = await import('hono/html');
+		/** @type {number[][]} */
+		const phases = [];
+		const [ours, hono_html] = await both((/** @type {any} */ S) => {
+			/** @type {number[]} */
+			const seen = [];
+			phases.push(seen);
+			const callback = (/** @type {{ phase: number }} */ { phase }) => {
+				seen.push(phase);
+				return undefined;
+			};
+			return hono.jsx(
+				S,
+				{ fallback: 'wait' },
+				[raw('x', [callback])],
+				hono.jsx(Use, { promise: later() }),
 			);
-			let text = '';
-			for await (const chunk of hono.renderToReadableStream(app)) {
-				text += new TextDecoder().decode(chunk);
-			}
-			return text;
 		});
-		expect(result.html).toContain('<p>fallback failed</p>');
-		expect(result.unhandled).toEqual([]);
+		expect(ours).toBe(hono_html);
+		expect(phases[0]).toEqual(phases[1]);
+	});
+
+	// Hono prints an object as text unless it is a JSX node or says it is
+	// escaped.
+	it('escapes an object with a tag and props as Hono’s Suspense does', async () => {
+		const [ours, hono_html] = await both((/** @type {any} */ S) =>
+			hono.jsx(
+				S,
+				{ fallback: 'wait' },
+				{ tag: 'record', props: {}, toString: () => '<img src=x onerror=alert(1)>' },
+			),
+		);
+		expect(ours).not.toContain('<img');
+		expect(ours).toBe(hono_html);
 	});
 });

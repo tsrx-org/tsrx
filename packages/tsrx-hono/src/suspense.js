@@ -13,8 +13,10 @@ const ignore = () => {};
  * page reads what it rendered. When its fallback fails, such as a `@pending`
  * body that throws, or when a boundary around it drops what it rendered, a
  * child that rejects later is an unhandled rejection, which ends a Node.js
- * process. Here each of those promises is handled from the start; `Suspense`
- * still sees the rejection when it reads them.
+ * process. Here, for each child that is a JSX node, as the compiler passes,
+ * those promises are handled from the start; `Suspense` still sees the
+ * rejection when it reads them. Async work a child started before another
+ * part of it suspended, which Hono renders again, isn't reachable from here.
  *
  * @param {{ children?: Child, fallback?: Child }} props
  * @returns {Child}
@@ -42,39 +44,43 @@ for (const key of Object.getOwnPropertySymbols(HonoSuspense)) {
 }
 
 /**
+ * A `TsrxTryBody` fallback's content, in a fragment: the DOM `Suspense`
+ * needs a node, and the body can render nothing, such as a lone `@if`.
+ *
  * @param {Child | undefined} fallback
  * @returns {Child | undefined}
  */
 function inline_try_body(fallback) {
 	return isValidElement(fallback) && fallback.tag === TsrxTryBody
-		? /** @type {{ render: () => Child }} */ (fallback.props).render()
+		? jsx(Fragment, { children: /** @type {{ render: () => Child }} */ (fallback.props).render() })
 		: fallback;
 }
 
 /**
- * Whether `child` renders components, which can suspend: a JSX node, or an
- * array, which can hold some. `Suspense` renders anything else as it is.
+ * Whether `child` is a JSX node, which `Suspense` renders through its
+ * `toString()` as it is, and whose components can suspend: what the compiler
+ * passes. `Suspense` renders anything else itself (an array through its own
+ * renderer, which keeps the callbacks of what it holds).
  *
  * @param {unknown} child
  * @returns {boolean}
  */
 function renders(child) {
-	return Array.isArray(child) || isValidElement(child);
+	return isValidElement(child) && /** @type {{ isEscaped?: unknown }} */ (child).isEscaped === true;
 }
 
 /**
  * Renders `child` as `Suspense` would, with the promise it returns, or the
  * promises `Suspense` derives from one it throws, handled from the start.
  *
- * @param {unknown} child a JSX node, or an array
+ * @param {unknown} child a JSX node
  * @returns {string | Promise<string>}
  */
 function render_handled(child) {
-	const node = Array.isArray(child) ? jsx(Fragment, { children: child }) : child;
 	/** @type {string | Promise<string>} */
 	let html;
 	try {
-		html = /** @type {{ toString(): string | Promise<string> }} */ (node).toString();
+		html = /** @type {{ toString(): string | Promise<string> }} */ (child).toString();
 	} catch (error) {
 		// A child suspended: `Suspense` renders the children again once this
 		// promise settles, through a promise it derives from it.

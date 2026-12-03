@@ -39,6 +39,16 @@ export function ThrowingPending(props) @{
 	}
 }
 
+export function NothingPending(props) @{
+	@try {
+		<Suspender promise={props.promise} />
+	} @pending {
+		@if (props.show) {
+			<p class="pending">{'loading'}</p>
+		}
+	}
+}
+
 export function OuterCatch(props) @{
 	@try {
 		<div class="outer">
@@ -107,6 +117,20 @@ describe('@tsrx/vite-plugin-hono server @pending under the DOM renderer', () => 
 			}),
 		);
 		expect(container.innerHTML).toBe('<p class="pending">loading</p>');
+		resolve('done');
+		await new Promise((done) => setTimeout(done, 10));
+		expect(container.innerHTML).toBe('<p class="resolved">done</p>');
+	});
+
+	it('shows nothing for a @pending body that renders nothing, then the body', async () => {
+		/** @type {(value: string) => void} */
+		let resolve = () => {};
+		const container = document.createElement('div');
+		const promise = new Promise((done) => {
+			resolve = done;
+		});
+		dom.render(dom.jsx(mod.NothingPending, { promise, show: false }), container);
+		expect(container.innerHTML).toBe('');
 		resolve('done');
 		await new Promise((done) => setTimeout(done, 10));
 		expect(container.innerHTML).toBe('<p class="resolved">done</p>');
