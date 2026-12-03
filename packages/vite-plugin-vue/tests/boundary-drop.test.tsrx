@@ -1011,6 +1011,31 @@ function FallbackPending() @{
 	</div>
 }
 
+const SlowR = slow_paired('r');
+const SlowS = slow_paired('s', false);
+const keep_s = ref(true);
+
+// `SlowR` settles in the same turn as the body's own `@if` removes `SlowS`.
+function SettleAndRemove() @{
+	<div>
+		@try {
+			<section>
+				<SlowR />
+				<p>
+					@if (keep_s.value) {
+						<SlowS />
+					}
+				</p>
+				<span>{fail('race body')}</span>
+			</section>
+		} @catch (err) {
+			<b class="inner">{String(err)}</b>
+		}
+	</div>
+}
+
+const ResolvedSettleAndRemove = resolved(SettleAndRemove);
+
 const ready = ref(false);
 
 // The dropped body's own watcher releases the component the Suspense waits for.
@@ -1059,6 +1084,7 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		late.value = false;
 		appear.value = false;
 		keep_slow.value = true;
+		keep_s.value = true;
 		twin_go.value = false;
 		round_branch.value = RoundFirst;
 		app = null;
@@ -1279,6 +1305,20 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		signal.value++;
 		await settle();
 		expect(log).toEqual([]);
+		expect(handled).toEqual([]);
+	});
+
+	it('mounts an async component that settles as the body removes another before it stops', async () => {
+		start(ResolvedSettleAndRemove);
+		await settle();
+		with_child.value = true;
+		await settle();
+		expect(log).toEqual(['setup r', 'setup s']);
+		log.length = 0;
+		open_slow.r();
+		keep_s.value = false;
+		await settle();
+		expect(log).toEqual(['unmount s', 'mount r', 'unmount r', 'stop r']);
 		expect(handled).toEqual([]);
 	});
 

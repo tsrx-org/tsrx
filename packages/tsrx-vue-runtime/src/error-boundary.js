@@ -1118,8 +1118,6 @@ function drop_content(instance, state, scope, from, setups, noted) {
 	scope.run(() => onScopeDispose(done));
 	/** @type {WeakSet<AsyncInstance>} */
 	const watched = new WeakSet();
-	/** @type {WeakSet<AsyncInstance>} */
-	const settled = new WeakSet();
 	const stop = () => {
 		if (!scope.active || pending()) {
 			done();
@@ -1128,24 +1126,24 @@ function drop_content(instance, state, scope, from, setups, noted) {
 		let waiting = false;
 		prune_setups(setups);
 		for (const component of setups) {
-			// One whose setup has settled is waited for no more: Vue has mounted
-			// it, or, as after its `Suspense` started another round, never will,
-			// and it stops with the content, as at the next render.
-			if (
-				!component.asyncDep ||
-				component.asyncResolved ||
-				component.isUnmounted ||
-				settled.has(component)
-			)
-				continue;
+			// One whose setup has settled, and whose mounting flush has ended, is
+			// waited for no more: Vue has mounted it, or, as after its `Suspense`
+			// started another round, never will, and it stops with the content,
+			// as at the next render. `asyncResolved` alone comes before that
+			// flush, where a stop would cancel its mounted hooks.
+			if (!component.asyncDep || component.isUnmounted || settled_setups.has(component)) continue;
 			waiting = true;
 			if (watched.has(component)) continue;
 			watched.add(component);
 			// Vue mounts it in a callback it chained before this one, and runs
 			// its mounted hooks in the flush that follows.
 			const settle = () => {
-				settled.add(component);
-				nextTick(() => nextTick(stop));
+				nextTick(() =>
+					nextTick(() => {
+						settled_setups.add(component);
+						stop();
+					}),
+				);
 			};
 			component.asyncDep.then(settle, settle);
 			// Removed before it settles, as by an `@if` of the content, it has
@@ -1191,17 +1189,26 @@ function drop_content(instance, state, scope, from, setups, noted) {
 }
 
 /**
- * Lets go of the noted async components whose setup has settled, or that
- * are gone: a stop no longer waits for them.
+ * Lets go of the noted async components whose setup has settled and whose
+ * mounting flush has ended, or that are gone: a stop no longer waits for
+ * them.
  *
  * @param {AsyncInstance[]} setups
  */
 function prune_setups(setups) {
 	for (let i = setups.length - 1; i >= 0; i--) {
 		const component = setups[i];
-		if (component.asyncResolved || component.isUnmounted) setups.splice(i, 1);
+		if (component.isUnmounted || settled_setups.has(component)) setups.splice(i, 1);
 	}
 }
+
+/**
+ * The noted async components whose setup has settled and whose mounting
+ * flush has ended (`drop_content`).
+ *
+ * @type {WeakSet<AsyncInstance>}
+ */
+const settled_setups = new WeakSet();
 
 /**
  * Whether `component`, under the boundary `instance`, belongs to what the
