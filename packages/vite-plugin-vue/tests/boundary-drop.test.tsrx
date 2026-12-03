@@ -1,4 +1,5 @@
 import {
+	type Component,
 	createVaporApp,
 	defineComponent,
 	h,
@@ -7,6 +8,8 @@ import {
 	onMounted,
 	onUnmounted,
 	ref,
+	shallowRef,
+	Suspense,
 	template,
 	VaporKeepAlive,
 	VaporTeleport,
@@ -392,9 +395,11 @@ function TeleportDropped() @{
 }
 
 const opens: Array<() => void> = [];
+const open_slow: Record<string, () => void> = {};
 
-// An async setup, with the hooks of `Paired`.
-function slow_paired(label: string) {
+// An async setup, with the hooks of `Paired`, or (`paired` false) hooks
+// that don't rely on each other.
+function slow_paired(label: string, paired = true) {
 	return defineVaporComponent({
 		setup() {
 			let handle: { stop(): void } | undefined;
@@ -404,12 +409,13 @@ function slow_paired(label: string) {
 			});
 			onUnmounted(() => {
 				log.push('unmount ' + label);
-				handle!.stop();
+				if (paired) handle!.stop();
 			});
 			log.push('setup ' + label);
-			return new Promise<void>((resolve) => opens.push(resolve)).then(() =>
-				template('<i class="slow"></i>')(),
-			);
+			return new Promise<void>((resolve) => {
+				opens.push(resolve);
+				open_slow[label] = resolve;
+			}).then(() => template('<i class="slow"></i>')());
 		},
 	});
 }
@@ -489,6 +495,63 @@ function BothDropped() @{
 	</div>
 }
 
+const SlowE = slow_paired('e', false);
+const SlowC = slow_paired('c', false);
+const SlowD = slow_paired('d', false);
+const late = ref(false);
+
+function RoundDrop() @{
+	<div>
+		@try {
+			<section>
+				<SlowE />
+				<p>
+					@if (late.value) {
+						<SlowC />
+					}
+				</p>
+				<span>{fail('round body')}</span>
+			</section>
+		} @catch (err) {
+			<b class="inner">{String(err)}</b>
+		}
+	</div>
+}
+
+function RoundFirst() @{
+	<main>
+		@if (with_child.value) {
+			<RoundDrop />
+		} @else {
+			<i>{'none'}</i>
+		}
+	</main>
+}
+
+function RoundNext() @{
+	<p class="next">
+		<SlowD />
+	</p>
+}
+
+const round_branch = shallowRef<Component>(RoundFirst);
+
+// A Suspense whose content changes, so that it waits again, for the next
+// branch and for what appears in the branch it still shows.
+const RoundHost = defineComponent({
+	setup() {
+		return () =>
+			h(Suspense, null, {
+				default: () => h(round_branch.value),
+				fallback: () => h('s', { class: 'wait' }, 'wait'),
+			});
+	},
+});
+
+function RoundApp() @{
+	<RoundHost />
+}
+
 const ready = ref(false);
 
 // The dropped body's own watcher releases the component the Suspense waits for.
@@ -534,6 +597,8 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		ready.value = false;
 		with_child.value = false;
 		opens.length = 0;
+		late.value = false;
+		round_branch.value = RoundFirst;
 		app = null;
 	});
 
@@ -627,6 +692,30 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		expect(log).toEqual(['mount a', 'mount b', 'unmount a', 'stop a', 'unmount b', 'stop b']);
 		expect(container.querySelector('.inner')?.textContent).toBe('Error: resolved body');
 		expect(container.querySelector('.outer')).toBeNull();
+		expect(handled).toEqual([]);
+	});
+
+	// Stopping the body then would unmount `SlowC`, which the Suspense counts
+	// in its new round and then never counts down.
+	it('keeps the dropped body when its Suspense waits again before the stop', async () => {
+		start(RoundApp);
+		await settle();
+		with_child.value = true;
+		await settle();
+		expect(container.querySelector('.inner')?.textContent).toBe('Error: round body');
+
+		// The stop waits for `SlowE`; meanwhile the Suspense starts another round.
+		round_branch.value = RoundNext;
+		await settle();
+		late.value = true;
+		await settle();
+		open_slow.e();
+		await settle();
+		open_slow.c();
+		open_slow.d();
+		await settle();
+		expect(container.querySelector('.next')).not.toBeNull();
+		expect(container.querySelector('.wait')).toBeNull();
 		expect(handled).toEqual([]);
 	});
 
