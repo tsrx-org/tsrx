@@ -1,6 +1,6 @@
 {
   "name": "@tsrx/eslint-plugin",
-  "version": "0.7.22",
+  "version": "0.7.23",
   "description": "ESLint plugin for TSRX",
   "type": "module",
   "main": "src/index.ts",
