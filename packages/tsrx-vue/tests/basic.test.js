@@ -7241,14 +7241,24 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 							}
 						}
 					</ul>
+					<section>
+						@if (props.on) {
+							<{props.tag}>{'alone'}</{props.tag}>
+						}
+						<hr />
+						{props.tag}
+					</section>
 				</div>
 			}`,
 			'App.tsrx',
 		);
 
-		// A \`@try\` body's choice and a \`VaporFor\` row keep the fragment.
+		// A \`@try\` body's choice and a \`VaporFor\` row keep the fragment. So
+		// does a branch with no expression child beside it, whose \`createIf\`
+		// already keeps it, and where a component tag hydrates.
 		expect(code).not.toContain('__TsrxFragmentScope');
 		expect(code).toContain('const TsrxDynamic_1 = props.tag;');
 		expect(code).toContain('const TsrxDynamic_2 = props.tag;');
+		expect(code).toContain('const TsrxDynamic_3 = props.tag;');
 	});
 });

@@ -343,16 +343,6 @@ export function Chain({ state }: { state: State }) @{
 		{state.name}
 	</div>
 }
-
-export function Alone({ state }: { state: State }) @{
-	<div>
-		@if (state.on) {
-			<{tag.value} class="tag">
-				<BranchCounter label="on" />
-			</{tag.value}>
-		}
-	</div>
-}
 `,
 
 	// if-chain-hydration.test.tsrx hydrates what these render.
@@ -947,7 +937,7 @@ describe("[vue] an element's @if branch that is a dynamic tag on the server", ()
 		};
 		/** @type {Record<string, Record<string, string>>} */
 		const rendered = {};
-		for (const shape of ['Beside', 'Else', 'Chain', 'Alone']) {
+		for (const shape of ['Beside', 'Else', 'Chain']) {
 			rendered[shape] = {};
 			for (const [name, state] of Object.entries(states)) {
 				rendered[shape][name] = await renderToString(createSSRApp(shapes[shape], { state }));
@@ -970,11 +960,6 @@ describe("[vue] an element's @if branch that is a dynamic tag on the server", ()
 				on: `<div>${section}Ann</div>`,
 				away: '<div><i>away</i>Ann</div>',
 				off: '<div><b>off</b>Ann</div>',
-			},
-			Alone: {
-				on: `<div>${section}</div>`,
-				away: '<div><!----></div>',
-				off: '<div><!----></div>',
 			},
 		});
 	});

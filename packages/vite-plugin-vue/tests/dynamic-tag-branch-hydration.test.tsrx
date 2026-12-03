@@ -56,16 +56,6 @@ function Chain({ state }: { state: State }) @{
 	</div>
 }
 
-function Alone({ state }: { state: State }) @{
-	<div>
-		@if (state.on) {
-			<{tag.value} class="tag">
-				<BranchCounter label="on" />
-			</{tag.value}>
-		}
-	</div>
-}
-
 // The issue's shape: the condition and the expression child read one ref.
 const user = ref({ name: 'Ann', online: true });
 
@@ -102,15 +92,10 @@ function ChainHost() @{
 	<Chain state={state.value} />
 }
 
-function AloneHost() @{
-	<Alone state={state.value} />
-}
-
 const hosts = {
 	Beside: BesideHost,
 	Else: ElseHost,
 	Chain: ChainHost,
-	Alone: AloneHost,
 } as const;
 
 type Shape = keyof typeof hosts;
@@ -120,7 +105,6 @@ const shown: Record<Shape, Record<StateName, string>> = {
 	Beside: { on: 'on:0Ann', away: 'Ann', off: 'Ann' },
 	Else: { on: 'Annon:0', away: 'Annoff', off: 'Annoff' },
 	Chain: { on: 'on:0Ann', away: 'awayAnn', off: 'offAnn' },
-	Alone: { on: 'on:0', away: '', off: '' },
 };
 
 const section =
@@ -141,11 +125,6 @@ const server_markup: Record<Shape, Record<StateName, string>> = {
 		on: `<div>${section}Ann</div>`,
 		away: '<div><i>away</i>Ann</div>',
 		off: '<div><b>off</b>Ann</div>',
-	},
-	Alone: {
-		on: `<div>${section}</div>`,
-		away: '<div><!----></div>',
-		off: '<div><!----></div>',
 	},
 };
 

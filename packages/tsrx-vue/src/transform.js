@@ -3551,6 +3551,34 @@ function scope_statement_branches(node, transform_context, dynamic_tags = false)
 }
 
 /**
+ * Whether the child at `index` has an expression child right before or after
+ * it that is neither an `@if` nor a `@switch`. vue-jsx-vapor renders adjacent
+ * expression children in one `setNodes` effect, so a choice there renders its
+ * branch again whenever what that effect reads changes (#1402). A dynamic
+ * tag branch scopes only there: alone, its `createIf` already keeps the
+ * branch, and a component tag hydrates there, which it doesn't in
+ * `TsrxFragmentScope` (the fragment's anchor is never inserted).
+ *
+ * @param {ESTreeJSX.JSXElement['children']} children
+ * @param {number} index
+ * @returns {boolean}
+ */
+function beside_expression_child(children, index) {
+	return [children[index - 1], children[index + 1]].some(
+		(child) =>
+			child?.type === 'JSXExpressionContainer' &&
+			child.expression.type !== 'JSXEmptyExpression' &&
+			!(
+				child.expression.type === 'ConditionalExpression' &&
+				/** @type {Record<string, unknown> | undefined} */ (
+					/** @type {unknown} */ (child.expression.metadata)
+				)?.[VAPOR_IF_METADATA]
+			) &&
+			!is_lowered_switch(/** @type {AST.Expression} */ (child.expression)),
+	);
+}
+
+/**
  * Whether `node` is a branch that is one dynamic tag (`<{tag}>`). The shared
  * lowering renders it as a fragment whose one child is an IIFE that aliases
  * the tag and returns the element (`tsrx_reactive_block`), which vue-jsx-vapor
@@ -4514,7 +4542,11 @@ function render_element_ifs_as_directives(program, transform_context) {
 						/** @type {Record<string, unknown> | undefined} */ (
 							/** @type {unknown} */ (original.expression.metadata)
 						)?.[VAPOR_IF_METADATA]
-							? scope_statement_branches(original.expression, transform_context, true)
+							? scope_statement_branches(
+									original.expression,
+									transform_context,
+									beside_expression_child(element.children, index),
+								)
 							: null;
 					const child =
 						scoped && original.type === 'JSXExpressionContainer' && scoped !== original.expression
