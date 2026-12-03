@@ -1,4 +1,4 @@
-import { createVaporApp, createVaporSSRApp, ref } from 'vue';
+import { createVaporApp, createVaporSSRApp, ref, useTemplateRef } from 'vue';
 
 // In its own file, as if-chain-hydration.test.tsrx is. The components are the
 // ones `vapor-for-ssr.test.js` renders on the server, and `server_markup` is
@@ -69,6 +69,41 @@ function Header() @{
 		{user.value.name}
 	</div>
 }
+
+// What the branch resolves on the component rendering it keeps it unscoped.
+const fieldName = 'field';
+
+function RefHost() @{
+	const field = useTemplateRef<HTMLElement>('field');
+	<div>
+		@if (user.value.online) {
+			<{tag.value}>
+				<i ref={fieldName}>{'x'}</i>
+			</{tag.value}>
+		}
+		{user.value.name}
+		<b class="seen">{field.value ? 'set:' + field.value.tagName : 'missing'}</b>
+	</div>
+}
+
+function DirectiveHost() @{
+	<div>
+		@if (user.value.online) {
+			<{tag.value}>
+				<i class="painted" v-paint />
+			</{tag.value}>
+		}
+		{user.value.name}
+	</div>
+}
+
+Object.assign(DirectiveHost, {
+	directives: {
+		paint: (el: HTMLElement) => {
+			el.textContent = 'painted';
+		},
+	},
+});
 
 const state = ref<State>({ on: true, away: false, name: 'Ann' });
 
@@ -202,6 +237,37 @@ describe('tsrx-vue hydrating an @if branch that is a dynamic tag (#1402)', () =>
 			user.value = { ...user.value, online: false };
 			await flush();
 			expect(container.textContent).toBe('Ann');
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it("registers a string ref in the branch in its component's template refs", async () => {
+		user.value = { name: 'Ann', online: true };
+		tag.value = 'section';
+		const app = createVaporApp(RefHost);
+		try {
+			app.mount(container);
+			await flush();
+			expect(container.querySelector('.seen')?.textContent).toBe('set:I');
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it("resolves a directive in the branch from its component's own directives", async () => {
+		user.value = { name: 'Ann', online: true };
+		tag.value = 'section';
+		const warnings: string[] = [];
+		const app = createVaporApp(DirectiveHost);
+		app.config.warnHandler = (message) => {
+			warnings.push(message);
+		};
+		try {
+			app.mount(container);
+			await flush();
+			expect(container.querySelector('.painted')?.textContent).toBe('painted');
+			expect(warnings).toEqual([]);
 		} finally {
 			app.unmount();
 		}

@@ -3551,27 +3551,42 @@ function scope_statement_branches(node, transform_context, dynamic_tags = false)
 }
 
 /**
- * Whether the child at `index` has an expression child right before or after
- * it that is not a choice (an `@if`, an authored ternary) or a `@switch`.
- * vue-jsx-vapor renders adjacent expression children in one `setNodes`
- * effect, so a choice there renders its branch again whenever what that
- * effect reads changes (#1402); a ternary neighbour is a `createIf` of its
- * own. A dynamic tag branch scopes only there: elsewhere its `createIf`
- * already keeps the branch, and a component tag hydrates, which it doesn't
- * in `TsrxFragmentScope` (the fragment's anchor is never inserted).
+ * Whether the child at `index` shares a run of adjacent expression children
+ * with one that is not a choice (an `@if`, an authored ternary) or a
+ * `@switch`. vue-jsx-vapor renders such a run in one `setNodes` effect, so a
+ * choice there renders its branch again whenever what that effect reads
+ * changes (#1402); a run of choices alone makes each a `createIf` of its own.
+ * An authored ternary stays in the run; an `@if` or a `@switch` neighbour
+ * ends it, since it may become a `v-if` element, and so does text: vue-jsx-vapor
+ * merges text into the run too, but a `v-if` element before text and an
+ * expression drops the text when it hydrates. A dynamic tag branch scopes
+ * only there: elsewhere its `createIf` already keeps the branch, and a
+ * component tag hydrates, which it doesn't in `TsrxFragmentScope` (the
+ * fragment's anchor is never inserted).
  *
  * @param {ESTreeJSX.JSXElement['children']} children
  * @param {number} index
  * @returns {boolean}
  */
 function beside_expression_child(children, index) {
-	return [children[index - 1], children[index + 1]].some(
-		(child) =>
-			child?.type === 'JSXExpressionContainer' &&
-			child.expression.type !== 'JSXEmptyExpression' &&
-			child.expression.type !== 'ConditionalExpression' &&
-			!is_lowered_switch(/** @type {AST.Expression} */ (child.expression)),
-	);
+	return [-1, 1].some((step) => {
+		for (let i = index + step; i >= 0 && i < children.length; i += step) {
+			const child = children[i];
+			if (child.type !== 'JSXExpressionContainer') return false;
+			const expression = child.expression;
+			if (expression.type === 'JSXEmptyExpression') continue;
+			if (is_lowered_switch(/** @type {AST.Expression} */ (expression))) return false;
+			if (expression.type !== 'ConditionalExpression') return true;
+			if (
+				/** @type {Record<string, unknown> | undefined} */ (
+					/** @type {unknown} */ (expression.metadata)
+				)?.[VAPOR_IF_METADATA]
+			) {
+				return false;
+			}
+		}
+		return false;
+	});
 }
 
 /**
@@ -3585,15 +3600,16 @@ function beside_expression_child(children, index) {
  * renders once per mount of the branch and still follows the tag. Not one
  * that resolves something against the component rendering it, which would
  * get the scope: a `<slot>`, a string `ref` or an owner call (`reads_owner`),
- * or a `v-` directive other than `v-show` (`takes_directive`), which
- * vue-jsx-vapor resolves with `resolveDirective`.
+ * a `v-` directive other than `v-show` on the tag (`takes_directive`), or,
+ * anywhere in the branch, a custom directive or a `ref` that may be a string
+ * (`resolves_in_owner`).
  *
  * @param {AST.Expression} node
  * @returns {boolean}
  */
 function is_dynamic_tag_branch(node) {
 	if (node.type !== 'JSXFragment' || node.children.length !== 1) return false;
-	if (reads_owner(node)) return false;
+	if (reads_owner(node) || resolves_in_owner(node)) return false;
 	const child = node.children[0];
 	const returned =
 		child.type === 'JSXExpressionContainer' &&
@@ -3618,6 +3634,83 @@ function is_dynamic_tag_branch(node) {
 				/** @type {unknown} */ (child.expression.callee.metadata)
 			)?.tsrx_dynamic_wrapper
 		)
+	);
+}
+
+/** Directives vue-jsx-vapor compiles itself, without `resolveDirective`. */
+const BUILT_IN_DIRECTIVES = new Set([
+	'v-show',
+	'v-model',
+	'v-html',
+	'v-text',
+	'v-slot',
+	'v-slots',
+	'v-if',
+	'v-else',
+	'v-else-if',
+	'v-for',
+	'v-once',
+	'v-memo',
+]);
+
+/** Calls whose result is a ref object, which works from any instance. */
+const REF_FACTORIES = new Set(['ref', 'shallowRef', 'useTemplateRef']);
+
+/**
+ * Whether an element in `node` has an attribute vue-jsx-vapor resolves on
+ * the current instance: a custom directive, which it looks up with
+ * `resolveDirective` (in the component's own `directives` too), or a `ref`
+ * that may be a string, which registers in that instance's template refs
+ * (`useTemplateRef`). A `ref` is safe only as a function, or as a `const`
+ * made by `ref()`, `shallowRef()` or `useTemplateRef()`; a string literal is
+ * `reads_owner`'s.
+ *
+ * @param {AST.Node} node
+ * @returns {boolean}
+ */
+function resolves_in_owner(node) {
+	let found = false;
+	walk(node, null, {
+		JSXAttribute(attribute, { next }) {
+			const name = /** @type {ESTreeJSX.JSXAttribute} */ (/** @type {unknown} */ (attribute)).name;
+			const full = name.type === 'JSXNamespacedName' ? name.namespace.name : String(name.name);
+			if (full.startsWith('v-') && !BUILT_IN_DIRECTIVES.has(full.split('_')[0])) {
+				found = true;
+				return;
+			}
+			if (full === 'ref' && !is_ref_object(attribute)) {
+				found = true;
+				return;
+			}
+			next();
+		},
+	});
+	return found;
+}
+
+/**
+ * Whether a `ref` attribute's value is a function or a `const` holding a ref
+ * object (`REF_FACTORIES`).
+ *
+ * @param {AST.Node} attribute
+ * @returns {boolean}
+ */
+function is_ref_object(attribute) {
+	const value = /** @type {ESTreeJSX.JSXAttribute} */ (/** @type {unknown} */ (attribute)).value;
+	if (value?.type !== 'JSXExpressionContainer' || value.expression.type === 'JSXEmptyExpression') {
+		return false;
+	}
+	const expression = unwrap_expression(/** @type {AST.Node} */ (value.expression));
+	if (expression.type === 'ArrowFunctionExpression' || expression.type === 'FunctionExpression') {
+		return true;
+	}
+	if (expression.type !== 'Identifier') return false;
+	const binding = resolve_reference(/** @type {AST.Identifier} */ (expression));
+	if (!binding || binding.declaration_kind !== 'const') return false;
+	const initial = binding.initial && unwrap_expression(/** @type {AST.Node} */ (binding.initial));
+	return (
+		initial?.type === 'CallExpression' &&
+		REF_FACTORIES.has(String(callee_name(/** @type {AST.Expression} */ (initial.callee))))
 	);
 }
 

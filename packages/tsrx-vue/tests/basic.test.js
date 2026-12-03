@@ -7197,6 +7197,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 	it('keeps the shared lowering for a dynamic tag branch that resolves against its component', () => {
 		const { code } = compile(
 			`export function App(props: { on: boolean; tag: string; name: string }) @{
+				const fieldName = 'field';
 				<div>
 					@if (props.on) {
 						<{props.tag} ref="field">{'ref'}</{props.tag}>
@@ -7210,6 +7211,22 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 					{props.name}
 					@if (props.on) {
 						<{props.tag} v-paint>{'directive'}</{props.tag}>
+					}
+					{props.name}
+					@if (props.on) {
+						<{props.tag}>
+							<i v-paint>{'nested directive'}</i>
+						</{props.tag}>
+					}
+					{props.name}
+					@if (props.on) {
+						<{props.tag}>
+							<i ref={fieldName}>{'string ref'}</i>
+						</{props.tag}>
+					}
+					{props.name}
+					@if (props.on) {
+						<{props.tag} ref={props.name}>{'prop ref'}</{props.tag}>
 					}
 					{props.name}
 				</div>
@@ -7226,6 +7243,34 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		// So does a custom directive, which vue-jsx-vapor resolves on the
 		// current instance.
 		expect(code).toContain(`<TsrxDynamic_3 v-paint>{'directive'}</TsrxDynamic_3>`);
+		// Anywhere in the branch: a custom directive, and a \`ref\` that may hold
+		// a string, which registers in the component's \`useTemplateRef\`.
+		expect(code).toContain(`<TsrxDynamic_4><i v-paint>{'nested directive'}</i></TsrxDynamic_4>`);
+		expect(code).toContain(`<TsrxDynamic_5><i ref={fieldName}>{'string ref'}</i></TsrxDynamic_5>`);
+		expect(code).toContain(`<TsrxDynamic_6 ref={props.name}>{'prop ref'}</TsrxDynamic_6>`);
+	});
+
+	it('scopes a dynamic tag branch whose refs are ref objects or functions', () => {
+		const { code } = compile(
+			`import { ref, useTemplateRef } from 'vue';
+			export function App(props: { on: boolean; tag: string; name: string }) @{
+				const el = useTemplateRef('el');
+				const text = ref('');
+				const input = ref(null);
+				<div>
+					@if (props.on) {
+						<{props.tag} ref={el}>
+							<input v-model={text.value} ref={input} />
+							<i ref={(node: unknown) => void node}>{'fn'}</i>
+						</{props.tag}>
+					}
+					{props.name}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain('<__TsrxFragmentScope v-if={props.on}');
 	});
 
 	it('keeps the shared lowering for a dynamic tag branch outside a host element', () => {
@@ -7275,5 +7320,25 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(code).toContain('const TsrxDynamic_2 = props.tag;');
 		expect(code).toContain('const TsrxDynamic_3 = props.tag;');
 		expect(code).toContain('const TsrxDynamic_4 = props.tag;');
+	});
+
+	it('scopes a dynamic tag branch whose run of expression children holds a plain expression', () => {
+		const { code } = compile(
+			`export function App(props: { on: boolean; tag: string; name: string }) @{
+				<div>
+					@if (props.on) {
+						<{props.tag}>{'run'}</{props.tag}>
+					}
+					{props.on ? <i>{'yes'}</i> : null}
+					{props.name}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// vue-jsx-vapor renders the three expression children in one
+		// `setNodes` effect, so the ternary between the `@if` and
+		// `{props.name}` doesn't make the `@if` a `createIf` of its own.
+		expect(code).toContain('<__TsrxFragmentScope v-if={props.on}');
 	});
 });
