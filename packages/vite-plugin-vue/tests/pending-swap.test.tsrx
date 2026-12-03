@@ -6,6 +6,8 @@ import {
 	defineVaporComponent as makeVaporComponent,
 	h,
 	KeepAlive,
+	onBeforeUnmount,
+	onErrorCaptured,
 	onScopeDispose,
 	ref,
 	Suspense,
@@ -879,6 +881,301 @@ function ResettingApp() @{
 	</div>
 }
 
+const outer_step = ref(1);
+
+function newer_label(step: number): string {
+	if (step === 2) throw new Error('newer');
+	return 'step ' + step;
+}
+
+// A @try whose body's own statement reads `outer_step`, so it renders its body
+// again, dropping the @try holding the error, and throws a newer error there.
+function OuterThrowing() @{
+	@try {
+		const label = newer_label(outer_step.value);
+		<div class="outer-body">
+			<span>{label}</span>
+			<HeldTry />
+		</div>
+	} @catch (err) {
+		<b class="outer-caught">{String(err)}</b>
+	}
+}
+
+function ThrowingApp() @{
+	const AsyncSibling = defineVaporAsyncComponent(load_sibling);
+	<div>
+		@try {
+			<section>
+				<AsyncSibling />
+				<OuterThrowing />
+			</section>
+		} @pending {
+			<s class="sibling-wait">{'wait'}</s>
+		}
+	</div>
+}
+
+const twin_failed = ref(false);
+let twin_reset: () => void = () => {};
+let twin_finish: (component: unknown) => void = () => {};
+
+function twin_body(): string {
+	if (twin_failed.value) throw new Error('body');
+	return 'body ok';
+}
+
+// In a @catch: a Suspense that never resolves around the @try holding the
+// error.
+function HeldInCatch() @{
+	<Suspense
+		v-slots={{
+			default: () => (
+				<>
+					<Never />
+					<HeldTry />
+				</>
+			),
+			fallback: () => <i class="twin-catch-loading">{'loading'}</i>,
+		}}
+	/>
+}
+
+// A @try with @pending: the boundary inside its Suspense shows the @catch for
+// an error of the resolved body, and its reset drops the held @try.
+function TwinResetting() @{
+	const AsyncBody = defineVaporAsyncComponent(
+		() => new Promise<any>((resolve) => (twin_finish = resolve)),
+	);
+	@try {
+		<>
+			<AsyncBody />
+			<p class="twin-body">{twin_body()}</p>
+		</>
+	} @pending {
+		<s class="twin-wait">{'wait'}</s>
+	} @catch (err, reset) {
+		twin_reset = reset;
+		<div class="twin-caught">
+			{(err as Error).message}
+			<HeldInCatch />
+		</div>
+	}
+}
+
+function TwinResettingApp() @{
+	@try {
+		<TwinResetting />
+	} @catch (err) {
+		<b class="twin-outer">{String(err)}</b>
+	}
+}
+
+const ping = ref(0);
+let relay_armed = false;
+
+// Its watcher throws an error that has nothing to do with the held one.
+function UnrelatedBody() @{
+	watch(
+		ping,
+		() => {
+			throw new Error('unrelated');
+		},
+		{ flush: 'sync' },
+	);
+	<p class="outer-ok">{outer_first()}</p>
+}
+
+// A user error hook that, armed, sets off `UnrelatedBody`'s watcher when it
+// sees the held error.
+function Relay() @{
+	onErrorCaptured((error) => {
+		if (relay_armed && (error as Error).message === 'held') {
+			relay_armed = false;
+			ping.value++;
+		}
+	});
+	<HeldTry />
+}
+
+function OuterRelay() @{
+	@try {
+		<UnrelatedBody />
+	} @catch (err, reset) {
+		outer_reset = reset;
+		<div class="outer-fallback">
+			<b class="outer-err">{String(err)}</b>
+			<Relay />
+		</div>
+	}
+}
+
+function RelayApp() @{
+	const AsyncSibling = defineVaporAsyncComponent(load_sibling);
+	<div>
+		@try {
+			<section>
+				<AsyncSibling />
+				<OuterRelay />
+			</section>
+		} @pending {
+			<s class="sibling-wait">{'wait'}</s>
+		}
+	</div>
+}
+
+let release_later: () => void = () => {};
+
+function Later() @{
+	watch(
+		ref(0),
+		async () => {
+			await new Promise<void>((resolve) => (release_later = resolve));
+			throw new Error('third');
+		},
+		{ immediate: true },
+	);
+	<i />
+}
+
+// Its first render throws while the Suspense waits, so it keeps that body,
+// with the @try that holds the error, until it renders again.
+function Mixed() @{
+	@try {
+		<div>
+			<HeldTry />
+			<Later />
+			<p>{outer_first()}</p>
+		</div>
+	} @catch (err) {
+		<b class="outer-caught">{String(err)}</b>
+	}
+}
+
+function MixedApp() @{
+	const AsyncSibling = defineVaporAsyncComponent(load_sibling);
+	<div>
+		@try {
+			<section>
+				<AsyncSibling />
+				<Mixed />
+			</section>
+		} @pending {
+			<s class="sibling-wait">{'wait'}</s>
+		}
+	</div>
+}
+
+// An @if inside its @catch can remove the @try holding the error.
+function OuterResettingIf() @{
+	@try {
+		<p class="outer-ok">{outer_first()}</p>
+	} @catch (_err, reset) {
+		outer_reset = reset;
+		<div class="outer-fallback">
+			@if (inner_shown.value) {
+				<HeldTry />
+			}
+		</div>
+	}
+}
+
+function ResettingIfApp() @{
+	const AsyncSibling = defineVaporAsyncComponent(load_sibling);
+	<div>
+		@try {
+			<section>
+				<AsyncSibling />
+				<OuterResettingIf />
+			</section>
+		} @pending {
+			<s class="sibling-wait">{'wait'}</s>
+		}
+	</div>
+}
+
+let other_app: { unmount(): void } | null = null;
+
+function Cleanup() @{
+	onBeforeUnmount(() => other_app?.unmount());
+	<i />
+}
+
+// Its @catch swap unmounts `Cleanup`, which unmounts another app.
+function OtherAppTry() @{
+	@try {
+		<>
+			<Cleanup />
+			<OuterThrower />
+		</>
+	} @catch (err) {
+		<b class="outer-caught">{(err as Error).message}</b>
+	}
+}
+
+function HeldPendingApp() @{
+	const AsyncSibling = defineVaporAsyncComponent(load_sibling);
+	<div>
+		@try {
+			<section>
+				<AsyncSibling />
+				<HeldTry />
+			</section>
+		} @pending {
+			<s class="sibling-wait">{'wait'}</s>
+		}
+	</div>
+}
+
+const k_x = ref(false);
+const k_y = ref(false);
+let k_finish: (component: unknown) => void = () => {};
+
+function k_xval(): string {
+	if (k_x.value) throw new Error('X');
+	return 'x-ok';
+}
+
+function k_yval(): string {
+	if (k_y.value) throw new Error('Y');
+	return 'y-ok';
+}
+
+function KThrower() @{
+	<p class="k-x">{k_xval()}</p>
+}
+
+// Its swap for `X` waits for `KAsync`; meanwhile the inner @try holds `Y`.
+function KOuter() @{
+	const KAsync = defineVaporAsyncComponent(
+		() => new Promise<any>((resolve) => (k_finish = resolve)),
+	);
+	@try {
+		<>
+			<KAsync />
+			<KThrower />
+			<div class="inner">
+				@try {
+					<p class="k-y">{k_yval()}</p>
+				} @catch (err) {
+					<b class="k-inner-caught">{(err as Error).message}</b>
+				}
+			</div>
+		</>
+	} @catch (err) {
+		<b class="k-outer-caught">{(err as Error).message}</b>
+	}
+}
+
+function KApp() @{
+	<Suspense
+		v-slots={{
+			default: () => <KOuter />,
+			fallback: () => <i class="k-loading">{'loading'}</i>,
+		}}
+	/>
+}
+
 describe('tsrx-vue a @try whose own inline code throws while an outer @pending waits', () => {
 	async function settle() {
 		await flush();
@@ -1016,6 +1313,209 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		expect(container.querySelector('.outer-ok')?.textContent).toBe('ok');
 		expect(handled).toEqual(['Error: held']);
 		held_broken.value = false;
+		app.unmount();
+	});
+
+	// The newer error the @try around it shows as that render throws stays.
+	it('drops its held error when a @try around it renders its body again and throws a newer error', async () => {
+		held_broken.value = false;
+		outer_step.value = 1;
+		const { app, handled } = mount_sibling(ThrowingApp);
+		await flush();
+		held_broken.value = true;
+		await flush();
+		outer_step.value = 2;
+		await flush();
+		finish_sibling(SiblingDone);
+		await settle();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		expect(container.querySelector('.outer-caught')?.textContent).toBe('Error: newer');
+		expect(handled).toEqual([]);
+		held_broken.value = false;
+		outer_step.value = 1;
+		app.unmount();
+	});
+
+	// An error from the @catch of a @try with @pending went past both of its
+	// boundaries before: it still does.
+	it.each([
+		['to the app handler', TwinResetting],
+		['to the @try around it', TwinResettingApp],
+	])(
+		'passes its held error past a @try with @pending whose @catch it was in, after a reset, %s',
+		async (name, App) => {
+			twin_failed.value = false;
+			held_broken.value = false;
+			const { app, handled } = mount_sibling(App);
+			await flush();
+			twin_finish(SiblingDone);
+			await settle();
+			twin_failed.value = true;
+			await flush();
+			expect(container.querySelector('.twin-caught')).not.toBeNull();
+			held_broken.value = true;
+			await flush();
+			twin_failed.value = false;
+			twin_reset();
+			await flush();
+			await new Promise((resolve) => setTimeout(resolve, 70));
+			await flush();
+			expect(container.querySelector('.twin-caught')).toBeNull();
+			if (name === 'to the app handler') {
+				expect(container.querySelector('.twin-body')?.textContent).toBe('body ok');
+				expect(handled).toEqual(['Error: held']);
+			} else {
+				expect(container.querySelector('.twin-outer')?.textContent).toBe('Error: held');
+				expect(handled).toEqual([]);
+			}
+			held_broken.value = false;
+			app.unmount();
+		},
+	);
+
+	// The held error goes past the @catch it was in; another error thrown as it
+	// is passed on doesn't.
+	it('passes over a @catch only the held error, not one its passing sets off', async () => {
+		held_broken.value = false;
+		outer_failed.value = true;
+		relay_armed = false;
+		const { app, handled } = mount_sibling(RelayApp);
+		await flush();
+		held_broken.value = true;
+		await flush();
+		outer_failed.value = false;
+		relay_armed = true;
+		outer_reset();
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		finish_sibling(SiblingDone);
+		await settle();
+		expect(container.querySelector('.outer-err')?.textContent).toBe('Error: unrelated');
+		expect(handled).toEqual(['Error: held']);
+		held_broken.value = false;
+		relay_armed = false;
+		app.unmount();
+	});
+
+	// It came from the body the @try around it kept as its first render threw:
+	// that @try took it, then a later one.
+	it('drops its held error when the @try around it drops the body it kept for a later error', async () => {
+		held_broken.value = false;
+		outer_failed.value = true;
+		const { app, handled } = mount_sibling(MixedApp);
+		await flush();
+		held_broken.value = true;
+		await flush();
+		release_later();
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		finish_sibling(SiblingDone);
+		await settle();
+		expect(container.querySelector('.outer-caught')?.textContent).toBe('Error: third');
+		expect(handled).toEqual([]);
+		held_broken.value = false;
+		outer_failed.value = false;
+		app.unmount();
+	});
+
+	// It went past the @catch it was in when it was thrown, though an @if
+	// removed it before that @try reset.
+	it('passes its held error past the @catch it was in, after an @if removed it and the @try reset', async () => {
+		held_broken.value = false;
+		outer_failed.value = true;
+		inner_shown.value = true;
+		const { app, handled } = mount_sibling(ResettingIfApp);
+		await flush();
+		held_broken.value = true;
+		await flush();
+		inner_shown.value = false;
+		await flush();
+		outer_failed.value = false;
+		outer_reset();
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		finish_sibling(SiblingDone);
+		await settle();
+		expect(container.querySelector('.outer-ok')?.textContent).toBe('ok');
+		expect(handled).toEqual(['Error: held']);
+		held_broken.value = false;
+		inner_shown.value = true;
+		app.unmount();
+	});
+
+	// It went past the @catch it was in when it was thrown, though that @try
+	// now shows its @catch again, for the error its reset threw.
+	it('passes its held error past the @catch it was in when a reset shows that @catch again', async () => {
+		held_broken.value = false;
+		outer_failed.value = true;
+		const { app, handled } = mount_sibling(ResettingApp);
+		await flush();
+		held_broken.value = true;
+		await flush();
+		outer_reset();
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		finish_sibling(SiblingDone);
+		await settle();
+		expect(container.querySelector('.outer-fallback')).not.toBeNull();
+		expect(handled).toEqual(['Error: held']);
+		held_broken.value = false;
+		outer_failed.value = false;
+		app.unmount();
+	});
+
+	// A @catch swap in another app that unmounts this one doesn't count.
+	it('passes its held error on when another app’s @try unmounts its app', async () => {
+		held_broken.value = false;
+		outer_broken.value = false;
+		const other = mount_sibling(HeldPendingApp);
+		other_app = other.app;
+		await flush();
+		held_broken.value = true;
+		await flush();
+		const host = document.createElement('div');
+		document.body.append(host);
+		const app = createVaporApp(OtherAppTry);
+		app.use(vaporInteropPlugin);
+		app.mount(host);
+		await flush();
+		outer_broken.value = true;
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		expect(host.querySelector('.outer-caught')?.textContent).toBe('outer');
+		expect(other.handled).toEqual(['Error: held']);
+		held_broken.value = false;
+		outer_broken.value = false;
+		other_app = null;
+		app.unmount();
+		host.remove();
+	});
+
+	// The held error came after the one the @try around it waited to show:
+	// that @try shows it, the latest.
+	it('passes its held error to a @try around it whose swap for an earlier error waited', async () => {
+		k_x.value = false;
+		k_y.value = false;
+		const { app, handled } = mount_sibling(KApp);
+		await flush();
+		k_x.value = true;
+		await flush();
+		k_y.value = true;
+		await flush();
+		k_finish(SiblingDone);
+		await settle();
+		await new Promise((resolve) => setTimeout(resolve, 120));
+		await flush();
+		expect(container.querySelector('.k-outer-caught')?.textContent).toBe('Y');
+		expect(handled).toEqual([]);
+		k_x.value = false;
+		k_y.value = false;
 		app.unmount();
 	});
 
