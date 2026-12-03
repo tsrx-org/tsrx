@@ -1,4 +1,12 @@
-import { createVaporSSRApp, defineComponent, Fragment, h, ref, vaporInteropPlugin } from 'vue';
+import {
+	createVaporSSRApp,
+	defineComponent,
+	Fragment,
+	h,
+	ref,
+	VaporKeepAlive,
+	vaporInteropPlugin,
+} from 'vue';
 
 // A @try body that is a fragment renders through `TsrxFragmentErrorBoundary`,
 // which Vapor's hydration lets claim the `<!--[-->` range the server renders
@@ -107,6 +115,31 @@ function InBranch() @{
 				<b class="caught">{String(err)}</b>
 			}
 		}
+		<em>{'after'}</em>
+	</div>
+}
+
+function Other() @{
+	<span class="other">{'other'}</span>
+}
+
+// The fragment body is a `VaporKeepAlive`'s branch and ends with a component.
+function KeptFragment() @{
+	<div>
+		<VaporKeepAlive>
+			@if (shown.value) {
+				@try {
+					<>
+						<p class="first">{String(checked(n.value))}</p>
+						<Counted n={n.value} />
+					</>
+				} @catch (err) {
+					<b class="caught">{String(err)}</b>
+				}
+			} @else {
+				<Other />
+			}
+		</VaporKeepAlive>
 		<em>{'after'}</em>
 	</div>
 }
@@ -249,6 +282,39 @@ describe('tsrx-vue a @try body that is a fragment, after hydration', () => {
 			expect(container.querySelector('.typed')).toBe(input);
 			expect(input.value).toBe('typed');
 			expect(warnings).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it('hydrates a fragment body that is a VaporKeepAlive branch, then switches it', async () => {
+		n.value = 1;
+		shown.value = true;
+		container.innerHTML =
+			'<div><!--[--><p class="first">1</p><button class="counted">1:0</button><!--]--><em>after</em></div>';
+		const first = container.querySelector('.first');
+		const errors: unknown[] = [];
+		const app = createVaporSSRApp(KeptFragment).use(vaporInteropPlugin);
+		app.config.errorHandler = (error) => {
+			errors.push(error);
+		};
+		const strip = () => container.innerHTML.replace(/<!--.*?-->/g, '');
+		try {
+			app.mount(container);
+			await flush();
+			n.value = 2;
+			await flush();
+			expect(container.querySelector('.first')).toBe(first);
+			shown.value = false;
+			await flush();
+			expect(strip()).toBe('<div><span class="other">other</span><em>after</em></div>');
+			shown.value = true;
+			await flush();
+			expect(strip()).toContain('<p class="first">2</p>');
+			n.value = 9;
+			await flush();
+			expect(strip()).toBe('<div><b class="caught">Error: nine</b><em>after</em></div>');
+			expect(errors).toEqual([]);
 		} finally {
 			app.unmount();
 		}
