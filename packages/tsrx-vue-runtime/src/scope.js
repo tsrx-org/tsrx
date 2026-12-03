@@ -1,4 +1,3 @@
-/** @import { ComponentInternalInstance } from 'vue' */
 /** @import { TsrxFragmentScopeComponent, TsrxScopeComponent, TsrxScopeProps } from '../types/scope' */
 
 import { ErrorCodes, handleError } from 'vue';
@@ -38,7 +37,6 @@ function create_scope() {
 	function TsrxScope(props, ctx) {
 		const instance = own_instance(ctx);
 		if (!instance) return props.__content();
-		resolve_directives_as_parent(instance);
 		try {
 			return props.__content();
 		} catch (error) {
@@ -53,36 +51,6 @@ function create_scope() {
 	define_vapor_flag(TsrxScope);
 	return /** @type {TsrxScopeComponent} */ (/** @type {unknown} */ (TsrxScope));
 }
-
-/**
- * Makes a scope resolve custom directives by name as the instance that
- * renders it does. vue-jsx-vapor resolves a custom directive (`v-paint`)
- * against the current instance: its own `directives`, or its type's, then
- * the app's. Content that renders in the scope has the scope current, so a
- * directive its component registered itself (`directives: { paint }`) didn't
- * resolve there: Vue warned and the directive did nothing. A Vapor instance
- * has no `directives` of its own, so Vue reads its type's; this one takes
- * precedence. A nested scope takes its parent scope's, so every scope
- * resolves as the component around it.
- *
- * Not `components`: the server renders a string tag (`<{'Local'}>`) as an
- * element whatever is registered, so a branch whose string tag resolved here
- * would stop hydrating.
- *
- * @param {ComponentInternalInstance} instance
- */
-function resolve_directives_as_parent(instance) {
-	const parent = /** @type {DirectiveRegistry | null} */ (/** @type {unknown} */ (instance.parent));
-	if (!parent) return;
-	/** @type {DirectiveRegistry} */ (/** @type {unknown} */ (instance)).directives =
-		parent.directives || parent.type.directives;
-}
-
-/**
- * Where Vue's `resolveAsset` looks up a directive's name on an instance.
- *
- * @typedef {{ directives?: object, type: { directives?: object } }} DirectiveRegistry
- */
 
 /**
  * `TsrxScope` for content that is a fragment: the `@tsrx/vue` compiler uses

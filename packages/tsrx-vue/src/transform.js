@@ -275,6 +275,7 @@ const vue_platform = {
 				read_catch_helper_children(program, ctx);
 				render_element_switches_as_directives(program, ctx);
 				mark_fragment_boundaries(program, ctx);
+				resolve_scope_directives(program, ctx);
 			}
 			inject_vue_imports(program, ctx);
 		},
@@ -328,6 +329,8 @@ const SCOPE_INTERNAL_NAME = '__TsrxScope';
 const FRAGMENT_SCOPE_INTERNAL_NAME = '__TsrxFragmentScope';
 /** Local name for the `scope_content` that wraps a scope's `content`. */
 const SCOPE_CONTENT_INTERNAL_NAME = IDENTIFIER_OBFUSCATION_PREFIX + 'scope_content';
+/** Local name for the `resolveDirective` a scope's directives resolve with. */
+const RESOLVE_DIRECTIVE_INTERNAL_NAME = IDENTIFIER_OBFUSCATION_PREFIX + 'resolveDirective';
 
 /**
  * @param {ESTreeJSX.JSXRenderNode} try_content
@@ -4585,6 +4588,144 @@ function member_name(member) {
 		return property.quasis[0]?.value.cooked ?? null;
 	}
 	return null;
+}
+
+/**
+ * Resolves each custom directive a `TsrxScope` or `TsrxFragmentScope` branch
+ * uses where its component renders, instead of in the scope. vue-jsx-vapor
+ * compiles `v-paint` to `resolveDirective('paint')` at the start of the JSX
+ * that holds it, against the instance current then. A scope's `__content`
+ * is a function the scope runs as its setup, so its JSX resolved against the
+ * scope, which registers nothing: a directive the component registered
+ * itself (`directives: { paint }`) warned `Failed to resolve directive` and
+ * did nothing in the branch.
+ *
+ * vue-jsx-vapor uses a binding named after a directive (`vPaint` for
+ * `v-paint`) instead of resolving it, as Vue's SFC compiler does. So each
+ * such directive becomes `const vPaint = resolveDirective('paint');` at the
+ * start of the function whose JSX holds the scope (`rendering_function`),
+ * where its component is current: as vue-jsx-vapor resolves the directives of
+ * the component's own JSX, slot content included, so a branch in a slot
+ * resolves its author's directive, not the slot component's. A scope inside
+ * a `@try` body or a loop's row resolves there too, past the boundary or the
+ * row. The binding is made once, when that function runs, as vue-jsx-vapor
+ * resolves the rest of the component's JSX. A directive whose binding name
+ * the module already uses anywhere keeps resolving in the branch, so an
+ * authored `vPaint` still wins and nothing is shadowed.
+ *
+ * @param {AST.Program} program
+ * @param {TransformContext} transform_context
+ * @returns {void}
+ */
+function resolve_scope_directives(program, transform_context) {
+	if (!transform_context.needs_scope && !transform_context.needs_fragment_scope) return;
+	/** @type {Set<string>} */
+	const used = new Set();
+	/** @type {Map<AST.Function, Map<string, string>>} */
+	const targets = new Map();
+	walk(/** @type {AST.Node} */ (program), null, {
+		Identifier(node, { next }) {
+			used.add(node.name);
+			next();
+		},
+		JSXIdentifier(node, { next }) {
+			used.add(node.name);
+			next();
+		},
+		JSXElement(node, { path, next }) {
+			const name = node.openingElement.name;
+			if (
+				name.type === 'JSXIdentifier' &&
+				(name.name === SCOPE_INTERNAL_NAME || name.name === FRAGMENT_SCOPE_INTERNAL_NAME)
+			) {
+				const directives = custom_directives(node);
+				const target = directives.size ? rendering_function(path) : null;
+				if (target) {
+					let names = targets.get(target);
+					if (!names) targets.set(target, (names = new Map()));
+					for (const [binding, directive] of directives) names.set(binding, directive);
+				}
+			}
+			next();
+		},
+	});
+	let resolves = false;
+	for (const [target, names] of targets) {
+		const declarations = [...names]
+			.filter(([binding]) => !used.has(binding))
+			.map(([binding, directive]) =>
+				b.const(b.id(binding), b.call(RESOLVE_DIRECTIVE_INTERNAL_NAME, b.literal(directive))),
+			);
+		if (!declarations.length) continue;
+		resolves = true;
+		if (target.body.type === 'BlockStatement') {
+			target.body.body.unshift(...declarations);
+		} else {
+			target.body = b.block([...declarations, b.return(target.body)]);
+			/** @type {{ expression?: boolean }} */ (target).expression = false;
+		}
+	}
+	if (resolves) {
+		ensure_named_import(
+			/** @type {import('estree').Program} */ (/** @type {unknown} */ (program)),
+			'vue',
+			'resolveDirective',
+			RESOLVE_DIRECTIVE_INTERNAL_NAME,
+		);
+	}
+}
+
+/**
+ * The custom directives an element's attributes and children use, keyed by
+ * the binding name vue-jsx-vapor uses in place of resolving one (`vPaint`
+ * for `v-paint`, `v-paint:arg` or `v-paint_mod`).
+ *
+ * @param {AST.Node} node
+ * @returns {Map<string, string>}
+ */
+function custom_directives(node) {
+	/** @type {Map<string, string>} */
+	const found = new Map();
+	walk(node, null, {
+		JSXAttribute(attribute, { next }) {
+			const name = /** @type {ESTreeJSX.JSXAttribute} */ (/** @type {unknown} */ (attribute)).name;
+			const full = name.type === 'JSXNamespacedName' ? name.namespace.name : String(name.name);
+			const base = full.split('_')[0];
+			if (base.startsWith('v-') && !BUILT_IN_DIRECTIVES.has(base)) {
+				const directive = base.slice(2);
+				const camel = directive.replace(/-(\w)/g, (_, c) => c.toUpperCase());
+				found.set('v' + camel.charAt(0).toUpperCase() + camel.slice(1), directive);
+			}
+			next();
+		},
+	});
+	return found;
+}
+
+/**
+ * The function whose JSX holds the node at the end of `path`: the innermost
+ * function around it with no JSX around the function itself. A function in
+ * JSX (a scope's or a boundary's content, a loop's row, an IIFE in one) runs
+ * when Vue renders that part, with whatever instance is current then. Null
+ * at the top level of a module.
+ *
+ * @param {AST.Node[]} path
+ * @returns {AST.Function | null}
+ */
+function rendering_function(path) {
+	/** @type {AST.Function | null} */
+	let found = null;
+	for (const node of path) {
+		if (node.type.startsWith('JSX')) break;
+		if (
+			node.type === 'FunctionExpression' ||
+			node.type === 'ArrowFunctionExpression' ||
+			node.type === 'FunctionDeclaration'
+		) {
+			found = /** @type {AST.Function} */ (node);
+		}
+	}
+	return found;
 }
 
 /**

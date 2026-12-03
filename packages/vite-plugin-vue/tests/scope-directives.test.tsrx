@@ -2,8 +2,9 @@ import { createVaporApp, createVaporSSRApp, nextTick, ref } from 'vue';
 
 // A branch that renders through `TsrxScope` resolves a custom directive its
 // component registered itself (`directives: { paint }`), as the component's
-// other content does: vue-jsx-vapor resolves it against the current
-// instance, which in the branch is the scope.
+// other content does. vue-jsx-vapor resolves a directive against the
+// instance current where its JSX starts, which in the branch was the scope;
+// the compiler now resolves it where the component renders.
 
 const on = ref(true);
 const painted: string[] = [];
@@ -46,6 +47,93 @@ function NestedDirectiveBranch() @{
 }
 
 Object.assign(NestedDirectiveBranch, { directives: { paint } });
+
+// Slot content: the author's directive, not the slot component's own.
+const wrapPaint = (el: HTMLElement) => {
+	el.textContent = 'wrap';
+};
+
+function Wrap(props: { children?: unknown }) @{
+	<div class="wrap">{props.children}</div>
+}
+
+Object.assign(Wrap, { directives: { paint: wrapPaint } });
+
+function SlotBranch() @{
+	<Wrap>
+		<section>
+			@if (on.value) {
+				const label = 'slot';
+				<p title={label}>
+					<i v-paint={label} />
+				</p>
+			}
+			{'tail'}
+		</section>
+	</Wrap>
+}
+
+Object.assign(SlotBranch, { directives: { paint } });
+
+// Past a boundary and a loop's rows, which register nothing.
+function TryBranch() @{
+	<div class="scope-directive-try">
+		@try {
+			<span>
+				@if (on.value) {
+					const label = 'try';
+					<p title={label}>
+						<i v-paint={label} />
+					</p>
+				}
+				{'tail'}
+			</span>
+		} @catch (e) {
+			<b>{'caught'}</b>
+		}
+	</div>
+}
+
+Object.assign(TryBranch, { directives: { paint } });
+
+const rows = [{ id: 1 }, { id: 2 }];
+
+function RowBranch() @{
+	<ul class="scope-directive-rows">
+		@for (const row of rows; key row.id) {
+			<li>
+				@if (on.value) {
+					const label = 'row' + row.id;
+					<p title={label}>
+						<i v-paint={label} />
+					</p>
+				}
+				{row.id}
+			</li>
+		} @empty {
+			<li>{'none'}</li>
+		}
+	</ul>
+}
+
+Object.assign(RowBranch, { directives: { paint } });
+
+// A binding named after the directive is what vue-jsx-vapor applies.
+const vMark = (el: HTMLElement) => {
+	el.textContent = 'binding';
+};
+
+function BindingBranch() @{
+	<div class="scope-directive-binding">
+		@if (on.value) {
+			const label = 'binding';
+			<section title={label}>
+				<i v-mark />
+			</section>
+		}
+		{'tail'}
+	</div>
+}
 
 let container: HTMLElement;
 
@@ -110,6 +198,44 @@ describe('tsrx-vue a branch rendered through TsrxScope', () => {
 		expect(container.querySelector('section')).toBe(section);
 		expect(container.querySelector('.scope-directive i')?.textContent).toBe('painted:in');
 		expect(container.querySelector('.scope-directive')?.textContent).toBe('painted:intail');
+		expect(warnings).toEqual([]);
+		expect(errors).toEqual([]);
+		app.unmount();
+	});
+
+	it("applies the author's directive in slot content, not the slot component's", async () => {
+		const app = createVaporApp(SlotBranch);
+		const { warnings, errors } = track(app);
+		app.mount(container);
+		await nextTick();
+		expect(container.querySelector('.wrap i')?.textContent).toBe('painted:slot');
+		expect(warnings).toEqual([]);
+		expect(errors).toEqual([]);
+		app.unmount();
+	});
+
+	it('applies it in a branch inside a @try body and in a loop row', async () => {
+		for (const [Component, selector, text] of [
+			[TryBranch, '.scope-directive-try i', 'painted:try'],
+			[RowBranch, '.scope-directive-rows i', 'painted:row1'],
+		] as const) {
+			const app = createVaporApp(Component);
+			const { warnings, errors } = track(app);
+			app.mount(container);
+			await nextTick();
+			expect(container.querySelector(selector)?.textContent).toBe(text);
+			expect(warnings).toEqual([]);
+			expect(errors).toEqual([]);
+			app.unmount();
+		}
+	});
+
+	it('still applies a binding named after the directive', async () => {
+		const app = createVaporApp(BindingBranch);
+		const { warnings, errors } = track(app);
+		app.mount(container);
+		await nextTick();
+		expect(container.querySelector('.scope-directive-binding i')?.textContent).toBe('binding');
 		expect(warnings).toEqual([]);
 		expect(errors).toEqual([]);
 		app.unmount();

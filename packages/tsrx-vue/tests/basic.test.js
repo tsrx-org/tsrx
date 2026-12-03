@@ -7196,6 +7196,68 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		);
 	});
 
+	it("resolves a scope branch's custom directives where its component renders", () => {
+		const { code } = compile(
+			`import { Wrap } from './wrap';
+			export function App(props: { on: boolean; name: string }) @{
+				<Wrap>
+					<div>
+						@if (props.on) {
+							const label = 'x';
+							<section title={label}>
+								@if (props.on) {
+									const inner = 'y';
+									<p title={inner}>
+										<i v-paint={inner} v-my-dir:arg_mod />
+									</p>
+								}
+								<b v-show={props.on} />
+							</section>
+						}
+						{props.name}
+					</div>
+				</Wrap>
+			}`,
+			'App.tsrx',
+		);
+
+		// Once each, at the start of the component, past both scopes and the
+		// slot: vue-jsx-vapor applies a binding named after a directive in place
+		// of resolving it in the scope.
+		expect(flat(code)).toContain(
+			flat(`export const App = defineVaporComponent(function App(props: { on: boolean; name: string }) {
+				const vPaint = _$_resolveDirective('paint');
+				const vMyDir = _$_resolveDirective('my-dir');
+				return <Wrap>`),
+		);
+		expect(code.match(/_\$_resolveDirective\(/g)).toHaveLength(2);
+		expect(code).toContain("import { resolveDirective as _$_resolveDirective } from 'vue';");
+		expect(code).not.toContain("_$_resolveDirective('show')");
+	});
+
+	it('leaves a directive whose binding name the module uses to resolve as before', () => {
+		const { code } = compile(
+			`const vPaint = { mounted() {} };
+			export function App(props: { on: boolean; name: string }) @{
+				<div>
+					@if (props.on) {
+						const label = 'x';
+						<section title={label}>
+							<i v-paint />
+						</section>
+					}
+					{props.name}
+				</div>
+			}
+			export function Other(props: { on: boolean }) @{
+				<p v-paint={props.on} />
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('resolveDirective');
+	});
+
 	it('keeps the shared lowering for a dynamic tag branch that resolves against its component', () => {
 		const { code } = compile(
 			`export function App(props: { on: boolean; tag: string; name: string }) @{
