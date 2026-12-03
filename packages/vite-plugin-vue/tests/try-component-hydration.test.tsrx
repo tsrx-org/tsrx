@@ -1,5 +1,10 @@
 import {
+	createComponent,
+	createSSRApp,
+	createVaporApp,
 	createVaporSSRApp,
+	defineVaporComponent as vapor_component,
+	Transition,
 	defineComponent,
 	h,
 	KeepAlive,
@@ -10,6 +15,7 @@ import {
 	VaporTeleport,
 	vaporInteropPlugin,
 } from 'vue';
+import { TsrxErrorBoundary } from '@tsrx/vue/error-boundary';
 
 // In its own file: vue-jsx-vapor caches the component proxies it makes with
 // the instance of the first app that renders them (see
@@ -150,6 +156,139 @@ function KeptBody() @{
 			}
 		</VaporKeepAlive>
 		<em>{'after'}</em>
+	</div>
+}
+
+// The boundary is the branch a `VaporKeepAlive` caches: its `@if` hydrates
+// its own anchor right after the end of the branch's block.
+function KeptBoundary() @{
+	<div>
+		<VaporKeepAlive>
+			@if (host_shown.value) {
+				@try {
+					<Counted n={checked(hydrated_n.value)} />
+				} @catch (err) {
+					<b class="caught">{String(err)}</b>
+				}
+			} @else {
+				<Other />
+			}
+		</VaporKeepAlive>
+		<em>{'after'}</em>
+	</div>
+}
+
+function BoundaryOutput() @{
+	@try {
+		<Counted n={checked(hydrated_n.value)} />
+	} @catch (err) {
+		<b class="caught">{String(err)}</b>
+	}
+}
+
+function KeptBoundaryOutput() @{
+	<div>
+		<VaporKeepAlive>
+			@if (host_shown.value) {
+				<BoundaryOutput />
+			} @else {
+				<Other />
+			}
+		</VaporKeepAlive>
+		<em>{'after'}</em>
+	</div>
+}
+
+// The boundary is the branch of a plain `@if`, with no `KeepAlive`: the
+// `@if` hydrates its anchor right after the end of the branch's block too.
+function IfBoundary() @{
+	<div>
+		@if (host_shown.value) {
+			@try {
+				<Counted n={checked(hydrated_n.value)} />
+			} @catch (err) {
+				<b class="caught">{String(err)}</b>
+			}
+		} @else {
+			<Other />
+		}
+		<em>{'after'}</em>
+	</div>
+}
+
+// Boundaries called as plain functions, one inside the other, in a VDOM
+// `KeepAlive` inside a `Transition`: the outer one wraps the inner one's block.
+function PlainBody() @{
+	<p class="plain">{'body'}</p>
+}
+
+const NestedCalls = vapor_component(() =>
+	TsrxErrorBoundary({
+		content: () =>
+			TsrxErrorBoundary({
+				content: () => createComponent(PlainBody as any),
+				fallback: () => document.createElement('b'),
+			}),
+		fallback: () => document.createElement('i'),
+	}),
+);
+
+const OtherVdom = defineComponent({ setup: () => () => h('b', { class: 'other' }, 'other') });
+
+const KeptCalls = defineComponent({
+	setup: () => () =>
+		h(
+			Transition,
+			{ css: false },
+			{
+				default: () => h(KeepAlive, null, [host_shown.value ? h(NestedCalls) : h(OtherVdom)]),
+			},
+		),
+});
+
+// Client-only, a body whose component renders no nodes: the boundary's
+// fragment keeps its anchor, the only node the `@catch` can replace.
+const empty_n = ref(1);
+
+function NoNodes(props: { n: number }) {
+	void props.n;
+	return [] as any;
+}
+
+function NoNodesBody() @{
+	<div>
+		@try {
+			<NoNodes n={checked(empty_n.value)} />
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+	</div>
+}
+
+// Client-only, a body that is a fragment of Vue's own keeps its anchor.
+const late_shown = ref(false);
+
+function LateIfBody() @{
+	<div>
+		@try {
+			<p v-if={late_shown.value} class="late">
+				{'late'}
+			</p>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+	</div>
+}
+
+function TeleportedBody() @{
+	<div>
+		@try {
+			<VaporTeleport to="#late-target">
+				<p class="teleported">{'teleported'}</p>
+			</VaporTeleport>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
 	</div>
 }
 
@@ -413,6 +552,127 @@ describe('tsrx-vue a component that is a @try body’s whole output, after hydra
 				'<div><section><b class="caught">Error: nine</b></section><em>after</em></div>',
 			);
 			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	// As client-only, the boundary that is the branch itself renders its body
+	// again as the branch comes back (`1` clicks then `0`).
+	it.each([
+		['a VaporKeepAlive branch', KeptBoundary, '0'],
+		['an @if branch', IfBoundary, '0'],
+		["the whole output of a VaporKeepAlive branch's component", KeptBoundaryOutput, '1'],
+	] as const)(
+		'hydrates a boundary that is %s, then switches it',
+		async (_name, component, clicks) => {
+			hydrated_n.value = 1;
+			host_shown.value = true;
+			const { app, handled } = await hydrate(
+				component,
+				'<div><button class="counted">1:0</button><em>after</em></div>',
+				true,
+			);
+			const counted = container.querySelector('.counted');
+			const strip = () => container.innerHTML.replace(/<!--.*?-->/g, '');
+			try {
+				expect(handled).toEqual([]);
+				(counted as HTMLElement).click();
+				hydrated_n.value = 2;
+				await flush();
+				expect(container.querySelector('.counted')).toBe(counted);
+				expect(strip()).toBe('<div><button class="counted">2:1</button><em>after</em></div>');
+
+				host_shown.value = false;
+				await flush();
+				expect(strip()).toBe('<div><span class="other">other</span><em>after</em></div>');
+
+				host_shown.value = true;
+				await flush();
+				expect(strip()).toBe(
+					`<div><button class="counted">2:${clicks}</button><em>after</em></div>`,
+				);
+
+				hydrated_n.value = 9;
+				await flush();
+				expect(strip()).toBe('<div><b class="caught">Error: nine</b><em>after</em></div>');
+				expect(handled).toEqual([]);
+			} finally {
+				app.unmount();
+			}
+		},
+	);
+
+	it('switches a VDOM KeepAlive away from nested plain-function boundaries it hydrated', async () => {
+		host_shown.value = true;
+		container.innerHTML = '<p class="plain">body</p>';
+		const handled: string[] = [];
+		const app = createSSRApp(KeptCalls).use(vaporInteropPlugin);
+		app.config.errorHandler = (error) => {
+			handled.push(String(error));
+		};
+		try {
+			app.mount(container);
+			await flush();
+			host_shown.value = false;
+			await flush();
+			expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe('<b class="other">other</b>');
+			host_shown.value = true;
+			await flush();
+			expect(container.innerHTML.replace(/<!--.*?-->/g, '')).toBe('<p class="plain">body</p>');
+			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it("leaves a client-only body that is Vue's own fragment its anchor", async () => {
+		late_shown.value = false;
+		const target = document.createElement('div');
+		target.id = 'late-target';
+		document.body.append(target);
+		const handled: string[] = [];
+		for (const component of [LateIfBody, TeleportedBody]) {
+			const app = createVaporApp(component);
+			app.config.errorHandler = (error) => {
+				handled.push(String(error));
+			};
+			try {
+				app.mount(container);
+				await flush();
+				late_shown.value = true;
+				await flush();
+			} finally {
+				app.unmount();
+			}
+		}
+		target.remove();
+		expect(handled).toEqual([]);
+	});
+
+	it('shows the @catch of a client-only body whose component renders no nodes', async () => {
+		empty_n.value = 1;
+		const app = createVaporApp(NoNodesBody);
+		try {
+			app.mount(container);
+			await flush();
+			empty_n.value = 9;
+			await flush();
+			expect(text('.caught')).toBe('Error: nine');
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it('shows a v-if body that a client-only mount rendered empty once it turns true', async () => {
+		late_shown.value = false;
+		const app = createVaporApp(LateIfBody);
+		try {
+			app.mount(container);
+			await flush();
+			late_shown.value = true;
+			await flush();
+			expect(text('.late')).toBe('late');
 		} finally {
 			app.unmount();
 		}
