@@ -265,10 +265,10 @@ describe.each(/** @type {const} */ (['node', 'bundler']))(
 		});
 
 		// A fragment body renders through `TsrxFragmentErrorBoundary`, between
-		// the markers the client claims as it hydrates.
+		// the markers the client claims as it hydrates, and so does its @catch.
 		it('renders a fragment body between fragment markers, or the @catch', async () => {
 			expect(await render(build, 'fragment.tsrx')).toEqual({
-				html: '<div><!--[--><p>a</p><p>b</p><!--]--><b>Error: fragment</b></div>',
+				html: '<div><!--[--><p>a</p><p>b</p><!--]--><!--[--><b>Error: fragment</b><!--]--></div>',
 				handled: [],
 			});
 		});

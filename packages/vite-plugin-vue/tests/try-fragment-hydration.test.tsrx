@@ -1,4 +1,4 @@
-import { createVaporSSRApp, ref } from 'vue';
+import { createVaporSSRApp, defineComponent, Fragment, h, ref, vaporInteropPlugin } from 'vue';
 
 // A @try body that is a fragment renders through `TsrxFragmentErrorBoundary`,
 // which Vapor's hydration lets claim the `<!--[-->` range the server renders
@@ -93,6 +93,48 @@ function Nested() @{
 	</div>
 }
 
+const shown = ref(true);
+
+function InBranch() @{
+	<div>
+		@if (shown.value) {
+			@try {
+				<>
+					<p class="first">{String(checked(n.value))}</p>
+					<i>{'two'}</i>
+				</>
+			} @catch (err) {
+				<b class="caught">{String(err)}</b>
+			}
+		}
+		<em>{'after'}</em>
+	</div>
+}
+
+// A VDOM component whose output is a fragment, which hydrates its own range.
+const Legacy = defineComponent({
+	render: () => h(Fragment, null, [h('input', { class: 'typed' }), h('b', 'caught')]),
+});
+
+function fails(): string {
+	throw new Error('server');
+}
+
+function ServerCatch() @{
+	<div>
+		@try {
+			const label = fails();
+			<>
+				<p>{label}</p>
+				<i />
+			</>
+		} @catch (err) {
+			<Legacy />
+		}
+		<em>{'after'}</em>
+	</div>
+}
+
 const cases = [
 	[
 		'components',
@@ -159,4 +201,56 @@ describe('tsrx-vue a @try body that is a fragment, after hydration', () => {
 			}
 		},
 	);
+
+	it('hydrates a fragment body in an @if branch, which then switches', async () => {
+		n.value = 1;
+		shown.value = true;
+		container.innerHTML =
+			'<div><!--[--><p class="first">1</p><i>two</i><!--]--><em>after</em></div>';
+		const first = container.querySelector('.first');
+		const errors: unknown[] = [];
+		const app = createVaporSSRApp(InBranch);
+		app.config.errorHandler = (error) => {
+			errors.push(error);
+		};
+		const strip = () => container.innerHTML.replace(/<!--.*?-->/g, '');
+		try {
+			app.mount(container);
+			await flush();
+			n.value = 2;
+			await flush();
+			expect(container.querySelector('.first')).toBe(first);
+			shown.value = false;
+			await flush();
+			expect(strip()).toBe('<div><em>after</em></div>');
+			shown.value = true;
+			await flush();
+			expect(strip()).toBe('<div><p class="first">2</p><i>two</i><em>after</em></div>');
+			expect(errors).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+		expect(container.innerHTML).toBe('');
+	});
+
+	it('hydrates a server @catch whose own output is a range', async () => {
+		container.innerHTML =
+			'<div><!--[--><!--[--><input class="typed"><b>caught</b><!--]--><!--]--><em>after</em></div>';
+		const input = container.querySelector('.typed') as HTMLInputElement;
+		input.value = 'typed';
+		const warnings: string[] = [];
+		const app = createVaporSSRApp(ServerCatch).use(vaporInteropPlugin);
+		app.config.warnHandler = (message) => {
+			warnings.push(message);
+		};
+		try {
+			app.mount(container);
+			await flush();
+			expect(container.querySelector('.typed')).toBe(input);
+			expect(input.value).toBe('typed');
+			expect(warnings).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
 });

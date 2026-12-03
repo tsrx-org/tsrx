@@ -3011,6 +3011,27 @@ export function Card(${params}: any) @{
 		expect(code).not.toMatch(/\bTsrxErrorBoundary\b/);
 	});
 
+	it('leaves an authored binding of the error boundary name as written', () => {
+		const { code } = compile(
+			`function custom(__TsrxErrorBoundary: any) {
+				return <__TsrxErrorBoundary content={() => <><b /><i /></>} />;
+			}
+			export function App() @{
+				@try {
+					<>
+						<p />
+						<u />
+					</>
+				} @catch (e) {
+					<em />
+				}
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('TsrxFragmentErrorBoundary');
+	});
+
 	it('leaves an authored element of the error boundary name in a module with no @catch', () => {
 		const { code } = compile(
 			`import { Widget as __TsrxErrorBoundary } from './widget';

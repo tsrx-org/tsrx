@@ -4201,15 +4201,21 @@ function render_element_ifs_as_directives(program, transform_context) {
  * A body that is a component or an element keeps `TsrxErrorBoundary`: the
  * server renders no range around it, or the component's own (a VDOM
  * component hydrates its own). Runs after the passes that find the boundary
- * by name, and only in a module that renders one: an authored element of that
- * name elsewhere stays as written.
+ * by name, and only in a module that renders one and binds nothing of that
+ * name itself (`binds_name`), so an authored element of that name stays as
+ * written.
  *
  * @param {AST.Program} program
  * @param {TransformContext} transform_context
  * @returns {void}
  */
 function mark_fragment_boundaries(program, transform_context) {
-	if (!transform_context.needs_error_boundary) return;
+	if (
+		!transform_context.needs_error_boundary ||
+		binds_name(/** @type {AST.Node} */ (program), ERROR_BOUNDARY_INTERNAL_NAME)
+	) {
+		return;
+	}
 	const state = { plain: false, fragment: false };
 	walk(/** @type {AST.Node} */ (program), null, {
 		JSXElement(node, { next }) {
@@ -4230,6 +4236,61 @@ function mark_fragment_boundaries(program, transform_context) {
 		},
 	});
 	if (state.fragment) fragment_boundary_contexts.set(transform_context, { plain: state.plain });
+}
+
+/**
+ * Whether `node` declares a binding named `name` anywhere: an import, a
+ * declaration, a function's or a class's name, a parameter or a `catch`
+ * parameter. The compiler's own import of that name comes later.
+ *
+ * @param {AST.Node} node
+ * @param {string} name
+ * @returns {boolean}
+ */
+function binds_name(node, name) {
+	let found = false;
+	/** @param {AST.Pattern | null | undefined} pattern */
+	const check = (pattern) => {
+		if (pattern && get_pattern_names([pattern]).has(name)) found = true;
+	};
+	walk(node, null, {
+		ImportSpecifier(node) {
+			if (node.local.name === name) found = true;
+		},
+		ImportDefaultSpecifier(node) {
+			if (node.local.name === name) found = true;
+		},
+		ImportNamespaceSpecifier(node) {
+			if (node.local.name === name) found = true;
+		},
+		VariableDeclarator(node, { next }) {
+			check(/** @type {AST.Pattern} */ (node.id));
+			next();
+		},
+		FunctionDeclaration(node, { next }) {
+			if (node.id?.name === name) found = true;
+			for (const param of node.params) check(/** @type {AST.Pattern} */ (param));
+			next();
+		},
+		FunctionExpression(node, { next }) {
+			if (node.id?.name === name) found = true;
+			for (const param of node.params) check(/** @type {AST.Pattern} */ (param));
+			next();
+		},
+		ArrowFunctionExpression(node, { next }) {
+			for (const param of node.params) check(/** @type {AST.Pattern} */ (param));
+			next();
+		},
+		ClassDeclaration(node, { next }) {
+			if (node.id?.name === name) found = true;
+			next();
+		},
+		CatchClause(node, { next }) {
+			check(/** @type {AST.Pattern | null} */ (node.param));
+			next();
+		},
+	});
+	return found;
 }
 
 /**

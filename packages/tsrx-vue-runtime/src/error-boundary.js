@@ -982,13 +982,22 @@ define_vapor_flag(TsrxErrorBoundary);
  * roots. Unmarked, the body's first node met the range's start: Vue threw
  * (reading `nodeType`), and the body stopped updating. Only a fragment body
  * takes it, so the range it claims is the body's own; a body that is a VDOM
- * component hydrates its own range.
+ * component hydrates its own range. On the server, a `@catch` it renders
+ * instead gets a range of its own too, so the client claims that one, not
+ * one the `@catch` body's own root renders, such as a VDOM component's.
  *
  * @param {TsrxErrorBoundaryProps} props
  * @param {unknown} [ctx]
  * @returns {unknown}
  */
 export function TsrxFragmentErrorBoundary(props, ctx) {
+	if (renders_on_server()) {
+		try {
+			return props.content();
+		} catch (error) {
+			return [props.fallback(error, () => {})];
+		}
+	}
 	return TsrxErrorBoundary(props, ctx);
 }
 
