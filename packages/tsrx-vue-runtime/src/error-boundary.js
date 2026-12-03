@@ -1156,9 +1156,15 @@ function drop_content(instance, state, scope, from, setups, noted) {
 		// what it waits for once it resolves, and unmounting that first would run
 		// its unmount hooks without its mounted ones. Wait for it, as for an
 		// async setup; while it never resolves, the content keeps running.
+		// One the `@catch` rendered isn't the content's.
 		for (const fallback of pending_fallbacks) {
 			const uid = /** @type {{ uid?: number }} */ (fallback).uid;
-			if (typeof uid !== 'number' || uid <= from || chain_to(fallback, instance).length === 0)
+			if (
+				typeof uid !== 'number' ||
+				uid <= from ||
+				chain_to(fallback, instance).length === 0 ||
+				rendered_by_fallback(fallback, instance, state)
+			)
 				continue;
 			waiting = true;
 			if (watched.has(fallback)) continue;
@@ -1195,6 +1201,21 @@ function prune_setups(setups) {
 		const component = setups[i];
 		if (component.asyncResolved || component.isUnmounted) setups.splice(i, 1);
 	}
+}
+
+/**
+ * Whether `component`, under the boundary `instance`, belongs to what the
+ * boundary's fallback created as it last rendered (`fallback_rendered`).
+ *
+ * @param {unknown} component
+ * @param {unknown} instance
+ * @param {BoundaryState} state
+ * @returns {boolean}
+ */
+function rendered_by_fallback(component, instance, state) {
+	const range = state.fallback_rendered;
+	const uid = top_uid(component, instance);
+	return !!range && uid !== undefined && uid > range[0] && uid < range[1];
 }
 
 /**
@@ -1243,9 +1264,7 @@ function note_async_setups(instance, state, found) {
 	const note = (component) => {
 		if (state.renders_fallback || chain_to(component, instance).length === 0) return;
 		// A component the fallback created as it rendered, inserted since.
-		const range = state.fallback_rendered;
-		const uid = top_uid(component, instance);
-		if (range && uid !== undefined && uid > range[0] && uid < range[1]) return;
+		if (rendered_by_fallback(component, instance, state)) return;
 		prune_setups(found);
 		found.push(component);
 	};

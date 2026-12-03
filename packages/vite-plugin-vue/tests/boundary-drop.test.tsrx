@@ -986,6 +986,31 @@ function TeleportedInnerDrop() @{
 
 const ResolvedTeleportedInnerDrop = resolved(TeleportedInnerDrop);
 
+const SlowQ = slow_paired('q', false);
+
+// The @catch has a @pending of its own, which waits for `SlowQ`; the body
+// has nothing to wait for.
+function FallbackPending() @{
+	<div>
+		@try {
+			<section>
+				<Watcher />
+				<span>{fail('body')}</span>
+			</section>
+		} @catch (err) {
+			<div class="inner">
+				@try {
+					<p>
+						<SlowQ />
+					</p>
+				} @pending {
+					<s class="catch-wait">{'catch wait'}</s>
+				}
+			</div>
+		}
+	</div>
+}
+
 const ready = ref(false);
 
 // The dropped body's own watcher releases the component the Suspense waits for.
@@ -1254,6 +1279,21 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		signal.value++;
 		await settle();
 		expect(log).toEqual([]);
+		expect(handled).toEqual([]);
+	});
+
+	it("doesn't wait for a @pending of the @catch to stop the body", async () => {
+		start(FallbackPending);
+		await settle();
+		expect(container.querySelector('.catch-wait')?.textContent).toBe('catch wait');
+		expect(log).toEqual(['setup q']);
+		log.length = 0;
+		signal.value++;
+		await settle();
+		expect(log).toEqual([]);
+		open_slow.q();
+		await settle();
+		expect(log).toEqual(['mount q']);
 		expect(handled).toEqual([]);
 	});
 
