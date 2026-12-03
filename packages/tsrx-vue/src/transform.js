@@ -2191,8 +2191,8 @@ function rewrite_children_reads(body, state) {
 				if (
 					is_children_binding(node, state) &&
 					parent &&
-					// `typeof kids` in a type is the binding's type, not a read.
-					!path.some((ancestor) => ancestor.type === 'TSTypeQuery') &&
+					// `typeof kids` or a mapped type's key in a type isn't a read.
+					!path.some(is_type_node) &&
 					is_runtime_reference(node, parent) &&
 					!is_written(node, path) &&
 					!is_binding_position(node, parent, path.at(-2))
@@ -2241,13 +2241,45 @@ function rewrite_children_reads(body, state) {
 }
 
 /**
+ * TypeScript nodes whose children are read at runtime, unlike a type's.
+ */
+const RUNTIME_TS_NODES = new Set([
+	'TSAsExpression',
+	'TSSatisfiesExpression',
+	'TSNonNullExpression',
+	'TSTypeAssertion',
+	'TSInstantiationExpression',
+	'TSEnumDeclaration',
+	'TSEnumBody',
+	'TSEnumMember',
+	'TSModuleDeclaration',
+	'TSModuleBlock',
+	'TSExportAssignment',
+	'TSParameterProperty',
+	'TSImportEqualsDeclaration',
+	'TSExternalModuleReference',
+]);
+
+/**
+ * Whether `node` is part of a type, where an identifier is a type's name,
+ * `typeof x` or a mapped type's key, not a read.
+ *
+ * @param {AST.Node} node
+ * @returns {boolean}
+ */
+function is_type_node(node) {
+	return node.type.startsWith('TS') && !RUNTIME_TS_NODES.has(node.type);
+}
+
+/**
  * The `children` bindings `block` destructures from the props, as
  * `const { children: kids } = props;`, where `props` is the component's: in
  * a branch, a `@try` or `@catch` body, a `@catch` helper's body or a
- * function, as at the top of the component's body. In a nested block only a
- * `const` counts: a `var` belongs to the function, and a `let` can be
- * assigned another value, which a read must then render rather than the
- * slot.
+ * function, as at the top of the component's body (where
+ * `read_children_from_default_slot` takes any of them, as it did). Only a
+ * `const` counts here: a nested `var` belongs to the function, and a `let`
+ * can be assigned another value, which a read must then render rather than
+ * the slot.
  *
  * @param {AST.BlockStatement} block
  * @param {boolean} root the body of the function the walk started at
@@ -2266,7 +2298,7 @@ function children_destructured_in(block, root, state) {
 		if (declared.has(props_name)) return names;
 	}
 	for (const statement of block.body) {
-		if (statement.type !== 'VariableDeclaration' || (!root && statement.kind !== 'const')) continue;
+		if (statement.type !== 'VariableDeclaration' || statement.kind !== 'const') continue;
 		for (const declarator of statement.declarations) {
 			if (
 				declarator.id.type === 'ObjectPattern' &&
