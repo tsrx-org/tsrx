@@ -1,4 +1,5 @@
 import {
+	createVaporApp,
 	createVaporSSRApp,
 	defineComponent,
 	h,
@@ -150,6 +151,73 @@ function KeptBody() @{
 			}
 		</VaporKeepAlive>
 		<em>{'after'}</em>
+	</div>
+}
+
+// The boundary is the branch a `VaporKeepAlive` caches: its `@if` hydrates
+// its own anchor right after the end of the branch's block.
+function KeptBoundary() @{
+	<div>
+		<VaporKeepAlive>
+			@if (host_shown.value) {
+				@try {
+					<Counted n={checked(hydrated_n.value)} />
+				} @catch (err) {
+					<b class="caught">{String(err)}</b>
+				}
+			} @else {
+				<Other />
+			}
+		</VaporKeepAlive>
+		<em>{'after'}</em>
+	</div>
+}
+
+function BoundaryOutput() @{
+	@try {
+		<Counted n={checked(hydrated_n.value)} />
+	} @catch (err) {
+		<b class="caught">{String(err)}</b>
+	}
+}
+
+function KeptBoundaryOutput() @{
+	<div>
+		<VaporKeepAlive>
+			@if (host_shown.value) {
+				<BoundaryOutput />
+			} @else {
+				<Other />
+			}
+		</VaporKeepAlive>
+		<em>{'after'}</em>
+	</div>
+}
+
+// Client-only, a body that is a fragment of Vue's own keeps its anchor.
+const late_shown = ref(false);
+
+function LateIfBody() @{
+	<div>
+		@try {
+			<p v-if={late_shown.value} class="late">
+				{'late'}
+			</p>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+	</div>
+}
+
+function TeleportedBody() @{
+	<div>
+		@try {
+			<VaporTeleport to="#late-target">
+				<p class="teleported">{'teleported'}</p>
+			</VaporTeleport>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
 	</div>
 }
 
@@ -413,6 +481,89 @@ describe('tsrx-vue a component that is a @try body’s whole output, after hydra
 				'<div><section><b class="caught">Error: nine</b></section><em>after</em></div>',
 			);
 			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	// As client-only, the boundary that is the branch itself renders its body
+	// again as the branch comes back (`1` clicks then `0`).
+	it.each([
+		['a VaporKeepAlive branch', KeptBoundary, '0'],
+		["the whole output of a VaporKeepAlive branch's component", KeptBoundaryOutput, '1'],
+	] as const)(
+		'hydrates a boundary that is %s, then switches it',
+		async (_name, component, clicks) => {
+			hydrated_n.value = 1;
+			host_shown.value = true;
+			const { app, handled } = await hydrate(
+				component,
+				'<div><button class="counted">1:0</button><em>after</em></div>',
+				true,
+			);
+			const counted = container.querySelector('.counted');
+			const strip = () => container.innerHTML.replace(/<!--.*?-->/g, '');
+			try {
+				expect(handled).toEqual([]);
+				(counted as HTMLElement).click();
+				hydrated_n.value = 2;
+				await flush();
+				expect(container.querySelector('.counted')).toBe(counted);
+				expect(strip()).toBe('<div><button class="counted">2:1</button><em>after</em></div>');
+
+				host_shown.value = false;
+				await flush();
+				expect(strip()).toBe('<div><span class="other">other</span><em>after</em></div>');
+
+				host_shown.value = true;
+				await flush();
+				expect(strip()).toBe(
+					`<div><button class="counted">2:${clicks}</button><em>after</em></div>`,
+				);
+
+				hydrated_n.value = 9;
+				await flush();
+				expect(strip()).toBe('<div><b class="caught">Error: nine</b><em>after</em></div>');
+				expect(handled).toEqual([]);
+			} finally {
+				app.unmount();
+			}
+		},
+	);
+
+	it("leaves a client-only body that is Vue's own fragment its anchor", async () => {
+		late_shown.value = false;
+		const target = document.createElement('div');
+		target.id = 'late-target';
+		document.body.append(target);
+		const handled: string[] = [];
+		for (const component of [LateIfBody, TeleportedBody]) {
+			const app = createVaporApp(component);
+			app.config.errorHandler = (error) => {
+				handled.push(String(error));
+			};
+			try {
+				app.mount(container);
+				await flush();
+				late_shown.value = true;
+				await flush();
+			} finally {
+				app.unmount();
+			}
+		}
+		target.remove();
+		expect(handled).toEqual([]);
+	});
+
+	it('shows a v-if body that a client-only mount rendered empty once it turns true', async () => {
+		late_shown.value = false;
+		const app = createVaporApp(LateIfBody);
+		try {
+			app.mount(container);
+			await flush();
+			late_shown.value = true;
+			await flush();
+			expect(text('.late')).toBe('late');
 		} finally {
 			app.unmount();
 		}
