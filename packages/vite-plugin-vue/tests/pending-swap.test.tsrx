@@ -1176,6 +1176,391 @@ function KApp() @{
 	/>
 }
 
+const retry_failed = ref(false);
+let retry_started = false;
+
+function retry_label(): string {
+	if (retry_failed.value) throw new Error('later');
+	return 'ok';
+}
+
+function RetryThrower() @{
+	<p class="retry-body">{retry_label()}</p>
+}
+
+// A @catch that resets at once, once.
+function RetryAtOnce(props: { reset: () => void }) @{
+	if (!retry_started) {
+		retry_started = true;
+		setTimeout(() => {
+			retry_failed.value = false;
+			retry_step.value = 1;
+			props.reset();
+		}, 0);
+	}
+	<i class="retrying">{'retrying'}</i>
+}
+
+// A @try that swaps in its @catch for a later error, which removes the @try
+// holding the error, and retries before that error is passed on.
+function RetryingOuter() @{
+	@try {
+		<div class="retry-outer">
+			<RetryThrower />
+			<HeldTry />
+		</div>
+	} @catch (err, reset) {
+		<b class="retry-caught">
+			{(err as Error).message}
+			<RetryAtOnce reset={reset} />
+		</b>
+	}
+}
+
+function RetryingApp() @{
+	const AsyncSibling = defineVaporAsyncComponent(load_sibling);
+	<div>
+		@try {
+			<section>
+				<AsyncSibling />
+				<RetryingOuter />
+			</section>
+		} @pending {
+			<s class="sibling-wait">{'wait'}</s>
+		}
+	</div>
+}
+
+const retry_step = ref(1);
+
+function retry_step_label(step: number): string {
+	if (step === 2) throw new Error('newer');
+	return 'step ' + step;
+}
+
+// As `RetryingOuter`, where the later error comes from rendering the body
+// again (a body statement reads `retry_step`).
+function RetryingThrowingOuter() @{
+	@try {
+		const text = retry_step_label(retry_step.value);
+		<div class="retry-outer">
+			<span class="retry-step">{text}</span>
+			<HeldTry />
+		</div>
+	} @catch (err, reset) {
+		<b class="retry-caught">
+			{(err as Error).message}
+			<RetryAtOnce reset={reset} />
+		</b>
+	}
+}
+
+function RetryingThrowingApp() @{
+	const AsyncSibling = defineVaporAsyncComponent(load_sibling);
+	<div>
+		@try {
+			<section>
+				<AsyncSibling />
+				<RetryingThrowingOuter />
+			</section>
+		} @pending {
+			<s class="sibling-wait">{'wait'}</s>
+		}
+	</div>
+}
+
+// A @try inside a @try inside a pending Suspense, which an @if in a third
+// @try removes.
+const gone_shown = ref(true);
+const NeverVapor = defineVaporAsyncComponent(() => new Promise<any>(() => {}));
+
+function GoneParent() @{
+	@try {
+		<div class="gone-parent">
+			<NeverVapor />
+			<HeldTry />
+		</div>
+	} @catch (err) {
+		<b class="gone-parent-caught">{(err as Error).message}</b>
+	}
+}
+
+function GoneGrand() @{
+	@try {
+		<div class="gone-grand">
+			@if (gone_shown.value) {
+				<Suspense
+					v-slots={{
+						default: () => <GoneParent />,
+						fallback: () => <i class="gone-wait">{'wait'}</i>,
+					}}
+				/>
+			} @else {
+				<p class="gone-else">{'gone'}</p>
+			}
+		</div>
+	} @catch (err) {
+		<b class="gone-grand-caught">{(err as Error).message}</b>
+	}
+}
+
+const held_message = ref('');
+let message_reset: () => void = () => {};
+
+function message_label(): string {
+	if (held_message.value) throw new Error(held_message.value);
+	return 'ok';
+}
+
+// Throws the message it is given, and hands out its `reset`.
+function MessageApp() @{
+	const AsyncSibling = defineVaporAsyncComponent(load_sibling);
+	<div>
+		@try {
+			<section>
+				<AsyncSibling />
+				@try {
+					<p class="message-body">{message_label()}</p>
+				} @catch (err, reset) {
+					message_reset = reset;
+					<b class="message-caught">{(err as Error).message}</b>
+				}
+			</section>
+		} @pending {
+			<s class="sibling-wait">{'wait'}</s>
+		}
+	</div>
+}
+
+const kept_page = ref(true);
+let page_finish: ((component: unknown) => void) | null = null;
+
+// A page whose Suspense waits for an async component, for good unless
+// `page_finish` is set up first.
+function KeptPage() @{
+	const Async =
+		page_finish === null
+			? NeverVapor
+			: defineVaporAsyncComponent(() => new Promise<any>((resolve) => (page_finish = resolve)));
+	<div>
+		@try {
+			<section>
+				<Async />
+				<HeldTry />
+			</section>
+		} @pending {
+			<s class="page-wait">{'wait'}</s>
+		}
+	</div>
+}
+
+function OtherPage() @{
+	<p class="other-page">{'other'}</p>
+}
+
+const KeptRoot = defineComponent({
+	setup() {
+		return () =>
+			h(KeepAlive, null, {
+				default: () =>
+					kept_page.value
+						? h(KeptPage as never, { key: 'page' })
+						: h(OtherPage as never, { key: 'other' }),
+			});
+	},
+});
+
+const nested_inner = ref(true);
+let nested_finish: () => void = () => {};
+let nested_outer: { suspense?: { effects: Array<{ name?: string }> } } | null = null;
+
+const NestedLoading = defineComponent({
+	async setup() {
+		await new Promise<void>((resolve) => (nested_finish = resolve));
+		return () => h('u', 'loaded');
+	},
+});
+
+// A suspensible Suspense holding the @try, inside a Suspense that waits for
+// good.
+const NestedRoot = defineComponent({
+	setup() {
+		return () =>
+			(nested_outer = h(Suspense, null, {
+				default: () =>
+					h('div', [
+						h(Never),
+						nested_inner.value
+							? h(
+									Suspense,
+									{ suspensible: true },
+									{
+										default: () => h('div', [h(NestedLoading), h(HeldTry as never)]),
+										fallback: () => h('i', 'inner loading'),
+									},
+								)
+							: null,
+					]),
+				fallback: () => h('i', 'outer loading'),
+			}));
+	},
+});
+
+let release_newer: () => void = () => {};
+let removing_reset: () => void = () => {};
+
+// Throws `newer` from an async watcher once released.
+const NewerLater = defineComponent({
+	setup() {
+		watch(
+			ref(0),
+			async () => {
+				await new Promise<void>((resolve) => (release_newer = resolve));
+				throw new Error('newer');
+			},
+			{ immediate: true },
+		);
+		return () => h('i', { class: 'newer-later' }, 'later');
+	},
+});
+
+// A @try around the held one and a component that throws a later error.
+function RemovingOuter() @{
+	@try {
+		<div class="removing-body">
+			@if (inner_shown.value) {
+				<HeldTry />
+			}
+			<NewerLater />
+		</div>
+	} @catch (err, reset) {
+		removing_reset = reset;
+		<b class="removing-caught">{(err as Error).message}</b>
+	}
+}
+
+function RemovingApp() @{
+	const AsyncSibling = defineVaporAsyncComponent(load_sibling);
+	<div>
+		@try {
+			<section>
+				<AsyncSibling />
+				<RemovingOuter />
+			</section>
+		} @pending {
+			<s class="sibling-wait">{'wait'}</s>
+		}
+	</div>
+}
+
+const k_shown = ref(true);
+
+// As `KOuter`, with an @if that can remove the inner @try.
+function KOuterIf() @{
+	const KAsync = defineVaporAsyncComponent(
+		() => new Promise<any>((resolve) => (k_finish = resolve)),
+	);
+	@try {
+		<>
+			<KAsync />
+			<KThrower />
+			@if (k_shown.value) {
+				<div class="inner">
+					@try {
+						<p class="k-y">{k_yval()}</p>
+					} @catch (err) {
+						<b class="k-inner-caught">{(err as Error).message}</b>
+					}
+				</div>
+			}
+		</>
+	} @catch (err) {
+		<b class="k-outer-caught">{(err as Error).message}</b>
+	}
+}
+
+function KIfApp() @{
+	<Suspense
+		v-slots={{
+			default: () => <KOuterIf />,
+			fallback: () => <i class="k-loading">{'loading'}</i>,
+		}}
+	/>
+}
+
+const seed_broken = ref(false);
+const twin_records: string[] = [];
+let twin_saved_reset: () => void = () => {};
+let twin_seed_finish: (component: unknown) => void = () => {};
+const twin_seed_loaded = new Promise<any>((resolve) => (twin_seed_finish = resolve));
+const TwinSeedAsync = defineVaporAsyncComponent(() => twin_seed_loaded);
+
+function seed_label(): string {
+	if (seed_broken.value) throw new Error('seed');
+	return 'seed ok';
+}
+
+function SeedThrower() @{
+	<i class="seed-body">{seed_label()}</i>
+}
+
+function record_twin(err: unknown, reset: () => void): string {
+	twin_records.push((err as Error).message);
+	twin_saved_reset = reset;
+	return (err as Error).message;
+}
+
+// A @try with @pending whose @catch hands out its `reset`, around the held
+// @try.
+function TwinRecording() @{
+	<div>
+		@try {
+			<section>
+				<TwinSeedAsync />
+				<SeedThrower />
+				<HeldTry />
+			</section>
+		} @pending {
+			<s class="twin-wait">{'wait'}</s>
+		} @catch (err, reset) {
+			<b class="twin-recorded">{record_twin(err, reset)}</b>
+		}
+	</div>
+}
+
+const other_broken = ref(false);
+
+function other_label(): string {
+	if (other_broken.value) throw new Error('other');
+	return 'ok';
+}
+
+function OtherThrower() @{
+	<i class="other-body">{other_label()}</i>
+}
+
+// The held @try, with a component in its body that throws later.
+function HeldWithOtherApp() @{
+	const AsyncSibling = defineVaporAsyncComponent(load_sibling);
+	<div>
+		@try {
+			<section>
+				<AsyncSibling />
+				@try {
+					<div>
+						<p class="held-body">{held_label()}</p>
+						<OtherThrower />
+					</div>
+				} @catch (err) {
+					<b class="held-caught">{String(err)}</b>
+				}
+			</section>
+		} @pending {
+			<s class="sibling-wait">{'wait'}</s>
+		}
+	</div>
+}
+
 describe('tsrx-vue a @try whose own inline code throws while an outer @pending waits', () => {
 	async function settle() {
 		await flush();
@@ -1520,6 +1905,55 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 	});
 
 	// The later error the @try around it shows stays.
+	// The later error counts though the @try around it reset since.
+	it('drops its held error when a @try around it removes it for a later error and resets at once', async () => {
+		held_broken.value = false;
+		retry_failed.value = false;
+		retry_started = false;
+		const { app, handled } = mount_sibling(RetryingApp);
+		await flush();
+		held_broken.value = true;
+		await flush();
+		retry_failed.value = true;
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		finish_sibling(SiblingDone);
+		await settle();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		expect(container.querySelector('.retry-caught')).toBeNull();
+		expect(container.querySelector('.retry-body')?.textContent).toBe('ok');
+		expect(container.querySelector('.held-caught')?.textContent).toBe('Error: held');
+		expect(handled).toEqual([]);
+		held_broken.value = false;
+		app.unmount();
+	});
+
+	it('drops its held error when a @try around it renders its body again, throws a later error and resets at once', async () => {
+		held_broken.value = false;
+		retry_step.value = 1;
+		retry_started = false;
+		const { app, handled } = mount_sibling(RetryingThrowingApp);
+		await flush();
+		held_broken.value = true;
+		await flush();
+		retry_step.value = 2;
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		finish_sibling(SiblingDone);
+		await settle();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		expect(container.querySelector('.retry-caught')).toBeNull();
+		expect(container.querySelector('.retry-step')?.textContent).toBe('step 1');
+		expect(container.querySelector('.held-caught')?.textContent).toBe('Error: held');
+		expect(handled).toEqual([]);
+		held_broken.value = false;
+		app.unmount();
+	});
+
 	it('drops its held error when a @try around it removes it for a later error', async () => {
 		held_broken.value = false;
 		outer_broken.value = false;
@@ -1632,6 +2066,248 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		held_broken.value = false;
 		app?.unmount();
 	});
+
+	// Main gave the error to the @try around it, which went away with it.
+	it('drops its held error with the @try that would have taken it, when both go', async () => {
+		held_broken.value = false;
+		gone_shown.value = true;
+		const { app, handled } = mount_sibling(GoneGrand);
+		await flush();
+		held_broken.value = true;
+		await flush();
+		gone_shown.value = false;
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		expect(container.querySelector('.gone-else')?.textContent).toBe('gone');
+		expect(container.querySelector('.gone-grand-caught')).toBeNull();
+		expect(handled).toEqual([]);
+		held_broken.value = false;
+		gone_shown.value = true;
+		app.unmount();
+	});
+
+	it('passes on each error it held if it goes away first', async () => {
+		held_message.value = '';
+		const { app, handled } = mount_sibling(MessageApp);
+		await flush();
+		held_message.value = 'one';
+		await flush();
+		held_message.value = 'two';
+		await flush();
+		expect(handled).toEqual([]);
+		app.unmount();
+		await flush();
+		expect(handled).toEqual(['Error: one', 'Error: two']);
+		held_message.value = '';
+	});
+
+	it('passes its held error on if it resets before the Suspense resolves', async () => {
+		held_message.value = 'first';
+		const { app, handled } = mount_sibling(MessageApp);
+		await flush();
+		held_message.value = '';
+		message_reset();
+		await flush();
+		held_message.value = 'held';
+		await flush();
+		held_message.value = '';
+		message_reset();
+		await flush();
+		finish_sibling(SiblingDone);
+		await settle();
+		expect(container.querySelector('.message-body')?.textContent).toBe('ok');
+		expect(handled).toEqual(['Error: held']);
+		app.unmount();
+	});
+
+	it('passes its held error on if it shows another error first', async () => {
+		held_broken.value = false;
+		other_broken.value = false;
+		const { app, handled } = mount_sibling(HeldWithOtherApp);
+		await flush();
+		held_broken.value = true;
+		await flush();
+		other_broken.value = true;
+		await flush();
+		finish_sibling(SiblingDone);
+		await settle();
+		expect(container.querySelector('.held-caught')?.textContent).toBe('Error: other');
+		expect(handled).toEqual(['Error: held']);
+		held_broken.value = false;
+		other_broken.value = false;
+		app.unmount();
+	});
+
+	// A Suspense in a cached page can wait for as long as it stays cached.
+	it('passes its held error on, and stops checking, once a KeepAlive puts it away', async () => {
+		held_broken.value = false;
+		kept_page.value = true;
+		page_finish = null;
+		const handled: string[] = [];
+		const app = createApp(KeptRoot).use(vaporInteropPlugin);
+		app.config.errorHandler = (error) => {
+			handled.push(String(error));
+		};
+		app.mount(container);
+		await flush();
+		held_broken.value = true;
+		await flush();
+		expect(handled).toEqual([]);
+		kept_page.value = false;
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		expect(handled).toEqual(['Error: held']);
+		const set_timeout = vi.spyOn(globalThis, 'setTimeout');
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		const checks = set_timeout.mock.calls.filter((call) => call[1] === 50);
+		set_timeout.mockRestore();
+		expect(checks).toEqual([]);
+		held_broken.value = false;
+		app.unmount();
+		kept_page.value = true;
+	});
+
+	it('shows its held error once its Suspense resolves, if a KeepAlive brings it back first', async () => {
+		held_broken.value = false;
+		kept_page.value = true;
+		page_finish = () => {};
+		const handled: string[] = [];
+		const app = createApp(KeptRoot).use(vaporInteropPlugin);
+		app.config.errorHandler = (error) => {
+			handled.push(String(error));
+		};
+		app.mount(container);
+		await flush();
+		held_broken.value = true;
+		await flush();
+		kept_page.value = false;
+		await flush();
+		kept_page.value = true;
+		await flush();
+		page_finish(SiblingDone);
+		await settle();
+		expect(container.querySelector('.held-caught')?.textContent).toBe('Error: held');
+		expect(handled).toEqual([]);
+		held_broken.value = false;
+		page_finish = null;
+		app.unmount();
+	});
+
+	// Vue moves the effects of a suspensible Suspense that resolves into the
+	// pending one around it.
+	it('lets go of its check in the pending Suspense around the one that resolved', async () => {
+		held_broken.value = false;
+		nested_inner.value = true;
+		const handled: string[] = [];
+		const app = createApp(NestedRoot).use(vaporInteropPlugin);
+		app.config.errorHandler = (error) => {
+			handled.push(String(error));
+		};
+		app.mount(container);
+		await flush();
+		held_broken.value = true;
+		await flush();
+		nested_finish();
+		await settle();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		const effects = nested_outer!.suspense!.effects;
+		expect(effects.some((effect) => effect.name === 'settled')).toBe(false);
+		nested_inner.value = false;
+		await flush();
+		expect(nested_outer!.suspense!.effects.some((effect) => effect.name === 'settled')).toBe(false);
+		expect(handled).toEqual([]);
+		held_broken.value = false;
+		app.unmount();
+		nested_inner.value = true;
+	});
+
+	// Main gave the error to the @try around it at once, which then showed the
+	// later one.
+	it('drops its held error when an @if removes it and a later error reaches the @try that would have taken it', async () => {
+		held_broken.value = false;
+		inner_shown.value = true;
+		const { app, handled } = mount_sibling(RemovingApp);
+		await flush();
+		held_broken.value = true;
+		await flush();
+		inner_shown.value = false;
+		await flush();
+		release_newer();
+		await settle();
+		finish_sibling(SiblingDone);
+		await settle();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		expect(container.querySelector('.removing-caught')?.textContent).toBe('newer');
+		expect(handled).toEqual([]);
+		held_broken.value = false;
+		inner_shown.value = true;
+		app.unmount();
+	});
+
+	// Main showed it in the @catch around it at once; the reset then showed
+	// the body again.
+	it('drops its held error when the @try that would have taken it resets first', async () => {
+		held_broken.value = false;
+		seed_broken.value = false;
+		twin_records.length = 0;
+		const { app, handled } = mount_sibling(TwinRecording);
+		await flush();
+		seed_broken.value = true;
+		await flush();
+		expect(twin_records).toEqual(['seed']);
+		seed_broken.value = false;
+		twin_saved_reset();
+		await flush();
+		held_broken.value = true;
+		await flush();
+		held_broken.value = false;
+		twin_saved_reset();
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		twin_seed_finish(SiblingDone);
+		await settle();
+		expect(container.querySelector('.twin-recorded')).toBeNull();
+		expect(container.querySelector('.held-body')?.textContent).toBe('ok');
+		expect(twin_records).toEqual(['seed']);
+		expect(handled).toEqual([]);
+		app.unmount();
+	});
+
+	// The @try around it shows the latest error, as it would have: one whose
+	// swap still waits counts.
+	it.each([
+		['held first', 'X'],
+		['held last', 'Y'],
+	])(
+		'gives the @try around it the latest error, when it goes away with its error %s',
+		async (order, latest) => {
+			k_x.value = false;
+			k_y.value = false;
+			k_shown.value = true;
+			const { app, handled } = mount_sibling(KIfApp);
+			await flush();
+			for (const flag of order === 'held first' ? [k_y, k_x] : [k_x, k_y]) {
+				flag.value = true;
+				await flush();
+			}
+			k_shown.value = false;
+			await flush();
+			k_finish(SiblingDone);
+			await settle();
+			await new Promise((resolve) => setTimeout(resolve, 120));
+			await flush();
+			expect(container.querySelector('.k-outer-caught')?.textContent).toBe(latest);
+			expect(handled).toEqual([]);
+			k_x.value = false;
+			k_y.value = false;
+			k_shown.value = true;
+			app.unmount();
+		},
+	);
 
 	// Swapping before the Suspense resolves would unmount the nested Suspense,
 	// whose count the outer one would then wait for for good.
