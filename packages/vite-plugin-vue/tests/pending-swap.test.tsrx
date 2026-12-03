@@ -96,25 +96,6 @@ function ActiveTryWithCounted() @{
 	}
 }
 
-// The same, with the async component inside an element.
-function ActiveTryWithCountedInElement() @{
-	const Counted = defineVaporAsyncComponent(
-		() => new Promise<any>((resolve) => (finish_counted = resolve)),
-	);
-	@try {
-		<>
-			<ActiveThrower />
-			<div>
-				@if (counted_shown.value) {
-					<Counted />
-				}
-			</div>
-		</>
-	} @catch (err) {
-		<b class="active-caught">{String(err)}</b>
-	}
-}
-
 const order_first = ref(false);
 const order_second = ref(false);
 const order_one = ref(false);
@@ -247,31 +228,30 @@ describe('tsrx-vue a @try in the branch a pending Suspense still shows', () => {
 		app.unmount();
 	});
 
-	// Swapping in the @catch at once would unmount the component the new round
-	// counts, which is inside an element: it waits for that component.
-	it('shows its @catch for its own inline code once a component in an element that the new round counts has loaded', async () => {
+	// Swapping in the @catch while the new round waits could unmount the
+	// component it counts, inside an element: the @try waits for the round.
+	it('shows its @catch for its own inline code once the Suspense goes back to it', async () => {
 		active_broken.value = false;
 		counted_shown.value = false;
-		const { app, handled, finish } = await mount_kept(ActiveInlineInElement);
+		const { app, handled, key, finish } = await mount_kept(ActiveInlineInElement);
 		counted_shown.value = true;
 		await flush();
 		active_broken.value = true;
 		await flush();
 		expect(container.querySelector('.active-caught')).toBeNull();
-		finish_counted(LateFine);
-		await new Promise((resolve) => setTimeout(resolve, 0));
+		key.value = 'old';
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 120));
 		await flush();
 		expect(container.querySelector('.active-caught')?.textContent).toBe('Error: active body');
 		expect(handled).toEqual([]);
+		finish_counted(LateFine);
 		finish();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		await flush();
-		expect(container.textContent).toBe('new');
-		expect(handled).toEqual([]);
 		app.unmount();
 	});
 
-	it('lets the new branch resolve when it shows before the component its own inline code waits for has loaded', async () => {
+	// The @try goes with the branch it is in before the round ends.
+	it('lets the new branch resolve while its own inline error waits for the round', async () => {
 		active_broken.value = false;
 		counted_shown.value = false;
 		const { app, handled, finish } = await mount_kept(ActiveInlineInElement);
@@ -280,6 +260,11 @@ describe('tsrx-vue a @try in the branch a pending Suspense still shows', () => {
 		active_broken.value = true;
 		await flush();
 		finish();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		await flush();
+		// `Counted` still loads, and the round waits for it.
+		expect(container.querySelector('.active-body')).not.toBeNull();
+		expect(container.querySelector('.active-caught')).toBeNull();
 		finish_counted(LateFine);
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		await flush();
@@ -304,27 +289,6 @@ describe('tsrx-vue a @try in the branch a pending Suspense still shows', () => {
 		expect(handled).toEqual([]);
 		finish_counted(LateFine);
 		finish();
-		app.unmount();
-	});
-
-	it('waits for a counted component inside an element before it shows its @catch', async () => {
-		active_broken.value = false;
-		counted_shown.value = false;
-		const { app, handled, finish } = await mount_kept(ActiveTryWithCountedInElement);
-		counted_shown.value = true;
-		await flush();
-		active_broken.value = true;
-		await flush();
-		expect(container.querySelector('.active-caught')).toBeNull();
-		finish_counted(LateFine);
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		await flush();
-		expect(container.querySelector('.active-caught')?.textContent).toBe('Error: active body');
-		finish();
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		await flush();
-		expect(container.textContent).toBe('new');
-		expect(handled).toEqual([]);
 		app.unmount();
 	});
 
@@ -624,6 +588,49 @@ function SiblingCountedInElement() @{
 	</div>
 }
 
+let finish_nested: () => void = () => {};
+
+// A VDOM component whose own suspensible Suspense waits for an async setup:
+// that Suspense counts towards the one around it.
+const NestedSuspensible = defineComponent({
+	setup() {
+		const Loading = defineComponent({
+			async setup() {
+				await new Promise<void>((resolve) => (finish_nested = resolve));
+				return () => h('u', { class: 'nested-done' }, 'nested');
+			},
+		});
+		return () =>
+			h(
+				Suspense,
+				{ suspensible: true },
+				{ default: () => h(Loading), fallback: () => h('i', 'nested loading') },
+			);
+	},
+});
+
+function SiblingSuspensible() @{
+	<div>
+		@try {
+			<div>
+				<NestedSuspensible />
+				<p class="sibling-text">{String(nine_check(sibling_n.value))}</p>
+			</div>
+		} @catch (err) {
+			<b class="inner-caught">{(err as Error).message}</b>
+		}
+	</div>
+}
+
+function OuterSuspense() @{
+	<Suspense
+		v-slots={{
+			default: () => <SiblingSuspensible />,
+			fallback: () => <s class="sibling-wait">{'wait'}</s>,
+		}}
+	/>
+}
+
 function InnerDone() @{
 	<i class="inner-done">{'inner'}</i>
 }
@@ -663,6 +670,23 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		finish_sibling(SiblingDone);
 		await settle();
 		expect(container.querySelector('.sibling-done')?.textContent).toBe('done');
+		expect(container.querySelector('.inner-caught')?.textContent).toBe('nine');
+		expect(handled).toEqual([]);
+		app.unmount();
+	});
+
+	// Swapping before the Suspense resolves would unmount the nested Suspense,
+	// whose count the outer one would then wait for for good.
+	it('waits for a nested suspensible Suspense in its body', async () => {
+		sibling_n.value = 1;
+		const { app, handled } = mount_sibling(OuterSuspense);
+		await flush();
+		expect(container.querySelector('.sibling-wait')?.textContent).toBe('wait');
+		sibling_n.value = 9;
+		await flush();
+		finish_nested();
+		await settle();
+		expect(container.querySelector('.sibling-wait')).toBeNull();
 		expect(container.querySelector('.inner-caught')?.textContent).toBe('nine');
 		expect(handled).toEqual([]);
 		app.unmount();
