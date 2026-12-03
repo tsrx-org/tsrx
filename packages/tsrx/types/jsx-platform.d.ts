@@ -70,6 +70,8 @@ export interface JsxTransformContext {
 	needs_pending_body?: boolean;
 	/** Vue: a branch or a case with setup statements renders through `TsrxScope`. */
 	needs_scope?: boolean;
+	/** Vue: an `@if` branch that is a dynamic tag renders through `TsrxFragmentScope`. */
+	needs_fragment_scope?: boolean;
 	stylesheets: AST.CSS.StyleSheet[];
 	type_only_style_anchors: AST.Statement[];
 	helper_state: JsxHelperState | null;
