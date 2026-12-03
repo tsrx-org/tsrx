@@ -3628,7 +3628,8 @@ function merges_expression_children(children, transform_context) {
 			(child) =>
 				child.type === 'JSXExpressionContainer' &&
 				child.expression.type !== 'JSXEmptyExpression' &&
-				child.expression.type !== 'ConditionalExpression',
+				unwrap_expression(/** @type {AST.Node} */ (child.expression)).type !==
+					'ConditionalExpression',
 		) && !has_element_child(children, transform_context)
 	);
 }
@@ -3983,7 +3984,7 @@ function holds_string(name) {
 
 /**
  * Whether a binding named `name`, in any scope of the module, starts as a
- * string (`string_valued`).
+ * string (`string_valued`) or is assigned again.
  *
  * @param {string} name
  * @param {Set<string>} seen names already followed, against cycles
@@ -3994,6 +3995,8 @@ function named_string(name, seen) {
 	seen.add(name);
 	for (const scope of owner_resolver.analysis.scopes.values()) {
 		const binding = scope.declarations.get(name);
+		// A binding that is assigned again may get a string there.
+		if (binding?.reassigned) return true;
 		if (binding?.initial && string_valued(/** @type {AST.Node} */ (binding.initial), seen)) {
 			return true;
 		}
@@ -5078,7 +5081,9 @@ function render_element_ifs_as_directives(program, transform_context) {
 					children.some(
 						(child) =>
 							child.type === 'JSXExpressionContainer' &&
-							child.expression.type === 'ConditionalExpression',
+							child.expression.type !== 'JSXEmptyExpression' &&
+							unwrap_expression(/** @type {AST.Node} */ (child.expression)).type ===
+								'ConditionalExpression',
 					)
 				) {
 					transform_context.needs_scope = needs_scope;

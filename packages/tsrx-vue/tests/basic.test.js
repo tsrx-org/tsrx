@@ -7453,6 +7453,8 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			`import { inject, provide as share } from 'vue';
 			import * as Vue from 'vue';
 			const Local = 'Local';
+			let Later: unknown = null;
+			Later = 'Local';
 			const name = 'Named';
 			const Named = props_tag() ? name : Local;
 			function props_tag() {
@@ -7527,6 +7529,15 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 								<b ref={function (el: unknown) { void arguments; void el; }} />
 								<Named />
 								<component is={props.name} />
+							</>
+						}
+						{props.name}
+					</div>
+					<div>
+						@if (props.on) {
+							<>
+								<Later />
+								<i />
 							</>
 						}
 						{props.name}
@@ -7628,6 +7639,16 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 						{props.on ? <em>{'yes'}</em> : null}
 						{props.name}
 					</div>
+					<article>
+						@if (props.on) {
+							<>
+								<b>{'several'}</b>
+								<i />
+							</>
+						}
+						{(props.on ? <em>{'wrapped'}</em> : null) as unknown}
+						{props.name}
+					</article>
 					<p>
 						@if (props.on) {
 							<{props.tag}>{'tag'}</{props.tag}>
@@ -7666,6 +7687,13 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		);
 		expect(flat(code)).toContain(
 			flat(`: null}{props.on ? <><b>{'several'}</b><i /></> : null}{props.name}</p>`),
+		);
+		// A choice behind a type assertion too: vue-jsx-vapor drops the
+		// assertion and makes it a `createIf`.
+		expect(flat(code)).toContain(
+			flat(
+				`<article>{props.on ? <><b>{'several'}</b><i /></> : null}{(props.on ? <em>{'wrapped'}</em> : null) as unknown}`,
+			),
 		);
 		// Beside a `@try`, an element tag hydrates from every server state in
 		// the scope, as on main.
