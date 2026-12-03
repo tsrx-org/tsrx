@@ -7348,6 +7348,51 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(code).not.toContain("'member'");
 	});
 
+	it('resolves a scoped directive in an attribute where that attribute renders', () => {
+		const { code } = compile(
+			`import { Read, Caller, register } from './read';
+			const PAINT = () => {};
+			function make(n = <div>
+				@if (true) {
+					const x = 1;
+					<i v-param title={String(x)} />
+				}
+				{'t'}
+			</div>) {
+				return n;
+			}
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const x = 1;
+						const iter = (function* () {
+							yield <q v-gen />;
+						})();
+						<section title={String(x)}>
+							<Read item={(register(), <i v-late />)} />
+							<Caller render={() => iter.next().value} />
+							<b v-PAINT />
+						</section>
+					}
+					{make()}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(flat(code)).toContain(
+			flat(
+				`<Read item={(register(), (vLate = _$_owner_directive(_$_owner, 'late'), <i v-late />))} />`,
+			),
+		);
+		// A scope in a parameter's default can't see an owner kept in the
+		// body; a generator's body runs when something advances it; \`PAINT\`
+		// is what vue-jsx-vapor applies for \`v-PAINT\`.
+		expect(code).not.toContain("'param'");
+		expect(code).not.toContain("'gen'");
+		expect(code).not.toContain("'PAINT'");
+	});
+
 	it('leaves a directive whose binding would reach something else', () => {
 		const { code } = compile(
 			`import { Wrap } from './wrap';

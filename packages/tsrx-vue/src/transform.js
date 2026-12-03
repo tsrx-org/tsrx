@@ -5009,9 +5009,12 @@ function resolve_scope_directives(program, transform_context) {
 				if (chain.some((link) => link.scope)) {
 					const innermost = chain[chain.length - 1].fn;
 					const at = path.indexOf(innermost);
-					const root_at = path.findIndex(
-						(node, index) => index > at && node.type.startsWith('JSX'),
-					);
+					// The JSX vue-jsx-vapor resolves the directive at the start of:
+					// the element, and the elements it is a child of, up to one in
+					// an expression (an attribute's value, an expression child).
+					let root_at = path.length - 1;
+					while (root_at > at && !is_jsx_node(path[root_at])) root_at -= 1;
+					while (root_at - 1 > at && is_jsx_node(path[root_at - 1])) root_at -= 1;
 					uses.push({
 						binding,
 						directive,
@@ -5042,7 +5045,7 @@ function resolve_scope_directives(program, transform_context) {
 	for (const use of uses) {
 		const last = use.chain.length - 1;
 		const block = use.chain[last];
-		if (!block.in_place || use.outside || used.has(use.binding)) continue;
+		if (!block.in_place || use.outside || taken(used, use.binding, use.directive)) continue;
 		const owner = owner_of(use.chain, last);
 		if (!owner) continue;
 		const fn = /** @type {AST.Function} */ (block.fn);
@@ -5125,10 +5128,10 @@ function resolve_scope_directives(program, transform_context) {
 }
 
 /**
- * @typedef {{ fn: AST.Function | AST.Node, in_place: boolean, scope: boolean }} FunctionLink
+ * @typedef {{ fn: AST.Function | AST.Node, in_place: boolean, scope: boolean, in_body: boolean }} FunctionLink
  * A function around a node, or a class body, whose members run apart:
- * whether it renders in place (`renders_in_place`) and whether it is a
- * scope's content.
+ * whether it renders in place (`renders_in_place`), whether it is a scope's
+ * content, and whether the node is in its body (not a parameter).
  */
 
 /**
@@ -5144,7 +5147,7 @@ function function_chain(path) {
 	for (let index = 0; index < path.length; index += 1) {
 		const node = path[index];
 		if (node.type === 'ClassBody') {
-			chain.push({ fn: node, in_place: false, scope: false });
+			chain.push({ fn: node, in_place: false, scope: false, in_body: true });
 			continue;
 		}
 		if (!is_function(node)) continue;
@@ -5153,6 +5156,7 @@ function function_chain(path) {
 			fn: /** @type {AST.Function} */ (node),
 			in_place: placement !== null,
 			scope: placement === 'scope',
+			in_body: path[index + 1] === /** @type {AST.Function} */ (node).body,
 		});
 	}
 	return chain;
@@ -5177,7 +5181,10 @@ function owner_of(chain, index) {
 	if (at < 0) return null;
 	for (at -= 1; at >= 0; at -= 1) {
 		if (!chain[at].in_place) {
-			return is_function(chain[at].fn) ? /** @type {AST.Function} */ (chain[at].fn) : null;
+			// Its body keeps the owner, which a parameter's default can't see.
+			return is_function(chain[at].fn) && chain[at].in_body
+				? /** @type {AST.Function} */ (chain[at].fn)
+				: null;
 		}
 	}
 	return null;
@@ -5198,6 +5205,10 @@ function owner_of(chain, index) {
  */
 function renders_in_place(path, index) {
 	const node = path[index];
+	// A generator's or async function's body runs later, whatever calls it.
+	if (/** @type {AST.Function} */ (node).generator || /** @type {AST.Function} */ (node).async) {
+		return null;
+	}
 	const parent = path[index - 1];
 	if (parent?.type === 'CallExpression') {
 		const callee = /** @type {AST.CallExpression} */ (parent).callee;
@@ -5228,6 +5239,29 @@ function renders_in_place(path, index) {
 		}
 	}
 	return null;
+}
+
+/**
+ * Whether the module already uses the binding vue-jsx-vapor would apply for
+ * a directive, or the directive's own name where vue-jsx-vapor may apply that
+ * instead (`PAINT` for `v-PAINT`: a name with a capital letter after its
+ * first).
+ *
+ * @param {Set<string>} used
+ * @param {string} binding
+ * @param {string} directive
+ * @returns {boolean}
+ */
+function taken(used, binding, directive) {
+	return used.has(binding) || (/^.[A-Z]/.test(directive) && used.has(directive));
+}
+
+/**
+ * @param {AST.Node | undefined} node
+ * @returns {boolean}
+ */
+function is_jsx_node(node) {
+	return node?.type === 'JSXElement' || node?.type === 'JSXFragment';
 }
 
 /**
