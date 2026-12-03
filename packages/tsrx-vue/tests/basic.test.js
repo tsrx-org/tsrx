@@ -7141,23 +7141,25 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		const { code } = compile(
 			`import { Item } from './item';
 			export function App(props: { on: boolean; away: boolean; tag: string; name: string }) @{
-				<div>
-					@if (props.on) {
-						<{props.tag} class="t">{'dynamic'}</{props.tag}>
-					}
-					{props.name}
-					@if (props.away) {
-						<i>{'away'}</i>
-					} @else if (props.on) {
-						<{props.tag}>{'chain'}</{props.tag}>
-					}
+				<>
+					<div>
+						@if (props.on) {
+							<{props.tag} class="t">{'dynamic'}</{props.tag}>
+						}
+						{props.name}
+						@if (props.away) {
+							<i>{'away'}</i>
+						} @else if (props.on) {
+							<{props.tag}>{'chain'}</{props.tag}>
+						}
+					</div>
 					<Item>
 						@if (props.on) {
 							<{props.tag}>{'child'}</{props.tag}>
 						}
 						{props.name}
 					</Item>
-				</div>
+				</>
 			}`,
 			'App.tsrx',
 		);
@@ -7320,6 +7322,37 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(code).toContain('const TsrxDynamic_2 = props.tag;');
 		expect(code).toContain('const TsrxDynamic_3 = props.tag;');
 		expect(code).toContain('const TsrxDynamic_4 = props.tag;');
+	});
+
+	it('keeps the shared lowering for a dynamic tag branch in an element with an element child', () => {
+		const { code } = compile(
+			`export function App(props: { on: boolean; tag: string; name: string }) @{
+				<>
+					<div>
+						@if (props.on) {
+							<{props.tag}>{'after'}</{props.tag}>
+						}
+						{props.name}
+						<b>{'element'}</b>
+					</div>
+					<div>
+						@if (props.on) {
+							<{props.tag}>{'before'}</{props.tag}>
+						}
+						{props.name}
+						@if (props.on) {
+							<i>{'v-if'}</i>
+						}
+					</div>
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// With an element among its children, vue-jsx-vapor gives each
+		// expression child an anchor of its own, so the `@if` is a
+		// `createIf`, where a component-valued tag hydrates.
+		expect(code).not.toContain('__TsrxFragmentScope');
 	});
 
 	it('scopes a dynamic tag branch whose run of expression children holds a plain expression', () => {

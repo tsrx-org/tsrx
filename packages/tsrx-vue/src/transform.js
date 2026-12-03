@@ -3590,6 +3590,47 @@ function beside_expression_child(children, index) {
 }
 
 /**
+ * Whether one of `children` is an element as main lowers them: an element, a
+ * fragment, a `@switch`, or an `@if` that renders as `v-if` elements
+ * (`if_directive_branches`, with a branch with setup statements in
+ * `TsrxScope`). vue-jsx-vapor gives each expression child of such an element
+ * an anchor of its own, and a choice there is a `createIf`, which keeps its
+ * branch and, with a component-valued tag, hydrates; only an element with no
+ * element child renders its expression children in one `setNodes` effect.
+ * Checking a choice scopes its statement branches, so the flags it sets are
+ * put back.
+ *
+ * @param {ESTreeJSX.JSXElement['children']} children
+ * @param {TransformContext} transform_context
+ * @returns {boolean}
+ */
+function has_element_child(children, transform_context) {
+	const needs_scope = transform_context.needs_scope;
+	const needs_fragment_scope = transform_context.needs_fragment_scope;
+	try {
+		return children.some((child, index) => {
+			if (child.type === 'JSXElement' || child.type === 'JSXFragment') return true;
+			if (child.type !== 'JSXExpressionContainer') return false;
+			const expression = /** @type {AST.Expression} */ (child.expression);
+			if (is_lowered_switch(expression)) return true;
+			return (
+				expression.type === 'ConditionalExpression' &&
+				!!(
+					/** @type {Record<string, unknown> | undefined} */ (
+						/** @type {unknown} */ (expression.metadata)
+					)?.[VAPOR_IF_METADATA]
+				) &&
+				!continues_directive_chain(children.slice(index + 1)) &&
+				!!if_directive_branches(scope_statement_branches(expression, transform_context), true)
+			);
+		});
+	} finally {
+		transform_context.needs_scope = needs_scope;
+		transform_context.needs_fragment_scope = needs_fragment_scope;
+	}
+}
+
+/**
  * Whether `node` is a branch that is one dynamic tag (`<{tag}>`). The shared
  * lowering renders it as a fragment whose one child is an IIFE that aliases
  * the tag and returns the element (`tsrx_reactive_block`), which vue-jsx-vapor
@@ -4635,6 +4676,9 @@ function render_element_ifs_as_directives(program, transform_context) {
 					);
 				/** @type {ESTreeJSX.JSXElement['children']} */
 				const children = [];
+				// vue-jsx-vapor merges a run of expression children into one
+				// `setNodes` effect only when no child is an element.
+				const merges = host && !has_element_child(element.children, transform_context);
 				element.children.forEach((original, index) => {
 					const scoped =
 						host &&
@@ -4646,7 +4690,7 @@ function render_element_ifs_as_directives(program, transform_context) {
 							? scope_statement_branches(
 									original.expression,
 									transform_context,
-									beside_expression_child(element.children, index),
+									merges && beside_expression_child(element.children, index),
 								)
 							: null;
 					const child =
