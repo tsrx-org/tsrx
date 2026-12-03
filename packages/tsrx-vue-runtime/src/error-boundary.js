@@ -1,5 +1,5 @@
 /** @import { ComponentInternalInstance, ShallowRef } from 'vue' */
-/** @import { TsrxErrorBoundaryProps, TsrxPendingBodyProps, TsrxScopeProps } from '../types/error-boundary' */
+/** @import { TsrxErrorBoundaryProps, TsrxPendingBodyProps } from '../types/error-boundary' */
 /** @import { VaporBlock, VaporFragment, VaporRenderedBlock, VaporRuntime } from '../types/vapor-runtime' */
 
 import * as Vue from 'vue';
@@ -7,18 +7,20 @@ import {
 	callWithErrorHandling,
 	EffectScope,
 	ErrorCodes,
-	getCurrentInstance,
 	handleError,
-	inject,
 	nextTick,
 	onBeforeUnmount,
 	onErrorCaptured,
 	onMounted,
 	onScopeDispose,
 	shallowRef,
-	ssrContextKey,
 	warn,
 } from 'vue';
+import { define_vapor_flag, own_instance, renders_on_server } from './vapor-component.js';
+
+// The scopes live in their own module, which doesn't read Vue's whole
+// namespace (this one does, below). Re-exported so imports from here work.
+export { scope_content, TsrxFragmentScope, TsrxScope } from './scope.js';
 
 /**
  * The Vapor renderer's fragment/component helpers are runtime-internal, so
@@ -183,21 +185,6 @@ function track_created(render) {
 			if (outer && outer.owner === owner) outer.created.push(...created);
 		}
 	}
-}
-
-/**
- * The instance of a boundary rendered as a component. Vapor calls a
- * component's setup with its instance as the second argument. A plain-function
- * call, which earlier compilers emitted inside element children, runs under
- * the enclosing component's instance and must not take over its state.
- * `getCurrentInstance()` returns null for a Vapor instance.
- *
- * @param {unknown} ctx
- * @returns {ComponentInternalInstance | null}
- */
-function own_instance(ctx) {
-	const instance = vapor.currentInstance ?? getCurrentInstance();
-	return instance && ctx === instance ? instance : null;
 }
 
 /**
@@ -1459,42 +1446,6 @@ function take_uid() {
 // one's `content`.
 TsrxErrorBoundary.props = ['fallback', 'content', 'sharesCatch'];
 
-/**
- * Whether this realm can render Vapor: Vue's Vapor renderer and a DOM. Vue's
- * Node build has no Vapor renderer, and a server that resolves its bundler
- * build (an edge or worker runtime, or an SSR bundle) has no DOM. Read when
- * Vue reads the flag, since a DOM can be set up after this module loads.
- *
- * @returns {boolean}
- */
-function renders_vapor() {
-	return typeof vapor.renderEffect === 'function' && typeof document !== 'undefined';
-}
-
-/**
- * Gives `component` a `__vapor` that reads `renders_vapor()`. It is
- * enumerable, so a copy of the component (`Object.assign`, a spread) takes
- * the value it reads then, and a write, such as Vue's HMR assigning a new
- * definition over the old one, replaces it with that value.
- *
- * @param {Function} component
- */
-function define_vapor_flag(component) {
-	Object.defineProperty(component, '__vapor', {
-		get: renders_vapor,
-		set(/** @type {unknown} */ value) {
-			Object.defineProperty(this, '__vapor', {
-				value,
-				writable: true,
-				enumerable: true,
-				configurable: true,
-			});
-		},
-		enumerable: true,
-		configurable: true,
-	});
-}
-
 // A Vapor component, also to an app with Vue's VDOM interop. vue-jsx-vapor
 // renders a function component through one proxy per function, cached for
 // every app, whose `__vapor` the app that first made it decides: a proxy
@@ -1537,21 +1488,6 @@ export function TsrxFragmentErrorBoundary(props, ctx) {
 TsrxFragmentErrorBoundary.props = TsrxErrorBoundary.props;
 TsrxFragmentErrorBoundary.__multiRoot = true;
 define_vapor_flag(TsrxFragmentErrorBoundary);
-
-/**
- * Whether the boundary renders on the server. Vue's server renderer provides
- * an SSR context to the app it renders (`useSSRContext`). Vue's Node build
- * has no Vapor renderer at all; its bundler build, which a server resolves
- * without the `node` condition (an edge or worker runtime, or an SSR bundle),
- * has one, so a missing `renderEffect` alone doesn't tell.
- *
- * @returns {boolean}
- */
-function renders_on_server() {
-	if (typeof vapor.renderEffect !== 'function') return true;
-	if (!vapor.currentInstance && !getCurrentInstance()) return false;
-	return inject(ssrContextKey, null) != null;
-}
 
 /**
  * @param {unknown} _props
@@ -2099,84 +2035,3 @@ export function TsrxPendingBody(props, ctx) {
 TsrxPendingBody.props = ['content'];
 // A Vapor component in every app (see `TsrxErrorBoundary.__vapor`).
 define_vapor_flag(TsrxPendingBody);
-
-/**
- * Renders what `__content` returns, as its setup. Used by the `@tsrx/vue`
- * compiler for an `@if` branch or a `@switch` case with setup statements,
- * and for a branch that holds a `@switch`'s `computed`: Vue runs a
- * component's setup once per mount, untracked, so those statements run once
- * each time the branch mounts, as a component's own do, rather than again
- * whenever what they read changes, which renders the branch again. A
- * `computed` made there lives as long as the branch.
- *
- * What `__content` throws goes to Vue's error handling as the scope's own
- * setup error, so the nearest `@catch` shows it, and the scope renders an
- * empty text node, as `TsrxPendingBody` does.
- *
- * @param {TsrxScopeProps} props
- * @param {unknown} [ctx] the instance, when Vapor renders it as a component
- * @returns {unknown}
- */
-export function TsrxScope(props, ctx) {
-	const instance = own_instance(ctx);
-	if (!instance) return props.__content();
-	try {
-		return props.__content();
-	} catch (error) {
-		handleError(error, instance, ErrorCodes.SETUP_FUNCTION);
-		return normalize_block(null, undefined);
-	}
-}
-
-// Not `content`: a scope that is its component's whole output takes the
-// component's fallthrough attributes, which can have one of that name.
-TsrxScope.props = ['__content'];
-// A Vapor component in every app (see `TsrxErrorBoundary.__vapor`).
-define_vapor_flag(TsrxScope);
-
-/**
- * `TsrxScope` for content that is a fragment: the `@tsrx/vue` compiler uses
- * it for an `@if` branch that is a dynamic tag (`<{tag}>`), whose element
- * vue-jsx-vapor renders in a fragment's expression child so it follows the
- * tag. The server renders that fragment between `<!--[-->` and `<!--]-->`,
- * and Vapor hydrates the range only for a component marked `__multiRoot`, as
- * `TsrxFragmentErrorBoundary` is. Made by a pure call, so an app that
- * doesn't render one leaves it out.
- */
-export const TsrxFragmentScope = /* @__PURE__ */ create_fragment_scope();
-
-/**
- * @returns {typeof TsrxScope & { __multiRoot: true }}
- */
-function create_fragment_scope() {
-	/**
-	 * @param {TsrxScopeProps} props
-	 * @param {unknown} [ctx]
-	 * @returns {unknown}
-	 */
-	function TsrxFragmentScope(props, ctx) {
-		return TsrxScope(props, ctx);
-	}
-	TsrxFragmentScope.props = TsrxScope.props;
-	TsrxFragmentScope.__multiRoot = /** @type {const} */ (true);
-	define_vapor_flag(TsrxFragmentScope);
-	return TsrxFragmentScope;
-}
-
-/**
- * The `__content` the `@tsrx/vue` compiler passes `TsrxScope`. On the server,
- * Vue renders the scope as a functional component after the content around
- * it has returned, outside any setup, so this runs `content` right away, as
- * the branch's IIFE ran before `TsrxScope`: its statements run in the setup
- * of the component that renders the branch, where `provide` and
- * `onServerPrefetch` work, and a throw reaches the `@catch` around it.
- * Elsewhere it returns `content`, for `TsrxScope` to run as its setup.
- *
- * @param {() => unknown} content
- * @returns {() => unknown}
- */
-export function scope_content(content) {
-	if (!renders_on_server()) return content;
-	const rendered = content();
-	return () => rendered;
-}

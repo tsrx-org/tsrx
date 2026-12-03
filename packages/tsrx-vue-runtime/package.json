@@ -22,6 +22,10 @@
       "types": "./types/instance-computed.d.ts",
       "default": "./src/instance-computed.js"
     },
+    "./scope": {
+      "types": "./types/scope.d.ts",
+      "default": "./src/scope.js"
+    },
     "./ref": {
       "types": "./types/ref.d.ts",
       "default": "./src/ref.js"
