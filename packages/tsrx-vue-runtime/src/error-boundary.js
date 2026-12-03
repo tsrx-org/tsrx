@@ -11,6 +11,7 @@ import {
 	inject,
 	nextTick,
 	onBeforeUnmount,
+	onDeactivated,
 	onErrorCaptured,
 	onMounted,
 	onScopeDispose,
@@ -76,7 +77,9 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * @property {HeldError[] | null} held the errors the boundary holds until its
  * `Suspense` stops waiting, first one first (`capture_when_settled`)
  * @property {(() => void) | null} wake has the check that waits for the held
- * errors look again, as the boundary goes
+ * errors look again, as the boundary goes or a `KeepAlive` puts it away
+ * @property {boolean} wakes_on_deactivate whether a `KeepAlive` that puts the
+ * boundary away calls `wake`
  * @property {() => void} reset
  */
 
@@ -989,10 +992,11 @@ let re_rendering = null;
 
 /**
  * A held error being delivered (`deliver_held`): the boundary that takes it,
- * the one that would have as it came, or null for `app.config.errorHandler`,
- * and when it came.
+ * the one that would have as it came, or null for `app.config.errorHandler`;
+ * when it came; and whether that boundary has taken a later error or reset
+ * since, as the delivery begins (`shown_order`).
  *
- * @type {{ error: unknown, target: unknown, order: number } | null}
+ * @type {{ error: unknown, target: unknown, order: number, later: boolean } | null}
  */
 let passing = null;
 
@@ -1595,6 +1599,7 @@ function create_boundary_state() {
 		rendered: undefined,
 		held: null,
 		wake: null,
+		wakes_on_deactivate: false,
 		reset() {
 			state.caught = null;
 			state.shown_order = ++error_order;
@@ -1640,9 +1645,10 @@ function initialize_boundary_state(instance) {
 			if (passing.target !== instance) return;
 			// Gone since: the error went with it.
 			if (is_gone(instance, state)) return false;
-			// It has shown a later error or reset since: it would have shown this
-			// one, then that error or its content again, which stays.
-			if (state.shown_order > passing.order) return false;
+			// It has taken a later error or reset since: it would have shown this
+			// one, then that error or its content again, which stays. One that
+			// a hook on the way set off came before it on main.
+			if (passing.later) return false;
 			return swap(captured_error, source, passing.order);
 		}
 		if (passes_to_twin(instance)) return;
@@ -1857,8 +1863,13 @@ function capture_when_settled(instance, state, suspense, error, info, take) {
 	};
 	const settled = () => check(false);
 	suspense.effects?.push(settled);
-	// After the render or unmount that removes the boundary has ended.
+	// After the render or unmount that removes the boundary, or the flush that
+	// puts it away, has ended.
 	state.wake = () => queueMicrotask(() => check(false));
+	if (!state.wakes_on_deactivate) {
+		state.wakes_on_deactivate = true;
+		onDeactivated(() => state.wake?.(), instance);
+	}
 	setTimeout(() => check(true), ROUND_RECHECK_MS);
 }
 
@@ -1873,8 +1884,10 @@ function capture_when_settled(instance, state, suspense, error, info, take) {
  * @param {HeldError} held
  */
 function deliver_held(instance, held) {
+	const target = /** @type {ComponentInternalInstance | null} */ (held.target);
+	const shown = target ? (boundary_states.get(target)?.shown_order ?? 0) : 0;
 	const outer = passing;
-	passing = { error: held.error, target: held.target, order: held.order };
+	passing = { error: held.error, target, order: held.order, later: shown > held.order };
 	try {
 		handleError(held.error, instance, ErrorCodes.COMPONENT_UPDATE, false);
 	} finally {

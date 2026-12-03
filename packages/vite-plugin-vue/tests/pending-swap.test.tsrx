@@ -1488,6 +1488,48 @@ function KIfApp() @{
 	/>
 }
 
+// As `Relay`, with an @if that can remove the held @try.
+function RelayIf() @{
+	onErrorCaptured((error) => {
+		if (relay_armed && (error as Error).message === 'held') {
+			relay_armed = false;
+			ping.value++;
+		}
+	});
+	<div>
+		@if (inner_shown.value) {
+			<HeldTry />
+		}
+	</div>
+}
+
+// The held error's hook sets off a watcher of the body of the @try that
+// takes it.
+function RelayTaking() @{
+	@try {
+		<div>
+			<UnrelatedBody />
+			<RelayIf />
+		</div>
+	} @catch (err) {
+		<b class="relay-caught">{String(err)}</b>
+	}
+}
+
+function RelayTakingApp() @{
+	const AsyncSibling = defineVaporAsyncComponent(load_sibling);
+	<div>
+		@try {
+			<section>
+				<AsyncSibling />
+				<RelayTaking />
+			</section>
+		} @pending {
+			<s class="sibling-wait">{'wait'}</s>
+		}
+	</div>
+}
+
 const seed_broken = ref(false);
 const twin_records: string[] = [];
 let twin_saved_reset: () => void = () => {};
@@ -2169,7 +2211,8 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		kept_page.value = true;
 	});
 
-	it('shows its held error once its Suspense resolves, if a KeepAlive brings it back first', async () => {
+	// As it is put away, also if it comes back before the next check.
+	it('passes its held error on once a KeepAlive puts it away, though it comes back before its Suspense resolves', async () => {
 		held_broken.value = false;
 		kept_page.value = true;
 		page_finish = () => {};
@@ -2186,10 +2229,11 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		await flush();
 		kept_page.value = true;
 		await flush();
+		expect(handled).toEqual(['Error: held']);
 		page_finish(SiblingDone);
 		await settle();
-		expect(container.querySelector('.held-caught')?.textContent).toBe('Error: held');
-		expect(handled).toEqual([]);
+		expect(container.querySelector('.held-caught')).toBeNull();
+		expect(handled).toEqual(['Error: held']);
 		held_broken.value = false;
 		page_finish = null;
 		app.unmount();
@@ -2308,6 +2352,29 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 			app.unmount();
 		},
 	);
+
+	// On main the hook ran as the error came, so the error it set off reached
+	// that @try first.
+	it('gives the @try that takes its held error that error, over one a hook on the way sets off', async () => {
+		held_broken.value = false;
+		inner_shown.value = true;
+		outer_failed.value = false;
+		relay_armed = true;
+		const { app, handled } = mount_sibling(RelayTakingApp);
+		await flush();
+		held_broken.value = true;
+		await flush();
+		inner_shown.value = false;
+		await flush();
+		finish_sibling(SiblingDone);
+		await settle();
+		expect(container.querySelector('.relay-caught')?.textContent).toBe('Error: held');
+		expect(handled).toEqual([]);
+		held_broken.value = false;
+		inner_shown.value = true;
+		relay_armed = false;
+		app.unmount();
+	});
 
 	// Swapping before the Suspense resolves would unmount the nested Suspense,
 	// whose count the outer one would then wait for for good.
