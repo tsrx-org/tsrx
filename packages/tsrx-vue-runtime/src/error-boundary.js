@@ -54,6 +54,7 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * @property {{ from: number, to: number, scope: EffectScope } | null} stopping
  * the content the boundary dropped and will stop, while its scope is
  * active, and the uids its components took as it rendered
+ * @property {boolean} renders_fallback whether the fallback is rendering
  * @property {boolean} unmounting whether the boundary's teardown has begun
  * @property {unknown} dropped_by the boundary whose render removed this one,
  * as its teardown began: the one around it showing other content, such as
@@ -70,7 +71,7 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
 /** @typedef {{ asyncDep?: Promise<unknown> | null, asyncResolved?: boolean }} AsyncSetupState */
 
 /**
- * @typedef {{ asyncDep?: Promise<unknown> | null, asyncResolved?: boolean, isUnmounted?: boolean, suspense?: unknown, suspenseId?: number, block?: VaporBlock, parent?: unknown }} AsyncInstance
+ * @typedef {{ asyncDep?: Promise<unknown> | null, asyncResolved?: boolean, isUnmounted?: boolean, scope?: EffectScope, suspense?: unknown, suspenseId?: number, block?: VaporBlock, parent?: unknown }} AsyncInstance
  */
 
 /**
@@ -359,18 +360,30 @@ function in_stopping(state, uid) {
 }
 
 /**
- * Whether a boundary inside the content `boundary` dropped, and will stop, is
- * stopping the content it dropped itself: what that throws, such as from an
- * `onBeforeUnmount`, is a teardown error of `boundary`'s content too, not an
- * error for `boundary` to show in place of the one it caught.
+ * Whether `error` is what stopping the content a boundary inside `boundary`'s
+ * dropped content dropped itself threw, such as a cleanup, which that
+ * boundary reports as its own (`dropping_for`): a teardown error of
+ * `boundary`'s content too, not one for `boundary` to show in place of the
+ * one it caught. What that sets off, such as a watcher of `boundary`'s
+ * content that throws, is the content's, as before.
  *
+ * @param {unknown} error
+ * @param {unknown} source
  * @param {ComponentInternalInstance} boundary
  * @param {BoundaryState} state
  * @returns {boolean}
  */
-function stopped_inside(boundary, state) {
-	if (stopping_content === null || stopping_content === boundary) return false;
-	const uid = top_uid(stopping_content, boundary);
+function stopped_inside(error, source, boundary, state) {
+	const inner = /** @type {{ proxy?: unknown } | null} */ (stopping_content);
+	if (
+		!inner ||
+		inner === boundary ||
+		reporting?.boundary !== inner ||
+		!Object.is(reporting.error, error) ||
+		(source !== inner && source !== inner.proxy)
+	)
+		return false;
+	const uid = top_uid(inner, boundary);
 	return uid !== undefined && in_stopping(state, uid);
 }
 
@@ -928,7 +941,7 @@ export function TsrxErrorBoundary(props, ctx) {
 				const content_from = no_uid ? null : /** @type {() => number} */ (vapor.nextUid)();
 				/** @type {AsyncInstance[]} */
 				const setups = [];
-				const noted = note_async_setups(content_from === null ? null : instance, setups);
+				const noted = note_async_setups(content_from === null ? null : instance, state, setups);
 				rendering.push(frame);
 				try {
 					content = content_scope.run(() => props.content());
@@ -1020,36 +1033,52 @@ function drop_content(instance, state, scope, from, setups, noted) {
 		noted();
 		return;
 	}
-	state.stopping = { from, to: /** @type {() => number} */ (vapor.nextUid)(), scope };
-	// Stopped otherwise, as the boundary renders again, it notes no more.
-	scope.run(() => onScopeDispose(noted));
-	/** @type {Set<AsyncInstance>} */
-	const awaited = new Set();
+	const stopping = { from, to: /** @type {() => number} */ (vapor.nextUid)(), scope };
+	state.stopping = stopping;
+	// Done, or stopped otherwise, as the boundary renders again: it notes no
+	// more, and lets go of the content.
+	const done = () => {
+		noted();
+		if (state.stopping === stopping) state.stopping = null;
+	};
+	scope.run(() => onScopeDispose(done));
+	/** @type {WeakSet<AsyncInstance>} */
+	const watched = new WeakSet();
+	/** @type {WeakSet<AsyncInstance>} */
+	const settled = new WeakSet();
 	const stop = () => {
 		if (!scope.active || pending()) {
-			noted();
+			done();
 			return;
 		}
-		const settling = setups.filter(
-			(component) =>
-				!awaited.has(component) &&
-				!!component.asyncDep &&
-				!component.asyncResolved &&
-				!component.isUnmounted,
-		);
-		if (settling.length > 0) {
-			// Each is waited for once: one that Vue doesn't mount once it has
-			// settled, as after its `Suspense` started another round, stops
-			// with the content, as at the next render.
-			for (const component of settling) awaited.add(component);
-			Promise.allSettled(settling.map((component) => component.asyncDep))
-				// Vue mounts each in a callback it chained before this one, and
-				// runs its mounted hooks in the flush that follows.
-				.then(() => nextTick())
-				.then(() => nextTick(stop));
-			return;
+		let waiting = false;
+		for (const component of setups) {
+			// One whose setup has settled is waited for no more: Vue has mounted
+			// it, or, as after its `Suspense` started another round, never will,
+			// and it stops with the content, as at the next render.
+			if (
+				!component.asyncDep ||
+				component.asyncResolved ||
+				component.isUnmounted ||
+				settled.has(component)
+			)
+				continue;
+			waiting = true;
+			if (watched.has(component)) continue;
+			watched.add(component);
+			// Vue mounts it in a callback it chained before this one, and runs
+			// its mounted hooks in the flush that follows.
+			const settle = () => {
+				settled.add(component);
+				nextTick(() => nextTick(stop));
+			};
+			component.asyncDep.then(settle, settle);
+			// Removed before it settles, as by an `@if` of the content, it has
+			// no mount to wait for.
+			component.scope?.run(() => onScopeDispose(() => nextTick(stop)));
 		}
-		noted();
+		if (waiting) return;
+		done();
 		record_dropped(state, from);
 		// What stopping it throws goes on, as when a render swaps in the
 		// fallback (`torn_down_by_render`).
@@ -1085,10 +1114,11 @@ const async_notes = new WeakMap();
  * a `Suspense` has its `registerDep` tell the notes.
  *
  * @param {ComponentInternalInstance | null} instance
+ * @param {BoundaryState} state the boundary's
  * @param {AsyncInstance[]} found
  * @returns {() => void}
  */
-function note_async_setups(instance, found) {
+function note_async_setups(instance, state, found) {
 	const suspense = /** @type {{ suspense?: SuspenseHooks | null } | null} */ (instance)?.suspense;
 	const register = suspense?.registerDep;
 	if (!suspense || typeof register !== 'function') return () => {};
@@ -1103,7 +1133,7 @@ function note_async_setups(instance, found) {
 	}
 	/** @param {AsyncInstance} component */
 	const note = (component) => {
-		if (chain_to(component, instance).length > 0) found.push(component);
+		if (!state.renders_fallback && chain_to(component, instance).length > 0) found.push(component);
 	};
 	const all = notes;
 	all.add(note);
@@ -1128,7 +1158,14 @@ function render_fallback(state, props) {
 	// it began to render the content and the content threw.
 	state.removes_for_catch = true;
 	if (state.fallback_from === null) state.fallback_from = take_uid();
-	return props.fallback(caught.error, state.reset);
+	// The async components the fallback mounts aren't the dropped content's
+	// (`note_async_setups`).
+	state.renders_fallback = true;
+	try {
+		return props.fallback(caught.error, state.reset);
+	} finally {
+		state.renders_fallback = false;
+	}
 }
 
 /**
@@ -1270,6 +1307,7 @@ function create_boundary_state() {
 		rendered_from: null,
 		dropped: [],
 		stopping: null,
+		renders_fallback: false,
 		unmounting: false,
 		dropped_by: null,
 		epoch: 0,
@@ -1338,7 +1376,7 @@ function initialize_boundary_state(instance) {
 			(is_gone(instance, state) && !replaced_by_twin(instance, state)) ||
 			torn_down_by_render(captured_error, source, instance, state) ||
 			torn_down_with_dropped_content(source, info, instance, state) ||
-			stopped_inside(instance, state)
+			stopped_inside(captured_error, source, instance, state)
 		) {
 			return;
 		}

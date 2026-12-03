@@ -772,6 +772,108 @@ function BothDroppedDispose() @{
 	</div>
 }
 
+const SlowL = slow_paired('l', false);
+const SlowM = slow_paired('m', false);
+const keep_slow = ref(true);
+
+// The @catch mounts an async component; the body has none to wait for.
+function FallbackAsync() @{
+	<div>
+		@try {
+			<section>
+				<Watcher />
+				<span>{fail('body')}</span>
+			</section>
+		} @catch (err) {
+			<p>
+				<b class="inner">{String(err)}</b>
+				<SlowL />
+			</p>
+		}
+	</div>
+}
+
+// The body's own `@if` removes its async component while the stop waits.
+function BodyRemovesAsync() @{
+	<div>
+		@try {
+			<section>
+				<Watcher />
+				<p>
+					@if (keep_slow.value) {
+						<SlowM />
+					}
+				</p>
+				<span>{fail('body')}</span>
+			</section>
+		} @catch (err) {
+			<b class="inner">{String(err)}</b>
+		}
+	</div>
+}
+
+function resolved(Body: Component) {
+	return function Resolved() @{
+		<article>
+			@try {
+				<main>
+					@if (with_child.value) {
+						<Body />
+					} @else {
+						<i>{'none'}</i>
+					}
+				</main>
+			} @pending {
+				<s>{'wait'}</s>
+			}
+		</article>
+	};
+}
+
+const ResolvedFallbackAsync = resolved(FallbackAsync);
+const ResolvedBodyRemovesAsync = resolved(BodyRemovesAsync);
+
+function ThrowsOnSignal() @{
+	watch(
+		signal,
+		() => {
+			throw new Error('effect');
+		},
+		{ flush: 'sync' },
+	);
+	<i />
+}
+
+function SignalsBeforeUnmount() @{
+	onBeforeUnmount(() => {
+		signal.value++;
+	});
+	<i />
+}
+
+// Stopping the inner body sets off a watcher of the outer body, which throws:
+// an error of the outer body, not a teardown error.
+function InnerStopSetsOff() @{
+	<div>
+		@try {
+			<section>
+				<ThrowsOnSignal />
+				@try {
+					<p>
+						<SignalsBeforeUnmount />
+						<span>{fail('inner body')}</span>
+					</p>
+				} @catch (err) {
+					<b class="inner">{String(err)}</b>
+				}
+				<span>{fail('outer body')}</span>
+			</section>
+		} @catch (err) {
+			<b class="outer">{String(err)}</b>
+		}
+	</div>
+}
+
 const ready = ref(false);
 
 // The dropped body's own watcher releases the component the Suspense waits for.
@@ -819,6 +921,7 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		opens.length = 0;
 		late.value = false;
 		appear.value = false;
+		keep_slow.value = true;
 		round_branch.value = RoundFirst;
 		app = null;
 	});
@@ -1013,6 +1116,34 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		expect(handled).toEqual([]);
 	});
 
+	it("doesn't wait for an async component of the @catch to stop the body", async () => {
+		start(ResolvedFallbackAsync);
+		await settle();
+		with_child.value = true;
+		await settle();
+		expect(container.querySelector('.inner')?.textContent).toBe('Error: body');
+		log.length = 0;
+		signal.value++;
+		await settle();
+		expect(log).toEqual([]);
+		expect(handled).toEqual([]);
+	});
+
+	it('stops the body once its own @if removed the async component the stop waited for', async () => {
+		start(ResolvedBodyRemovesAsync);
+		await settle();
+		with_child.value = true;
+		await settle();
+		keep_slow.value = false;
+		await settle();
+		expect(log).toEqual(['setup m', 'unmount m']);
+		log.length = 0;
+		signal.value++;
+		await settle();
+		expect(log).toEqual([]);
+		expect(handled).toEqual([]);
+	});
+
 	it('takes what the dropped body teleported out of the target', async () => {
 		const target = document.createElement('div');
 		target.id = 'drop-target';
@@ -1084,6 +1215,13 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		await settle();
 		expect(container.querySelector('.outer')?.textContent).toBe('Error: outer body');
 		expect(log).toEqual(['setup k', 'mount k', 'unmount k']);
+	});
+
+	it('keeps in the outer @catch what a watcher of the outer body throws as the inner body stops', async () => {
+		start(InnerStopSetsOff);
+		await flush();
+		expect(container.querySelector('.outer')?.textContent).toBe('Error: effect');
+		expect(handled).toEqual([]);
 	});
 
 	it('passes on what a VDOM component of the dropped body throws as it unmounts', async () => {
