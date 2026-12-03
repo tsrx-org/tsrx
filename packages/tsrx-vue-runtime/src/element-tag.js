@@ -1,7 +1,7 @@
 /** @import { VaporRuntime } from '../types/vapor-runtime' */
 
 import * as Vue from 'vue';
-import { resolveDynamicComponent } from 'vue';
+import { getCurrentInstance, resolveDynamicComponent } from 'vue';
 
 // Vue's instance internals are read off the namespace by static member access
 // (`Vue.currentInstance`), so a bundler keeps only what this module uses: this
@@ -58,13 +58,13 @@ function names_element(name) {
  */
 export function element_tag(tag) {
 	if (typeof tag !== 'string' || !names_element(tag)) return tag;
-	const instance = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue)).currentInstance;
-	if (
-		!instance ||
-		!(/** @type {{ vapor?: boolean }} */ (/** @type {unknown} */ (instance)).vapor)
-	) {
+	const current = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue)).currentInstance;
+	if (!current || !(/** @type {{ vapor?: boolean }} */ (/** @type {unknown} */ (current)).vapor)) {
 		return tag;
 	}
+	// The instance Vue resolves against: the rendering one first, which
+	// `getCurrentInstance()` returns while a Vapor instance is current.
+	const instance = getCurrentInstance() ?? current;
 	const type =
 		/** @type {{ name?: string, displayName?: string } | ((...args: never[]) => unknown) & { displayName?: string }} */ (
 			/** @type {unknown} */ (instance.type)

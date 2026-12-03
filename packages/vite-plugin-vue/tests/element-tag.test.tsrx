@@ -1,4 +1,4 @@
-import { createVaporSSRApp, onMounted, ref } from 'vue';
+import { createComponent, createVaporSSRApp, onMounted, ref } from 'vue';
 
 // A dynamic tag's string resolves on the client against the component that
 // renders it, by that component's name first. A component named after the
@@ -72,6 +72,29 @@ function MyCard() @{
 	const t = d < 3 ? 'myCard' : 'i';
 	<{t} class={'k' + d}>{'k'}</{t}>
 }
+
+// Rendered by a component with a render function that registers it under
+// its element name: Vue resolves against that rendering component, by
+// registration, so this still recurses as written.
+function Kbd(props: { n?: number }) @{
+	const n = props.n ?? 2;
+	const t = 'kbd';
+	<>
+		@if (n > 0) {
+			<{t} n={n - 1} />
+		} @else {
+			<b>{'leaf'}</b>
+		}
+	</>
+}
+
+const KbdParent = {
+	__vapor: true,
+	name: 'KbdParent',
+	components: { Kbd },
+	setup: () => ({}),
+	render: () => createComponent(Kbd as never),
+};
 
 /** The container's markup without Vapor's anchor comments. */
 function html() {
@@ -164,6 +187,11 @@ describe('tsrx-vue a dynamic tag naming the element its component is named after
 
 	it('still renders the component a string resolves to by registration', async () => {
 		await render(TreeHost);
+		expect(html()).toBe('<b>leaf</b>');
+	});
+
+	it('resolves against the rendering component, as Vue does', async () => {
+		await render(KbdParent);
 		expect(html()).toBe('<b>leaf</b>');
 	});
 
