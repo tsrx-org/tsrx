@@ -51,9 +51,9 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * @property {Array<[number, number]>} dropped for each render that stopped
  * the content it dropped, the uids its components took: what their unmount
  * hooks throw, which Vue runs after the render, is a teardown error
- * @property {{ from: number, to: number, scope: EffectScope } | null} stopping
- * the content the boundary dropped and will stop, while its scope is
- * active, and the uids its components took as it rendered
+ * @property {{ from: number, scope: EffectScope } | null} stopping the
+ * content the boundary dropped and will stop, while its scope is active, and
+ * the uid taken as it began to render
  * @property {boolean} renders_fallback whether the fallback is rendering
  * @property {boolean} unmounting whether the boundary's teardown has begun
  * @property {unknown} dropped_by the boundary whose render removed this one,
@@ -347,8 +347,10 @@ function top_uid(source, boundary) {
 }
 
 /**
- * Whether the content the boundary with `state` dropped, and will stop, took
- * `uid` as it rendered.
+ * Whether `uid` was taken since the content that the boundary with `state`
+ * dropped, and will stop, began to render: by that content, as it rendered
+ * or since, as with a `Teleport`'s components, or by the fallback, whose
+ * errors go on too (`thrown_by_fallback`).
  *
  * @param {BoundaryState} state
  * @param {number} uid
@@ -356,7 +358,7 @@ function top_uid(source, boundary) {
  */
 function in_stopping(state, uid) {
 	const stopping = state.stopping;
-	return !!stopping?.scope.active && uid > stopping.from && uid < stopping.to;
+	return !!stopping?.scope.active && uid > stopping.from;
 }
 
 /**
@@ -1033,7 +1035,7 @@ function drop_content(instance, state, scope, from, setups, noted) {
 		noted();
 		return;
 	}
-	const stopping = { from, to: /** @type {() => number} */ (vapor.nextUid)(), scope };
+	const stopping = { from, scope };
 	state.stopping = stopping;
 	// Done, or stopped otherwise, as the boundary renders again: it notes no
 	// more, and lets go of the content.

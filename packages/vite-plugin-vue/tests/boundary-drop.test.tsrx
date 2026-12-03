@@ -874,6 +874,35 @@ function InnerStopSetsOff() @{
 	</div>
 }
 
+const SlowN = slow_paired('n', false);
+
+// The inner @try is in a Teleport of the outer body, so it renders in the
+// flush after the outer render, and stops while the outer body waits.
+function TeleportedInnerDrop() @{
+	<div>
+		@try {
+			<section>
+				<SlowN />
+				<VaporTeleport to="#inner-target">
+					@try {
+						<p>
+							<ThrowsBeforeUnmount />
+							<span>{fail('inner body')}</span>
+						</p>
+					} @catch (err) {
+						<b class="inner">{String(err)}</b>
+					}
+				</VaporTeleport>
+				<span>{fail('outer body')}</span>
+			</section>
+		} @catch (err) {
+			<b class="outer">{String(err)}</b>
+		}
+	</div>
+}
+
+const ResolvedTeleportedInnerDrop = resolved(TeleportedInnerDrop);
+
 const ready = ref(false);
 
 // The dropped body's own watcher releases the component the Suspense waits for.
@@ -1222,6 +1251,24 @@ describe('tsrx-vue a @try body dropped for its @catch', () => {
 		await flush();
 		expect(container.querySelector('.outer')?.textContent).toBe('Error: effect');
 		expect(handled).toEqual([]);
+	});
+
+	it('passes on what a teleported inner body throws as it stops while the outer body waits', async () => {
+		const target = document.createElement('div');
+		target.id = 'inner-target';
+		document.body.append(target);
+		try {
+			start(ResolvedTeleportedInnerDrop);
+			await settle();
+			with_child.value = true;
+			await settle();
+			expect(container.querySelector('.outer')?.textContent).toBe('Error: outer body');
+			expect(handled).toEqual(['Error: before unmount']);
+		} finally {
+			app?.unmount();
+			app = null;
+			target.remove();
+		}
 	});
 
 	it('passes on what a VDOM component of the dropped body throws as it unmounts', async () => {
