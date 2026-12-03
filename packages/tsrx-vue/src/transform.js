@@ -2218,13 +2218,62 @@ function rewrite_children_reads(body, state) {
 			StaticBlock: rewrite_static_block_shadowed_refs,
 			TSEnumDeclaration: rewrite_enum_shadowed_refs,
 			BlockStatement(node, context) {
+				const destructured = children_destructured_in(
+					node,
+					context.path.length === 0,
+					context.state,
+				);
+				const children_names = destructured.size
+					? new Set([...context.state.children_names, ...destructured])
+					: context.state.children_names;
 				// The component body declares the destructured `children` binding;
 				// it cannot redeclare the props parameter or its bindings.
-				if (context.path.length === 0) return context.next();
-				return rewrite_block_shadowed_refs(node, context);
+				if (context.path.length === 0) return context.next({ ...context.state, children_names });
+				const shadowed_names = new Set(context.state.shadowed_names);
+				collect_block_lexical_names(node.body, shadowed_names);
+				for (const name of destructured) shadowed_names.delete(name);
+				return context.next({ ...context.state, children_names, shadowed_names });
 			},
 		})
 	);
+}
+
+/**
+ * The `children` bindings `block` destructures from the props, as
+ * `const { children: kids } = props;`, where `props` is the component's: in
+ * a branch, a `@try` or `@catch` body, a `@catch` helper's body or a
+ * function, as at the top of the component's body. A nested block's `var`
+ * belongs to the function, so only its `let` and `const` count.
+ *
+ * @param {AST.BlockStatement} block
+ * @param {boolean} root the body of the function the walk started at
+ * @param {ChildrenReadState} state
+ * @returns {Set<string>}
+ */
+function children_destructured_in(block, root, state) {
+	/** @type {Set<string>} */
+	const names = new Set();
+	const props_name = state.props_name;
+	if (!props_name || state.shadowed_names.has(props_name)) return names;
+	if (!root) {
+		/** @type {Set<string>} */
+		const declared = new Set();
+		collect_block_lexical_names(block.body, declared);
+		if (declared.has(props_name)) return names;
+	}
+	for (const statement of block.body) {
+		if (statement.type !== 'VariableDeclaration' || (!root && statement.kind === 'var')) continue;
+		for (const declarator of statement.declarations) {
+			if (
+				declarator.id.type === 'ObjectPattern' &&
+				declarator.init?.type === 'Identifier' &&
+				declarator.init.name === props_name
+			) {
+				add_children_binding_names(declarator.id, names);
+			}
+		}
+	}
+	return names;
 }
 
 /**
@@ -2702,15 +2751,19 @@ function read_children_or_default_slot(read, parent, state) {
 	state.rewrites.count += 1;
 	const slot = b.member(clone_identifier(state.slots_id), 'default');
 	const fallback = read.type === 'Identifier' ? state.children_defaults.get(read.name) : undefined;
-	const prop = state.children_prop_id
-		? clone_identifier(state.children_prop_id)
-		: read.type === 'Identifier' && fallback
-			? b.conditional(
-					b.binary('===', read, b.unary('void', b.literal(0))),
-					clone_ast_node(fallback),
-					clone_identifier(read),
-				)
-			: read;
+	// A `@catch` helper reads the component's `children` prop through the prop
+	// the component passes it (`children_prop_id`); a binding it destructures
+	// from the component's props holds that prop already, with its default.
+	const prop =
+		state.children_prop_id && read.type !== 'Identifier'
+			? clone_identifier(state.children_prop_id)
+			: read.type === 'Identifier' && fallback
+				? b.conditional(
+						b.binary('===', read, b.unary('void', b.literal(0))),
+						clone_ast_node(fallback),
+						clone_identifier(read),
+					)
+				: read;
 	return b.logical('??', is_test_position(read, parent) ? slot : b.maybe_call(slot), prop);
 }
 

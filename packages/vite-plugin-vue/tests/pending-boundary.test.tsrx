@@ -677,6 +677,27 @@ function AliasCatch(props: any) @{
 	}
 }
 
+function DestructuredCatch(props: any) @{
+	@try {
+		<b>{throw_now()}</b>
+	} @pending {
+		<i />
+	} @catch (e) {
+		const { children: kids = 'none' } = props;
+		<p class="destructured">{kids}</p>
+	}
+}
+
+function DestructuredCatchApp() @{
+	<>
+		<DestructuredCatch>
+			<u>{'kid'}</u>
+		</DestructuredCatch>
+		<DestructuredCatch />
+		<DestructuredCatch children="prop" />
+	</>
+}
+
 function NestedCatch(props: any) @{
 	@try {
 		<b>{throw_now()}</b>
@@ -1419,6 +1440,13 @@ describe('tsrx-vue @catch beside @pending', () => {
 		await render(AliasCatchApp);
 		expect(html()).toBe(
 			'<section><i class="alias"><u>kid</u></i><b class="member"><u>kid</u></b></section>',
+		);
+	});
+
+	it('renders the children destructured from props in the @catch body, or its default', async () => {
+		await render(DestructuredCatchApp);
+		expect(html()).toBe(
+			'<p class="destructured"><u>kid</u></p><p class="destructured">none</p><p class="destructured">prop</p>',
 		);
 	});
 
