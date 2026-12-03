@@ -4,6 +4,7 @@
 
 import * as Vue from 'vue';
 import {
+	callWithErrorHandling,
 	EffectScope,
 	ErrorCodes,
 	getCurrentInstance,
@@ -11,7 +12,6 @@ import {
 	inject,
 	nextTick,
 	onBeforeUnmount,
-	onDeactivated,
 	onErrorCaptured,
 	onMounted,
 	onScopeDispose,
@@ -77,9 +77,9 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * @property {HeldError[] | null} held the errors the boundary holds until its
  * `Suspense` stops waiting, first one first (`capture_when_settled`)
  * @property {(() => void) | null} wake has the check that waits for the held
- * errors look again, as the boundary goes or a `KeepAlive` puts it away
- * @property {boolean} wakes_on_deactivate whether a `KeepAlive` that puts the
- * boundary away calls `wake`
+ * errors look again, as the boundary goes or resets
+ * @property {((error: unknown, source: unknown, order: number) => void) | null} deliver
+ * swaps in the fallback for a held error delivered to it (`deliver_held`)
  * @property {() => void} reset
  */
 
@@ -89,7 +89,7 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * @property {unknown} info what Vue passed the error hook as its origin
  * @property {number} order when it came (`error_order`)
  * @property {unknown} target the boundary that would have taken it as it
- * came, or null for `app.config.errorHandler` (`taking_boundary`)
+ * came, `STOPPED`, or null for `app.config.errorHandler` (`route_held`)
  * @property {number} at the boundary's `epoch` as it came
  * @property {number} ticket the boundary's `waits` as it came: a swap that
  * waits since takes a later error
@@ -993,47 +993,55 @@ function dropping_for(instance, remove) {
 let re_rendering = null;
 
 /**
- * A held error being delivered (`deliver_held`), from `source`, the boundary
- * that held it as Vue's error hooks see it: the boundary that takes it, the
- * one that would have as it came, or null for `app.config.errorHandler`;
- * when it came; and whether that boundary has taken a later error or reset
- * since, as the delivery begins (`shown_order`).
+ * A held error being routed as it comes (`route_held`), from `source`, the
+ * boundary that holds it as Vue's error hooks see it, and the boundary whose
+ * error hook takes it, or null.
  *
- * @type {{ error: unknown, source: unknown, target: unknown, order: number, later: boolean } | null}
+ * @type {{ error: unknown, source: unknown, target: unknown } | null}
  */
-let passing = null;
+let routing = null;
+
+/** A held error that an `onErrorCaptured` hook stopped as it came. */
+const STOPPED = {};
 
 /**
  * Counts the errors the boundaries take, in the order they come: a held error
- * delivered to a boundary that shows a later one by then is dropped
- * (`shown_order`).
+ * delivered to a boundary that has taken a later one, or reset, by then is
+ * dropped (`shown_order`).
  */
 let error_order = 0;
 
 /**
- * The boundary that takes what `source`, a boundary, throws itself while its
- * error hook lets it go on: the first one out whose error hook takes it
- * (`capture`), or null when it goes on to `app.config.errorHandler`. What
- * each one does depends on what it shows and does at that moment, so an
- * error held for later (`capture_when_settled`) records it as it comes.
+ * Routes `error`, which the boundary `instance` threw itself and holds, as
+ * Vue's error handling would now, through the `onErrorCaptured` hooks of the
+ * components around it, which see it as they did: the boundary whose hook
+ * would take it (`capture`) is recorded instead, to deliver it to later
+ * (`deliver_held`). Returns that boundary, `STOPPED` if a hook stopped it,
+ * or null when it would go on to `app.config.errorHandler`.
  *
- * @param {ComponentInternalInstance} source
+ * @param {ComponentInternalInstance} instance
  * @param {unknown} error
  * @param {unknown} info
- * @returns {ComponentInternalInstance | null}
+ * @returns {unknown}
  */
-function taking_boundary(source, error, info) {
-	/** @type {InstanceLink | null | undefined} */
-	let current = /** @type {InstanceLink} */ (/** @type {unknown} */ (source)).parent;
-	for (; current; current = current.parent) {
-		const link = /** @type {ComponentInternalInstance} */ (/** @type {unknown} */ (current));
-		const state = boundary_states.get(link);
-		if (!state) continue;
-		if (passes_to_twin(link) || thrown_by_twin_fallback(error, source, info, link)) continue;
-		if (goes_past(error, source, info, link, state, thrown_by_fallback(source, link))) continue;
-		return link;
+function route_held(instance, error, info) {
+	const source = /** @type {{ proxy?: unknown }} */ (instance).proxy || instance;
+	const outer = routing;
+	const route = (routing = { error, source, target: null });
+	try {
+		/** @type {(InstanceLink & { ec?: Function[] | null }) | null | undefined} */
+		let current = /** @type {InstanceLink} */ (/** @type {unknown} */ (instance)).parent;
+		for (; current; current = current.parent) {
+			const hooks = current.ec;
+			if (!hooks) continue;
+			for (let i = 0; i < hooks.length; i++) {
+				if (hooks[i](error, source, info) === false) return route.target ?? STOPPED;
+			}
+		}
+		return null;
+	} finally {
+		routing = outer;
 	}
-	return null;
 }
 
 /**
@@ -1602,12 +1610,13 @@ function create_boundary_state() {
 		rendered: undefined,
 		held: null,
 		wake: null,
-		wakes_on_deactivate: false,
+		deliver: null,
 		reset() {
 			state.caught = null;
 			state.shown_order = ++error_order;
 			state.epoch++;
 			state.version.value++;
+			state.wake?.();
 		},
 	};
 	return state;
@@ -1642,18 +1651,6 @@ function initialize_boundary_state(instance) {
 	 * @returns {false | undefined}
 	 */
 	const capture = (captured_error, source, info) => {
-		// A held error delivered later (`deliver_held`): only the boundary that
-		// would have taken it as it came takes it.
-		if (passing && passing.source === source && Object.is(passing.error, captured_error)) {
-			if (passing.target !== instance) return;
-			// Gone since: the error went with it.
-			if (is_gone(instance, state)) return false;
-			// It has taken a later error or reset since: it would have shown this
-			// one, then that error or its content again, which stays. One that
-			// a hook on the way set off came before it on main.
-			if (passing.later) return false;
-			return swap(captured_error, source, passing.order);
-		}
 		if (passes_to_twin(instance)) return;
 		// The boundary inside this one that renders the same `@catch` let this
 		// error from that `@catch` go on: let it go on too.
@@ -1687,6 +1684,11 @@ function initialize_boundary_state(instance) {
 		// A `@try` the fallback rendered takes what its own content's inline
 		// code throws before this hook runs (`take_own_errors`).
 		if (goes_past(captured_error, source, info, instance, state, from_fallback)) return;
+		// A held error routed as it comes (`route_held`): it goes here later.
+		if (routing && routing.source === source && Object.is(routing.error, captured_error)) {
+			routing.target = instance;
+			return false;
+		}
 		// Thrown outside a render: swap in the fallback.
 		return swap(captured_error, source, ++error_order);
 	};
@@ -1788,6 +1790,7 @@ function initialize_boundary_state(instance) {
 		}
 		return false;
 	};
+	state.deliver = swap;
 	onErrorCaptured(capture);
 	take_own_errors(instance, state, capture);
 
@@ -1800,19 +1803,21 @@ function initialize_boundary_state(instance) {
  * it resolves or goes back to the branch it shows (`take`). Several errors
  * are held: the boundary shows the latest.
  *
- * Unless the boundary can take them by then, the held errors go as they
- * would have gone as they came (`deliver_held`), each to the boundary that
- * would have taken it then (`taking_boundary`), or to
- * `app.config.errorHandler`: when the boundary goes away first, resets or
- * shows another error first, or is put away by a `KeepAlive` (a `Suspense`
- * there can wait for as long as it stays cached).
+ * As it comes, the error is routed as before (`route_held`): the
+ * `onErrorCaptured` hooks around the boundary see it then, and the boundary
+ * that would take it is recorded. An error the boundary can't show goes
+ * there later (`deliver_held`): one that a reset of the boundary, or another
+ * error it took, came after; and every one it holds if it goes away, or a
+ * `KeepAlive` puts it away while the `Suspense` waits (a `Suspense` there
+ * can wait for as long as it stays cached). The check delivers them once no
+ * held error can still be shown, or the `Suspense` stops waiting.
  *
  * A `Suspense` runs its `effects` as it resolves, or moves them to a pending
  * `Suspense` around it; it drops them when a new round replaces the branch
  * it waits for, so the boundary also checks every `ROUND_RECHECK_MS`, as a
- * waiting swap does, and as it goes (`wake`). One check waits per boundary,
- * however many errors come, and it ends, removing what it added to the
- * `effects`, once it has taken or delivered them.
+ * waiting swap does, and as it goes or resets (`wake`). One check waits per
+ * boundary, however many errors come, and it ends, removing what it added
+ * to the `effects`, once it has shown or delivered them.
  *
  * @param {ComponentInternalInstance} instance
  * @param {BoundaryState} state
@@ -1822,12 +1827,14 @@ function initialize_boundary_state(instance) {
  * @param {() => void} take
  */
 function capture_when_settled(instance, state, suspense, error, info, take) {
+	const target = route_held(instance, error, info);
 	/** @type {HeldError} */
 	const entry = {
 		error,
 		info,
+		// After the hooks it went past: what they set off came first.
 		order: ++error_order,
-		target: taking_boundary(instance, error, info),
+		target,
 		at: state.epoch,
 		ticket: state.waits,
 		take,
@@ -1842,16 +1849,15 @@ function capture_when_settled(instance, state, suspense, error, info, take) {
 	/** @param {boolean} poll */
 	const check = (poll) => {
 		if (done) return;
-		const latest = held[held.length - 1];
+		const gone = is_gone(instance, state);
 		// No reset or other error since, and the boundary still there.
-		const current =
-			latest.at === state.epoch && latest.ticket === state.waits && !is_gone(instance, state);
+		/** @param {HeldError} each */
+		const current = (each) => !gone && each.at === state.epoch && each.ticket === state.waits;
 		const waits = !!suspense.pendingBranch && !suspense.isUnmounted;
-		if (current && waits && !deactivated(instance)) {
+		if (waits && !gone && !deactivated(instance) && held.some(current)) {
 			if (poll) setTimeout(() => check(true), ROUND_RECHECK_MS);
 			return;
 		}
-		const takes = current && !waits;
 		done = true;
 		state.held = null;
 		state.wake = null;
@@ -1862,56 +1868,93 @@ function capture_when_settled(instance, state, suspense, error, info, take) {
 			const index = around.effects?.indexOf(settled) ?? -1;
 			if (index !== -1) around.effects?.splice(index, 1);
 		}
-		if (takes) latest.take();
-		else for (const each of held) deliver_held(instance, each);
+		// It shows the latest it can; one before that is replaced by it.
+		const shown = waits ? undefined : held.filter(current).pop();
+		deliver_all(
+			instance,
+			held.filter((each) => !shown || !current(each)),
+			shown ?? null,
+		);
 	};
 	const settled = () => check(false);
 	suspense.effects?.push(settled);
-	// After the render or unmount that removes the boundary, or the flush that
-	// puts it away, has ended.
+	// After the render or unmount that removes the boundary, or the reset, has
+	// ended.
 	state.wake = () => queueMicrotask(() => check(false));
-	if (!state.wakes_on_deactivate) {
-		state.wakes_on_deactivate = true;
-		onDeactivated(() => state.wake?.(), instance);
-	}
 	setTimeout(() => check(true), ROUND_RECHECK_MS);
 }
 
 /**
- * Delivers `held`, an error the boundary `instance` held, as it would have
- * gone as it came: to the boundary that would have taken it then (see
- * `capture`), or to `app.config.errorHandler`. It goes through Vue's error
- * handling from `instance`, so the `onErrorCaptured` hooks on the way see it
- * as they did.
+ * Delivers each of `held` (`deliver_held`), then has the boundary show
+ * `shown`. A hook or handler that throws doesn't keep the rest from going:
+ * the first error it throws is thrown after.
+ *
+ * @param {ComponentInternalInstance} instance
+ * @param {HeldError[]} held
+ * @param {HeldError | null} shown
+ */
+function deliver_all(instance, held, shown) {
+	/** @type {{ error: unknown } | null} */
+	let failed = null;
+	for (const each of held) {
+		try {
+			deliver_held(instance, each);
+		} catch (error) {
+			failed ??= { error };
+		}
+	}
+	try {
+		shown?.take();
+	} catch (error) {
+		failed ??= { error };
+	}
+	if (failed) throw failed.error;
+}
+
+/**
+ * Delivers `held`, an error the boundary `instance` held, where it was routed
+ * as it came (`route_held`), as main would have shown it then: the boundary
+ * that would have taken it swaps in its `@catch`, unless it has gone since,
+ * or has taken a later error or reset since (`shown_order`), as it would
+ * have shown this one, then that error or its content again. With no
+ * boundary it goes to `app.config.errorHandler`; stopped by a hook, nowhere.
  *
  * @param {ComponentInternalInstance} instance
  * @param {HeldError} held
  */
 function deliver_held(instance, held) {
-	const target = /** @type {ComponentInternalInstance | null} */ (held.target);
-	const shown = target ? (boundary_states.get(target)?.shown_order ?? 0) : 0;
-	const outer = passing;
-	passing = {
-		error: held.error,
-		source: /** @type {{ proxy?: unknown }} */ (instance).proxy || instance,
-		target,
-		order: held.order,
-		later: shown > held.order,
-	};
-	try {
+	const target = held.target;
+	if (target === STOPPED) return;
+	const source = /** @type {{ proxy?: unknown }} */ (instance).proxy || instance;
+	if (target) {
+		const link = /** @type {ComponentInternalInstance} */ (target);
+		const state = boundary_states.get(link);
+		if (!state || is_gone(link, state) || state.shown_order > held.order) return;
+		state.deliver?.(held.error, source, held.order);
+		return;
+	}
+	// As Vue's `handleError` ends, past the hooks it went past as it came.
+	const handler = /** @type {{ appContext?: { config?: { errorHandler?: Function } } }} */ (
+		instance
+	).appContext?.config?.errorHandler;
+	if (handler) {
+		callWithErrorHandling(handler, null, ErrorCodes.APP_ERROR_HANDLER, [
+			held.error,
+			source,
+			held.info,
+		]);
+	} else {
 		handleError(
 			held.error,
-			instance,
+			null,
 			/** @type {ErrorCodes} */ (/** @type {unknown} */ (error_type(held.info))),
 			false,
 		);
-	} finally {
-		passing = outer;
 	}
 }
 
 /**
- * What `handleError` takes to pass an error hook `info` again: the key of
+ * What `handleError` takes to log an error hook `info` again: the key of
  * Vue's `ErrorTypeStrings` that names it in development, or the one that
  * ends its error reference in production; otherwise `COMPONENT_UPDATE`.
  *
@@ -1970,8 +2013,8 @@ function take_own_errors(instance, state, capture) {
 		// it has none, as a Vapor one doesn't.
 		const source = /** @type {unknown} */ (proxy);
 		if (source !== instance && source !== instance.proxy) return;
-		// One it held, delivered now (`deliver_held`).
-		if (passing && passing.source === source && Object.is(passing.error, captured_error)) return;
+		// One it holds, routed as it comes (`route_held`).
+		if (routing && routing.source === source && Object.is(routing.error, captured_error)) return;
 		if (!state.shows_content || state.unmounting || instance.isUnmounted) return;
 		const suspense = /** @type {{ suspense?: SuspenseState | null }} */ (instance).suspense;
 		// Also in the branch a `Suspense` (`timeout: -1`) keeps showing while

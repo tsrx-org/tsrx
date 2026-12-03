@@ -4,6 +4,7 @@ import {
 	defineComponent,
 	defineVaporAsyncComponent,
 	defineVaporComponent as makeVaporComponent,
+	getCurrentInstance,
 	h,
 	KeepAlive,
 	onBeforeUnmount,
@@ -1803,9 +1804,9 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		},
 	);
 
-	// The held error goes past the @catch it was in; another error thrown as it
-	// is passed on doesn't.
-	it('passes over a @catch only the held error, not one its passing sets off', async () => {
+	// The hooks on the way see it as it comes, as they did: one armed later
+	// doesn't see it as it goes past the @catch it was in.
+	it('has the hooks on the way see its held error as it comes, not as it goes on', async () => {
 		held_broken.value = false;
 		outer_failed.value = true;
 		relay_armed = false;
@@ -1821,7 +1822,9 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		await flush();
 		finish_sibling(SiblingDone);
 		await settle();
-		expect(container.querySelector('.outer-err')?.textContent).toBe('Error: unrelated');
+		expect(container.querySelector('.outer-err')).toBeNull();
+		expect(container.querySelector('.outer-ok')?.textContent).toBe('ok');
+		expect(relay_armed).toBe(true);
 		expect(handled).toEqual(['Error: held']);
 		held_broken.value = false;
 		relay_armed = false;
@@ -2213,8 +2216,8 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		kept_page.value = true;
 	});
 
-	// As it is put away, also if it comes back before the next check.
-	it('passes its held error on once a KeepAlive puts it away, though it comes back before its Suspense resolves', async () => {
+	// Back before the next check: it never left, as far as the @try can tell.
+	it('shows its held error once its Suspense resolves, if a KeepAlive brings it back before the next check', async () => {
 		held_broken.value = false;
 		kept_page.value = true;
 		page_finish = () => {};
@@ -2231,11 +2234,10 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		await flush();
 		kept_page.value = true;
 		await flush();
-		expect(handled).toEqual(['Error: held']);
 		page_finish(SiblingDone);
 		await settle();
-		expect(container.querySelector('.held-caught')).toBeNull();
-		expect(handled).toEqual(['Error: held']);
+		expect(container.querySelector('.held-caught')?.textContent).toBe('Error: held');
+		expect(handled).toEqual([]);
 		held_broken.value = false;
 		page_finish = null;
 		app.unmount();
@@ -2644,6 +2646,8 @@ describe('tsrx-vue a held @try error, delivered where it went before', () => {
 		await flush();
 		page.value = false;
 		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
 		expect(handled).toEqual(['own']);
 		finish(text('u', 'loaded'));
 		await flush();
@@ -2808,6 +2812,295 @@ describe('tsrx-vue a held @try error, delivered where it went before', () => {
 		await flush();
 		expect(seen).toEqual(['watcher callback']);
 		expect(handled).toEqual(['watch failure']);
+		app.unmount();
+	});
+	// The hooks see each held error as it comes, so what they set off comes
+	// before it, also before the second one.
+	it('gives the @try that takes two held errors the latest, after one a hook set off', async () => {
+		const message = ref('');
+		const shown = ref(true);
+		const ping = ref(0);
+		let armed = true;
+		let finish: (value: unknown) => void = () => {};
+		const Load = vapor.defineVaporComponent(() => new Promise((resolve) => (finish = resolve)));
+		const Watcher = defineComponent({
+			setup() {
+				watch(
+					ping,
+					() => {
+						throw new Error('nested');
+					},
+					{ flush: 'sync' },
+				);
+				return () => h('u', 'watcher');
+			},
+		});
+		const Relay = defineComponent({
+			setup() {
+				onErrorCaptured((error) => {
+					if (armed && (error as Error).message === 'A') {
+						armed = false;
+						ping.value++;
+					}
+				});
+				return () =>
+					shown.value
+						? boundary(() => {
+								watch(
+									message,
+									() => {
+										if (message.value) throw new Error(message.value);
+									},
+									{ flush: 'sync' },
+								);
+								return text('p', 'body');
+							}, caught('inner'))
+						: null;
+			},
+		});
+		const Root = {
+			setup: () => () =>
+				h(Suspense, null, {
+					default: () =>
+						boundary(
+							() => [
+								vapor.createComponent(Load),
+								vapor.createComponent(Watcher),
+								vapor.createComponent(Relay),
+							],
+							caught('outer'),
+							true,
+						),
+					fallback: () => h('i', 'loading'),
+				}),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		message.value = 'A';
+		await flush();
+		message.value = 'B';
+		await flush();
+		shown.value = false;
+		await flush();
+		finish(text('u', 'ready'));
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		expect(html()).toBe('<b>outer B</b>');
+		expect(handled).toEqual([]);
+		app.unmount();
+	});
+
+	// A reset came after the first: it goes on then; the @try shows the second.
+	it('passes on an error it held before it reset, and shows the one it held after', async () => {
+		const message = ref('');
+		let seed = true;
+		let retry: () => void = () => {};
+		let finish: () => void = () => {};
+		const Wait = defineComponent({
+			async setup() {
+				await new Promise<void>((resolve) => (finish = resolve));
+				return () => h('u', 'ready');
+			},
+		});
+		const Root = {
+			setup: () => () =>
+				pending(
+					boundary(
+						() => {
+							if (seed) throw new Error('seed');
+							watch(
+								message,
+								() => {
+									if (message.value) throw new Error(message.value);
+								},
+								{ flush: 'sync' },
+							);
+							return text('p', 'body');
+						},
+						(error: unknown, reset?: () => void) => {
+							retry = reset!;
+							return caught('inner')(error);
+						},
+					),
+					Wait,
+				),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		seed = false;
+		retry();
+		await flush();
+		message.value = 'E1';
+		await flush();
+		message.value = '';
+		retry();
+		await flush();
+		expect(handled).toEqual(['E1']);
+		message.value = 'E2';
+		await flush();
+		finish();
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		await flush();
+		expect(html()).toBe('<section><u>ready</u><b>inner E2</b></section>');
+		expect(handled).toEqual(['E1']);
+		app.unmount();
+	});
+
+	it('routes its held error past a @try that a hook on the way unmounts, as it comes', async () => {
+		const broken = ref(false);
+		const shown = ref(true);
+		let app: ReturnType<typeof createApp> | null = null;
+		const Relay = defineComponent({
+			setup() {
+				onErrorCaptured(() => {
+					app?.unmount();
+				});
+				return () =>
+					pending(shown.value ? boundary(own(broken, new Error('held')), caught('inner')) : null);
+			},
+		});
+		const Root = {
+			setup: () => () => boundary(() => vapor.createComponent(Relay), caught('outer')),
+		};
+		const mounted = mount(Root);
+		app = mounted.app;
+		await flush();
+		broken.value = true;
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		expect(mounted.handled).toEqual(['held']);
+	});
+
+	it('keeps its held error stopped by a hook that stopped it as it came', async () => {
+		const broken = ref(false);
+		const shown = ref(true);
+		const Relay = defineComponent({
+			setup() {
+				onErrorCaptured(() => {
+					if (shown.value) return false;
+				});
+				return () =>
+					pending(shown.value ? boundary(own(broken, new Error('held')), caught('inner')) : null);
+			},
+		});
+		const Root = {
+			setup: () => () => boundary(() => vapor.createComponent(Relay), caught('outer')),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		broken.value = true;
+		await flush();
+		shown.value = false;
+		await flush();
+		await flush();
+		expect(html()).toBe('<i>loading</i>');
+		expect(handled).toEqual([]);
+		app.unmount();
+	});
+
+	it('delivers every held error, though the app handler throws for one', async () => {
+		const a = ref(false);
+		const b = ref(false);
+		const shown = ref(true);
+		const seen: string[] = [];
+		const thrown: unknown[] = [];
+		const Root = {
+			setup: () => () =>
+				pending(
+					shown.value
+						? boundary(() => {
+								watch(
+									a,
+									() => {
+										throw new Error('A');
+									},
+									{ flush: 'sync' },
+								);
+								watch(
+									b,
+									() => {
+										throw new Error('B');
+									},
+									{ flush: 'sync' },
+								);
+								return text('p', 'body');
+							}, caught('inner'))
+						: null,
+				),
+		};
+		const { app } = mount(Root);
+		app.config.errorHandler = (error) => {
+			seen.push((error as Error).message);
+			if ((error as Error).message === 'A') throw new Error('handler failed');
+		};
+		const listener = (event: ErrorEvent) => {
+			thrown.push(event.error);
+			event.preventDefault();
+		};
+		const on_uncaught = (error: unknown) => thrown.push(error);
+		window.addEventListener('error', listener);
+		process.on('uncaughtException', on_uncaught);
+		try {
+			await flush();
+			// On main, the handler's error escapes from where each error comes.
+			for (const flag of [a, b]) {
+				try {
+					flag.value = true;
+				} catch (error) {
+					thrown.push(error);
+				}
+				await flush();
+			}
+			shown.value = false;
+			await flush();
+			await flush();
+		} finally {
+			window.removeEventListener('error', listener);
+			process.off('uncaughtException', on_uncaught);
+		}
+		expect(seen).toEqual(['A', 'B']);
+		app.unmount();
+	});
+
+	// A Suspense that stays pending keeps nothing of a @try that went away.
+	it('keeps nothing on the KeepAlive or the Suspense of a @try that went away', async () => {
+		const broken = ref(false);
+		const shown = ref(false);
+		let page: { da?: unknown[] | null } | null = null;
+		let suspense_vnode: { suspense?: { effects: unknown[] } } | null = null;
+		const Page = defineComponent({
+			setup() {
+				page = getCurrentInstance() as never;
+				return () =>
+					(suspense_vnode = pending(
+						shown.value ? boundary(own(broken, new Error('held')), caught('inner')) : null,
+					) as never);
+			},
+		});
+		const Root = { setup: () => () => h(KeepAlive, null, { default: () => h(Page) }) };
+		const { app } = mount(Root);
+		await flush();
+		const lengths: number[][] = [];
+		for (let i = 0; i < 3; i++) {
+			broken.value = false;
+			shown.value = true;
+			await flush();
+			broken.value = true;
+			await flush();
+			shown.value = false;
+			await flush();
+			await new Promise((resolve) => setTimeout(resolve, 70));
+			await flush();
+			lengths.push([page!.da?.length ?? 0, suspense_vnode!.suspense!.effects.length]);
+		}
+		expect(lengths).toEqual([
+			[0, 0],
+			[0, 0],
+			[0, 0],
+		]);
 		app.unmount();
 	});
 });
