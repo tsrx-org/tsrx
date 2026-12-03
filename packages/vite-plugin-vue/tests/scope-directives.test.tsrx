@@ -135,6 +135,32 @@ function BindingBranch() @{
 	</div>
 }
 
+// A component declared in the branch keeps its own directive. The branch's
+// own `v-paint` then resolves in the scope, as before: one binding would
+// reach both.
+const childPaint = (el: HTMLElement) => {
+	el.textContent = 'child';
+};
+
+function OwnerBranch() @{
+	<div class="scope-directive-owner">
+		@if (on.value) {
+			const label = 'owner';
+			function Child() @{
+				<u v-paint />
+			}
+			Object.assign(Child, { directives: { paint: childPaint } });
+			<section title={label}>
+				<i v-paint={label} />
+				<Child />
+			</section>
+		}
+		{'tail'}
+	</div>
+}
+
+Object.assign(OwnerBranch, { directives: { paint } });
+
 let container: HTMLElement;
 
 beforeEach(() => {
@@ -237,6 +263,16 @@ describe('tsrx-vue a branch rendered through TsrxScope', () => {
 		await nextTick();
 		expect(container.querySelector('.scope-directive-binding i')?.textContent).toBe('binding');
 		expect(warnings).toEqual([]);
+		expect(errors).toEqual([]);
+		app.unmount();
+	});
+
+	it('leaves a component declared in the branch its own directive', async () => {
+		const app = createVaporApp(OwnerBranch);
+		const { errors } = track(app);
+		app.mount(container);
+		await nextTick();
+		expect(container.querySelector('.scope-directive-owner u')?.textContent).toBe('child');
 		expect(errors).toEqual([]);
 		app.unmount();
 	});
