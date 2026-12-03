@@ -7421,7 +7421,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		);
 
 		// vue-jsx-vapor renders each element's expression children and text in
-		// one `setNodes` effect. Each branch renders once per mount in a scope,
+		// one `setNodes` call. Each branch renders once per mount in a scope,
 		// so the `@if` takes `v-if` / `v-else-if` / `v-else`, and then each
 		// expression child, and each other choice, is rendered on its own.
 		expect(flat(code)).toContain(
@@ -7450,8 +7450,14 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 
 	it('keeps the shared lowering for a fragment branch that a scope would render differently', () => {
 		const { code } = compile(
-			`import { inject } from 'vue';
+			`import { inject, provide as share } from 'vue';
+			import * as Vue from 'vue';
 			const Local = 'Local';
+			const name = 'Named';
+			const Named = props_tag() ? name : Local;
+			function props_tag() {
+				return true;
+			}
 			export function App(props: { on: boolean; name: string }) @{
 				const fieldName = 'field';
 				<>
@@ -7505,6 +7511,27 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 					</div>
 					<div>
 						@if (props.on) {
+							share('key', 'branch');
+							const value = Vue.inject('other');
+							<>
+								<b>{String(value)}</b>
+								<i />
+							</>
+						}
+						{props.name}
+					</div>
+					<div>
+						@if (props.on) {
+							<>
+								<i ref={(...args: unknown[]) => void args} />
+								<b ref={function (el: unknown) { void arguments; void el; }} />
+								<Named />
+							</>
+						}
+						{props.name}
+					</div>
+					<div>
+						@if (props.on) {
 							<>
 								<b>{'beside a boundary'}</b>
 								<i />
@@ -7552,10 +7579,10 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 
 		// vue-jsx-vapor renders a fragment's own expression child with
 		// `createNodes`, which doesn't take the server's nodes; a `ref` that may
-		// be a string, a callback ref's second argument (the instance's refs),
-		// a component tag that holds a string, a custom directive and a
-		// `<slot>` resolve against the component rendering them, and so do
-		// `inject` and `provide`. When one branch can't take `v-if`, the other
+		// be a string, a callback ref that may read its second argument (the
+		// instance's refs), a component tag that may hold a string, a custom
+		// directive and a `<slot>` resolve against the component rendering
+		// them, and so do `inject` and `provide`, under any local name. When one branch can't take `v-if`, the other
 		// stays in the choice too. Alone, or beside an element or a `@try`'s
 		// boundary, the `@if` is a `createIf` of its own, which already keeps
 		// its branch.
@@ -7564,9 +7591,9 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 
 	it('keeps the shared lowering for a fragment branch in a module that hooks onErrorCaptured', () => {
 		const { code } = compile(
-			`import { onErrorCaptured } from 'vue';
+			`import * as Vue from 'vue';
 			export function App(props: { on: boolean; name: string }) @{
-				onErrorCaptured(() => false);
+				Vue['onErrorCaptured'](() => false);
 				<div>
 					@if (props.on) {
 						<>

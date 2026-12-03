@@ -80,18 +80,22 @@ function Header() @{
 }
 
 // A string ref keeps the branch unscoped, registered with its component.
+// The `<div>` has no element child, so without the `ref` the branch would
+// scope.
 function RefHost() @{
 	const field = useTemplateRef<HTMLElement>('field');
-	<div>
-		@if (user.value.online) {
-			<>
-				<BranchCounter label="on" />
-				<i ref="field">{'x'}</i>
-			</>
-		}
-		{user.value.name}
+	<>
+		<div>
+			@if (user.value.online) {
+				<>
+					<BranchCounter label="on" />
+					<i ref="field">{'x'}</i>
+				</>
+			}
+			{user.value.name}
+		</div>
 		<b class="seen">{field.value ? 'set:' + field.value.tagName : 'missing'}</b>
-	</div>
+	</>
 }
 
 const state = ref<State>({ on: true, away: false, name: 'Ann' });

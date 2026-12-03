@@ -3604,14 +3604,15 @@ function beside_expression_child(children, index) {
 
 /**
  * Whether vue-jsx-vapor renders the expression children of an element with
- * `children` in one `setNodes` effect: it does when no child is an element
- * as main lowers them (`has_element_child`) and one is an expression other
- * than a choice (an `@if`, an authored ternary). Text joins that effect too.
- * A choice there is evaluated in the effect, so it renders its branch again,
- * components and all, whenever anything the effect reads changes, and the
- * server's markup for the run doesn't hydrate (#1402). Children of only
- * choices and text each get a `createIf` of their own, and so does every
- * choice once one child is an element.
+ * `children` in one `setNodes` call: it does when no child is an element as
+ * main lowers them (`has_element_child`) and one is an expression other than
+ * a choice (an `@if`, an authored ternary). Text joins that call too. A
+ * choice there is a plain value, evaluated in an effect of its own, so it
+ * renders its branch again, components and all, whenever anything its
+ * condition reads changes, even while the condition holds, and the server's
+ * markup for the call doesn't hydrate (#1402). Children of only choices and
+ * text each get a `createIf` of their own, and so does every choice once one
+ * child is an element.
  *
  * @param {ESTreeJSX.JSXElement['children']} children
  * @param {TransformContext} transform_context
@@ -3631,7 +3632,7 @@ function merges_expression_children(children, transform_context) {
 /**
  * The branches of a host element's `@if` that `render_element_ifs_as_directives`
  * scopes. Where the element's expression children render in one `setNodes`
- * effect (`merges`), a branch that renders several nodes or text scopes
+ * call (`merges`), a branch that renders several nodes or text scopes
  * (`fragment_branch_content`) if every branch of the `@if` then takes `v-if`:
  * the `@if` renders as `v-if` / `v-else-if` / `v-else` elements, and with an
  * element child the element's other choices become `createIf`s too. A
@@ -3849,7 +3850,10 @@ function fragment_branch_content(node, dynamic_tags) {
 const INJECTION_CALLS = new Set(['inject', 'provide', 'hasInjectionContext']);
 
 /**
- * Whether `node` calls `inject`, `provide` or `hasInjectionContext`, by name.
+ * Whether `node` calls `inject`, `provide` or `hasInjectionContext`, by name
+ * or through a binding that imports or takes it from Vue under another name
+ * (`owner_function_name`). A function of the module's own that calls one
+ * (a composable) isn't seen, as for `TsrxScope`.
  * In a scope, `inject` would also see what the component rendering the
  * branch provides itself, which Vue skips for that component's own calls,
  * and `provide` would reach only the branch; on the server, where the branch
@@ -3859,11 +3863,21 @@ const INJECTION_CALLS = new Set(['inject', 'provide', 'hasInjectionContext']);
  * @returns {boolean}
  */
 function calls_injection(node) {
+	/** @param {string} name */
+	const is_injection = (name) => INJECTION_CALLS.has(name);
 	let found = false;
 	walk(node, null, {
 		CallExpression(call, { next }) {
 			const name = callee_name(/** @type {AST.CallExpression} */ (call).callee);
-			if (name && INJECTION_CALLS.has(name)) {
+			if (name && is_injection(name)) {
+				found = true;
+				return;
+			}
+			next();
+		},
+		Identifier(identifier, { next }) {
+			const binding = resolve_reference(/** @type {AST.Identifier} */ (identifier));
+			if (binding && owner_function_name(binding, is_injection)) {
 				found = true;
 				return;
 			}
@@ -3938,22 +3952,30 @@ function resolves_in_owner(node) {
 
 /**
  * Whether a component tag's name may hold a string: a binding of that name,
- * in any scope of the module, starts as a string or a template literal. The
- * scope analysis doesn't record a tag as a reference, so this goes by name.
+ * in any scope of the module, starts as one (`string_valued`). The scope
+ * analysis doesn't record a tag as a reference, so this goes by name.
  *
  * @param {ESTreeJSX.JSXIdentifier} name
  * @returns {boolean}
  */
 function holds_string(name) {
-	if (!owner_resolver || !/^[A-Z]/.test(name.name)) return false;
+	return /^[A-Z]/.test(name.name) && named_string(name.name, new Set());
+}
+
+/**
+ * Whether a binding named `name`, in any scope of the module, starts as a
+ * string (`string_valued`).
+ *
+ * @param {string} name
+ * @param {Set<string>} seen names already followed, against cycles
+ * @returns {boolean}
+ */
+function named_string(name, seen) {
+	if (!owner_resolver || seen.has(name)) return false;
+	seen.add(name);
 	for (const scope of owner_resolver.analysis.scopes.values()) {
-		const binding = scope.declarations.get(name.name);
-		const initial =
-			binding?.initial && unwrap_expression(/** @type {AST.Node} */ (binding.initial));
-		if (
-			initial?.type === 'TemplateLiteral' ||
-			(initial?.type === 'Literal' && typeof initial.value === 'string')
-		) {
+		const binding = scope.declarations.get(name);
+		if (binding?.initial && string_valued(/** @type {AST.Node} */ (binding.initial), seen)) {
 			return true;
 		}
 	}
@@ -3961,8 +3983,62 @@ function holds_string(name) {
 }
 
 /**
- * Whether a `ref` attribute's value is a function of at most one parameter,
- * or a `const` holding a ref object (`REF_FACTORIES`).
+ * Whether `node` may evaluate to a string: a string or template literal, a
+ * concatenation, `String(…)`, a choice or a logical expression with such a
+ * side, or a name whose binding starts as one.
+ *
+ * @param {AST.Node} node
+ * @param {Set<string>} seen
+ * @returns {boolean}
+ */
+function string_valued(node, seen) {
+	const value = unwrap_expression(node);
+	switch (value.type) {
+		case 'Literal':
+			return typeof value.value === 'string';
+		case 'TemplateLiteral':
+			return true;
+		case 'BinaryExpression':
+			return value.operator === '+';
+		case 'CallExpression':
+			return callee_name(/** @type {AST.Expression} */ (value.callee)) === 'String';
+		case 'ConditionalExpression':
+			return string_valued(value.consequent, seen) || string_valued(value.alternate, seen);
+		case 'LogicalExpression':
+			return string_valued(value.left, seen) || string_valued(value.right, seen);
+		case 'Identifier':
+			return named_string(value.name, seen);
+		default:
+			return false;
+	}
+}
+
+/**
+ * Whether `body` reads `arguments` outside a nested non-arrow function.
+ *
+ * @param {AST.Node} body
+ * @returns {boolean}
+ */
+function reads_arguments(body) {
+	let found = false;
+	walk(body, null, {
+		FunctionDeclaration() {},
+		FunctionExpression() {},
+		Identifier(identifier, { next }) {
+			if (/** @type {AST.Identifier} */ (identifier).name === 'arguments') {
+				found = true;
+				return;
+			}
+			next();
+		},
+	});
+	return found;
+}
+
+/**
+ * Whether a `ref` attribute's value is a function that reads only its first
+ * argument (at most one parameter, no rest parameter, no `arguments`), or a
+ * `const` holding a ref object (`REF_FACTORIES`).
  *
  * @param {AST.Node} attribute
  * @returns {boolean}
@@ -3974,7 +4050,11 @@ function is_ref_object(attribute) {
 	}
 	const expression = unwrap_expression(/** @type {AST.Node} */ (value.expression));
 	if (expression.type === 'ArrowFunctionExpression' || expression.type === 'FunctionExpression') {
-		return expression.params.length < 2;
+		return (
+			expression.params.length < 2 &&
+			!expression.params.some((param) => param.type === 'RestElement') &&
+			(expression.type === 'ArrowFunctionExpression' || !reads_arguments(expression.body))
+		);
 	}
 	if (expression.type !== 'Identifier') return false;
 	const binding = resolve_reference(/** @type {AST.Identifier} */ (expression));
@@ -4322,14 +4402,16 @@ function owner_import(binding) {
  * The name of the owner function of Vue's that `binding` is: an owner
  * import, or a `const` taken out of a namespace import by its name
  * (`const { useAttrs } = Vue`, `const read = Vue.useAttrs`); `null` for
- * anything else.
+ * anything else. `is_name` picks the names that count.
  *
  * @param {Binding} binding
+ * @param {(name: string) => boolean} [is_name]
  * @returns {string | null}
  */
-function owner_function_name(binding) {
+function owner_function_name(binding, is_name = is_owner_name) {
 	if (binding.declaration_kind === 'import') {
-		return import_kind(binding) === 'owner' ? owner_import(binding) : null;
+		const name = owner_import(binding);
+		return name !== null && name !== '*' && is_name(name) ? name : null;
 	}
 	if (binding.declaration_kind !== 'const') return null;
 	const path = binding.references.find(({ node }) => node === binding.node)?.path ?? [];
@@ -4353,7 +4435,7 @@ function owner_function_name(binding) {
 		const init = unwrap_expression(property.init);
 		if (init.type === 'MemberExpression' && is_namespace(init.object)) name = member_name(init);
 	}
-	return name !== null && is_owner_name(name) ? name : null;
+	return name !== null && is_name(name) ? name : null;
 }
 
 /**
@@ -4881,7 +4963,7 @@ function scope_element(content, source, transform_context, fragment = false) {
  *
  * A branch with setup statements is one element once it renders through
  * `TsrxScope`; where the element's expression children render in one
- * `setNodes` effect, so is a branch of several nodes, of text, or a dynamic
+ * `setNodes` call, so is a branch of several nodes, of text, or a dynamic
  * tag, through `TsrxFragmentScope` (`scope_element_if`).
  *
  * @param {AST.Program} program
@@ -4966,21 +5048,30 @@ function render_element_ifs_as_directives(program, transform_context) {
 }
 
 /**
- * Whether the module names `onErrorCaptured` or an `errorCaptured` option.
+ * Whether the module names `onErrorCaptured` or an `errorCaptured` option,
+ * as an identifier or a string (`Vue['onErrorCaptured']`).
  *
  * @param {AST.Program} program
  * @returns {boolean}
  */
 function hooks_error_capture(program) {
+	const names = new Set(['onErrorCaptured', 'errorCaptured']);
 	let found = false;
 	walk(/** @type {AST.Node} */ (program), null, {
 		Identifier(identifier, { next }) {
-			const name = /** @type {AST.Identifier} */ (identifier).name;
-			if (name === 'onErrorCaptured' || name === 'errorCaptured') {
+			if (names.has(/** @type {AST.Identifier} */ (identifier).name)) {
 				found = true;
 				return;
 			}
 			next();
+		},
+		Literal(literal) {
+			if (names.has(String(/** @type {AST.Literal} */ (literal).value))) found = true;
+		},
+		TemplateElement(element) {
+			if (names.has(String(/** @type {AST.TemplateElement} */ (element).value.cooked))) {
+				found = true;
+			}
 		},
 	});
 	return found;

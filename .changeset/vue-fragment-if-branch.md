@@ -2,9 +2,9 @@
 '@tsrx/vue': patch
 ---
 
-On the Vue target, an element's `@if` branch that renders several nodes (`<><Counter /><b /></>`), static text (`<>offline</>`), or either of them after setup statements, now renders through `TsrxFragmentScope` when the element has no element child and has an expression child such as `{user.name}`. In such an element, vue-jsx-vapor renders the `@if` and the expression child, with any text or other choices between them, in one effect.
+On the Vue target, an element's `@if` branch that renders several nodes (`<><Counter /><b /></>`), static text (`<>offline</>`), or either of them after setup statements, now renders through `TsrxFragmentScope` when the element has no element child and has an expression child such as `{user.name}`. In such an element, vue-jsx-vapor renders the `@if` and the expression child, with any text or other choices between them, in one `setNodes` call, which evaluates the `@if` as a plain value.
 
-When every branch of the `@if` renders that way or is one element, the `@if` renders as `v-if` / `v-else-if` / `v-else` elements. The branch then stays mounted while its condition holds, where it used to render again, components and all, whenever what that effect read changed (#1402). Server-rendered markup now hydrates in every state, where it used to report `No current hydration node was found` and stop updating. The server markup is the same, except that a branch with setup statements, and a later branch of an `@else if` chain, lose one pair of fragment markers. A dynamic tag branch (`<{tag}>`) with setup statements, right beside an expression child, now scopes too.
+When every branch of the `@if` renders that way or is one element, the `@if` renders as `v-if` / `v-else-if` / `v-else` elements. The branch then stays mounted while its condition holds, where it used to render again, components and all, whenever anything its condition read changed, even while the condition held (#1402). Server-rendered markup now hydrates in every state, where it used to report `No current hydration node was found` and stop updating. The server markup is the same, except that a branch with setup statements, and a later branch of an `@else if` chain, lose one pair of fragment markers. A dynamic tag branch (`<{tag}>`) with setup statements, right beside an expression child, now scopes too.
 
 Not fixed:
 
