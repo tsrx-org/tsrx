@@ -60,6 +60,30 @@ export function App() @{
 	</div>
 }`,
 
+	'fragment.tsrx': `function boom(): string {
+	throw new Error('fragment');
+}
+export function App() @{
+	<div>
+		@try {
+			<>
+				<p>{'a'}</p>
+				<p>{'b'}</p>
+			</>
+		} @catch (e) {
+			<b>{String(e)}</b>
+		}
+		@try {
+			<>
+				<p>{boom()}</p>
+				<p>{'b'}</p>
+			</>
+		} @catch (e) {
+			<b>{String(e)}</b>
+		}
+	</div>
+}`,
+
 	'pending.tsrx': `export function App() @{
 	<div>
 		@try {
@@ -236,6 +260,15 @@ describe.each(/** @type {const} */ (['node', 'bundler']))(
 		it('renders the @catch of the @try nearest the throw', async () => {
 			expect(await render(build, 'nested.tsrx')).toEqual({
 				html: '<div><section><b>inner Error: inner</b></section></div>',
+				handled: [],
+			});
+		});
+
+		// A fragment body renders through `TsrxFragmentErrorBoundary`, between
+		// the markers the client claims as it hydrates, and so does its @catch.
+		it('renders a fragment body between fragment markers, or the @catch', async () => {
+			expect(await render(build, 'fragment.tsrx')).toEqual({
+				html: '<div><!--[--><p>a</p><p>b</p><!--]--><!--[--><b>Error: fragment</b><!--]--></div>',
 				handled: [],
 			});
 		});

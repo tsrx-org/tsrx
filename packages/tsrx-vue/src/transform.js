@@ -269,6 +269,7 @@ const vue_platform = {
 			if (!ctx.typeOnly) {
 				read_catch_helper_children(program, ctx);
 				render_element_switches_as_directives(program, ctx);
+				mark_fragment_boundaries(program, ctx);
 			}
 			inject_vue_imports(program, ctx);
 		},
@@ -301,6 +302,20 @@ export function transform(ast, source, filename, options, analysis) {
 
 /** Local name for the `TsrxPendingBody` that renders a `@pending` body. */
 const PENDING_BODY_INTERNAL_NAME = '__TsrxPendingBody';
+
+/**
+ * Local name for the `TsrxFragmentErrorBoundary` a `@try` whose body is a
+ * fragment renders (`mark_fragment_boundaries`).
+ */
+const FRAGMENT_ERROR_BOUNDARY_INTERNAL_NAME = '__TsrxFragmentErrorBoundary';
+
+/**
+ * The compiles that render a `TsrxFragmentErrorBoundary`, and whether one
+ * still renders a `TsrxErrorBoundary`.
+ *
+ * @type {WeakMap<TransformContext, { plain: boolean }>}
+ */
+const fragment_boundary_contexts = new WeakMap();
 
 /** Local name for the `TsrxScope` a branch with setup statements renders in. */
 const SCOPE_INTERNAL_NAME = '__TsrxScope';
@@ -4267,6 +4282,178 @@ function render_element_ifs_as_directives(program, transform_context) {
 }
 
 /**
+ * Renders each boundary whose body is a fragment as `TsrxFragmentErrorBoundary`,
+ * the same boundary marked `__multiRoot`. The server renders a fragment body
+ * between `<!--[-->` and `<!--]-->`, and Vapor hydrates that range only for a
+ * component marked so: as `TsrxErrorBoundary`, the body's first node met the
+ * range's start, Vue threw reading `nodeType`, and the body stopped updating.
+ * A body that is a component or an element keeps `TsrxErrorBoundary`: the
+ * server renders no range around it, or the component's own (a VDOM
+ * component hydrates its own). Runs after the passes that find the boundary
+ * by name, and only in a module that renders one and binds neither name
+ * itself (`binds_name`), so an authored element of that name stays as
+ * written and an authored binding doesn't take the new one's place.
+ *
+ * @param {AST.Program} program
+ * @param {TransformContext} transform_context
+ * @returns {void}
+ */
+function mark_fragment_boundaries(program, transform_context) {
+	if (
+		!transform_context.needs_error_boundary ||
+		binds_name(/** @type {AST.Node} */ (program), ERROR_BOUNDARY_INTERNAL_NAME) ||
+		binds_name(/** @type {AST.Node} */ (program), FRAGMENT_ERROR_BOUNDARY_INTERNAL_NAME)
+	) {
+		return;
+	}
+	const state = { plain: false, fragment: false };
+	walk(/** @type {AST.Node} */ (program), null, {
+		JSXElement(node, { next }) {
+			const element = /** @type {ESTreeJSX.JSXElement} */ (/** @type {unknown} */ (node));
+			const name = element.openingElement.name;
+			if (name.type === 'JSXIdentifier' && name.name === ERROR_BOUNDARY_INTERNAL_NAME) {
+				if (renders_fragment_content(element)) {
+					name.name = FRAGMENT_ERROR_BOUNDARY_INTERNAL_NAME;
+					if (element.closingElement?.name.type === 'JSXIdentifier') {
+						element.closingElement.name.name = FRAGMENT_ERROR_BOUNDARY_INTERNAL_NAME;
+					}
+					state.fragment = true;
+				} else {
+					state.plain = true;
+				}
+			}
+			next();
+		},
+	});
+	if (state.fragment) fragment_boundary_contexts.set(transform_context, { plain: state.plain });
+}
+
+/**
+ * Whether `node` declares a binding named `name` anywhere: an import, a
+ * declaration, a function's, class's, enum's or namespace's name, a parameter
+ * or a `catch` parameter. The compiler's own import of that name comes later.
+ *
+ * @param {AST.Node} node
+ * @param {string} name
+ * @returns {boolean}
+ */
+function binds_name(node, name) {
+	let found = false;
+	/** @param {AST.Pattern | null | undefined} pattern */
+	const check = (pattern) => {
+		if (pattern && get_pattern_names([pattern]).has(name)) found = true;
+	};
+	walk(node, null, {
+		ImportSpecifier(node) {
+			if (node.local.name === name) found = true;
+		},
+		ImportDefaultSpecifier(node) {
+			if (node.local.name === name) found = true;
+		},
+		ImportNamespaceSpecifier(node) {
+			if (node.local.name === name) found = true;
+		},
+		VariableDeclarator(node, { next }) {
+			check(/** @type {AST.Pattern} */ (node.id));
+			next();
+		},
+		FunctionDeclaration(node, { next }) {
+			if (node.id?.name === name) found = true;
+			for (const param of node.params) check(/** @type {AST.Pattern} */ (param));
+			next();
+		},
+		FunctionExpression(node, { next }) {
+			if (node.id?.name === name) found = true;
+			for (const param of node.params) check(/** @type {AST.Pattern} */ (param));
+			next();
+		},
+		ArrowFunctionExpression(node, { next }) {
+			for (const param of node.params) check(/** @type {AST.Pattern} */ (param));
+			next();
+		},
+		ClassDeclaration(node, { next }) {
+			if (node.id?.name === name) found = true;
+			next();
+		},
+		ClassExpression(node, { next }) {
+			if (node.id?.name === name) found = true;
+			next();
+		},
+		TSEnumDeclaration(node, { next }) {
+			if (node.id.name === name) found = true;
+			next();
+		},
+		TSModuleDeclaration(node, { next }) {
+			if (node.id.type === 'Identifier' && node.id.name === name) found = true;
+			next();
+		},
+		TSImportEqualsDeclaration(node, { next }) {
+			if (node.id.name === name) found = true;
+			next();
+		},
+		CatchClause(node, { next }) {
+			check(/** @type {AST.Pattern | null} */ (node.param));
+			next();
+		},
+	});
+	return found;
+}
+
+/**
+ * Whether a boundary's `content` returns a fragment: `() => <>…</>`, or the
+ * shared lowering's `() => (() => { …; return <>…</>; })()`, or a body
+ * whose `@switch`es lowered, `() => { …; return <>…</>; }`.
+ *
+ * @param {ESTreeJSX.JSXElement} element
+ * @returns {boolean}
+ */
+function renders_fragment_content(element) {
+	const attribute = element.openingElement.attributes.find(
+		(attribute) =>
+			attribute.type === 'JSXAttribute' &&
+			attribute.name.type === 'JSXIdentifier' &&
+			attribute.name.name === 'content',
+	);
+	const value =
+		attribute?.type === 'JSXAttribute' && attribute.value?.type === 'JSXExpressionContainer'
+			? /** @type {AST.Expression} */ (attribute.value.expression)
+			: null;
+	if (value?.type !== 'ArrowFunctionExpression' || value.params.length) return false;
+	return returns_fragment(/** @type {AST.Expression | AST.BlockStatement} */ (value.body));
+}
+
+/**
+ * @param {AST.Expression | AST.BlockStatement} body
+ * @returns {boolean}
+ */
+function returns_fragment(body) {
+	if (body.type === 'BlockStatement') {
+		const last = body.body.at(-1);
+		return last?.type === 'ReturnStatement' && !!last.argument && returns_fragment(last.argument);
+	}
+	if (
+		body.type === 'ParenthesizedExpression' ||
+		body.type === 'TSAsExpression' ||
+		body.type === 'TSSatisfiesExpression' ||
+		body.type === 'TSNonNullExpression'
+	) {
+		return returns_fragment(
+			/** @type {{ expression: AST.Expression }} */ (/** @type {unknown} */ (body)).expression,
+		);
+	}
+	if (
+		body.type === 'CallExpression' &&
+		body.arguments.length === 0 &&
+		body.callee.type === 'ArrowFunctionExpression' &&
+		body.callee.params.length === 0 &&
+		!body.callee.async
+	) {
+		return returns_fragment(/** @type {AST.Expression | AST.BlockStatement} */ (body.callee.body));
+	}
+	return /** @type {{ type: string }} */ (body).type === 'JSXFragment';
+}
+
+/**
  * Puts the boundary a `@try` renders among an element's or fragment's
  * children as a child element, where the shared lowering puts it in an
  * expression container (`{<__TsrxErrorBoundary … />}`). vue-jsx-vapor renders
@@ -6904,12 +7091,25 @@ function inject_vue_imports(program, transform_context) {
 		}
 	}
 
-	if (transform_context.needs_error_boundary) {
+	const fragment_boundaries = fragment_boundary_contexts.get(transform_context);
+	if (
+		transform_context.needs_error_boundary &&
+		(!fragment_boundaries || fragment_boundaries.plain)
+	) {
 		ensure_named_import(
 			program,
 			transform_context.platform.imports.errorBoundary,
 			'TsrxErrorBoundary',
 			ERROR_BOUNDARY_INTERNAL_NAME,
+		);
+	}
+
+	if (fragment_boundaries) {
+		ensure_named_import(
+			program,
+			transform_context.platform.imports.errorBoundary,
+			'TsrxFragmentErrorBoundary',
+			FRAGMENT_ERROR_BOUNDARY_INTERNAL_NAME,
 		);
 	}
 

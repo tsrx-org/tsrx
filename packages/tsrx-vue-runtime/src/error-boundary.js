@@ -994,6 +994,37 @@ function define_vapor_flag(component) {
 define_vapor_flag(TsrxErrorBoundary);
 
 /**
+ * `TsrxErrorBoundary` for a `@try` body that is a fragment. Vue's server
+ * renderer puts a fragment's nodes between `<!--[-->` and `<!--]-->`, and
+ * Vapor hydrates a component's range only when the component is marked
+ * `__multiRoot`, as Vue's SFC compiler marks one whose template has several
+ * roots. Unmarked, the body's first node met the range's start: Vue threw
+ * (reading `nodeType`), and the body stopped updating. Only a fragment body
+ * takes it, so the range it claims is the body's own; a body that is a VDOM
+ * component hydrates its own range. On the server, a `@catch` it renders
+ * instead gets a range of its own too, so the client claims that one, not
+ * one the `@catch` body's own root renders, such as a VDOM component's.
+ *
+ * @param {TsrxErrorBoundaryProps} props
+ * @param {unknown} [ctx]
+ * @returns {unknown}
+ */
+export function TsrxFragmentErrorBoundary(props, ctx) {
+	if (renders_on_server()) {
+		try {
+			return props.content();
+		} catch (error) {
+			return [props.fallback(error, () => {})];
+		}
+	}
+	return TsrxErrorBoundary(props, ctx);
+}
+
+TsrxFragmentErrorBoundary.props = TsrxErrorBoundary.props;
+TsrxFragmentErrorBoundary.__multiRoot = true;
+define_vapor_flag(TsrxFragmentErrorBoundary);
+
+/**
  * Whether the boundary renders on the server. Vue's server renderer provides
  * an SSR context to the app it renders (`useSSRContext`). Vue's Node build
  * has no Vapor renderer at all; its bundler build, which a server resolves
@@ -1019,6 +1050,8 @@ TsrxErrorBoundary.__setup = function setup(_props, ctx) {
 		initialize_boundary_state(instance);
 	}
 };
+
+TsrxFragmentErrorBoundary.__setup = TsrxErrorBoundary.__setup;
 
 /**
  * Renders the boundary on the server (`renders_on_server`): vue-jsx-vapor

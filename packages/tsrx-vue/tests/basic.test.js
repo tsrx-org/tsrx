@@ -3016,6 +3016,112 @@ export function Card(${params}: any) @{
 		expect(code).not.toContain('{<__TsrxErrorBoundary');
 	});
 
+	it('renders a @try whose body is a fragment through TsrxFragmentErrorBoundary', () => {
+		const source = `export function App() @{
+			<div>
+				@try {
+					<>
+						<Child />
+						<p>{'b'}</p>
+					</>
+				} @catch (error) {
+					<p>{'Failed'}</p>
+				}
+				@try {
+					<Child />
+				} @catch (error) {
+					<p>{'Failed'}</p>
+				}
+				@try {
+					const label = 'c';
+					<>
+						<Child />
+						<p>{label}</p>
+					</>
+				} @pending {
+					<i>{'wait'}</i>
+				} @catch (error) {
+					<p>{'Failed'}</p>
+				}
+			</div>
+		}`;
+		const { code, errors } = compile(source, 'App.tsrx');
+
+		expect(errors).toEqual([]);
+		expect(code).toContain('TsrxFragmentErrorBoundary as __TsrxFragmentErrorBoundary');
+		// The first body and the one in the Suspense: a fragment each.
+		expect(code.match(/<__TsrxFragmentErrorBoundary /g)).toHaveLength(2);
+		expect(code).toMatch(/default: \(\) => <__TsrxFragmentErrorBoundary [\s\S]*? sharesCatch \/>/);
+		// The second body, and the boundary around the Suspense.
+		expect(code.match(/<__TsrxErrorBoundary /g)).toHaveLength(2);
+		expect(compile_to_volar_mappings(source, 'App.tsrx').code).not.toContain(
+			'TsrxFragmentErrorBoundary',
+		);
+	});
+
+	it('imports only TsrxFragmentErrorBoundary when every @try body is a fragment', () => {
+		const { code } = compile(
+			`export function App() @{
+				@try {
+					<>
+						<Child />
+						<p>{'b'}</p>
+					</>
+				} @catch (error) {
+					<p>{'Failed'}</p>
+				}
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).toContain(
+			"import { TsrxFragmentErrorBoundary as __TsrxFragmentErrorBoundary } from '@tsrx/vue/error-boundary';",
+		);
+		expect(code).not.toMatch(/\bTsrxErrorBoundary\b/);
+	});
+
+	it.each([
+		[
+			'a parameter',
+			`function custom(__TsrxErrorBoundary: any) {
+				return <__TsrxErrorBoundary content={() => <><b /><i /></>} />;
+			}`,
+		],
+		['a namespace', `namespace Widgets { export namespace __TsrxErrorBoundary {} }`],
+		['a class expression', `const Widget = class __TsrxErrorBoundary {};`],
+		["the fragment boundary's name", `const __TsrxFragmentErrorBoundary = 1;`],
+	])('leaves a module that binds a boundary name in %s as written', (_name, declaration) => {
+		const { code } = compile(
+			`${declaration}
+			export function App() @{
+				@try {
+					<>
+						<p />
+						<u />
+					</>
+				} @catch (e) {
+					<em />
+				}
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('TsrxFragmentErrorBoundary as');
+	});
+
+	it('leaves an authored element of the error boundary name in a module with no @catch', () => {
+		const { code } = compile(
+			`import { Widget as __TsrxErrorBoundary } from './widget';
+			export function App() @{
+				<__TsrxErrorBoundary content={() => <><b /><i /></>} />
+			}`,
+			'App.tsrx',
+		);
+
+		expect(code).not.toContain('TsrxFragmentErrorBoundary');
+		expect(code).toContain('<__TsrxErrorBoundary content=');
+	});
+
 	it('renders a @try with @pending and no @catch inside element children as a child element', () => {
 		const { code } = compile(
 			`function App() @{
