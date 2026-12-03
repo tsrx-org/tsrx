@@ -68,6 +68,9 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * @property {number} waits counts the swaps that waited: only the latest one
  * still applies, as the latest error would have shown
  * @property {unknown} rendered the blocks the boundary renders into
+ * @property {{ at: number, ticket: number, take: () => void } | null} held
+ * the latest error the boundary holds until its `Suspense` stops waiting
+ * (`capture_when_settled`)
  * @property {() => void} reset
  */
 
@@ -1490,6 +1493,7 @@ function create_boundary_state() {
 		epoch: 0,
 		waits: 0,
 		rendered: undefined,
+		held: null,
 		reset() {
 			state.caught = null;
 			state.epoch++;
@@ -1662,10 +1666,11 @@ function initialize_boundary_state(instance) {
 /**
  * Calls `take` once `suspense` stops waiting, as it resolves or goes back to
  * the branch it shows, unless the boundary `instance` resets, shows another
- * error, takes a later one or goes away first. A `Suspense` runs its
- * `effects` as it resolves; it drops them when a new round replaces the
- * branch it waits for, so the boundary also checks every
- * `ROUND_RECHECK_MS`, as a waiting swap does.
+ * error, or goes away first. A later error replaces the one it holds. A
+ * `Suspense` runs its `effects` as it resolves; it drops them when a new
+ * round replaces the branch it waits for, so the boundary also checks every
+ * `ROUND_RECHECK_MS`, as a waiting swap does. One check waits per boundary,
+ * however many errors come.
  *
  * @param {ComponentInternalInstance} instance
  * @param {BoundaryState} state
@@ -1673,27 +1678,24 @@ function initialize_boundary_state(instance) {
  * @param {() => void} take
  */
 function capture_when_settled(instance, state, suspense, take) {
-	const at = state.epoch;
-	const ticket = ++state.waits;
-	let done = false;
+	const waiting = state.held !== null;
+	state.held = { at: state.epoch, ticket: ++state.waits, take };
+	// The check already waiting takes the latest error.
+	if (waiting) return;
 	/** @param {boolean} poll */
 	const check = (poll) => {
-		if (done) return;
-		if (
-			state.epoch !== at ||
-			state.waits !== ticket ||
-			state.unmounting ||
-			/** @type {{ isUnmounted?: boolean }} */ (instance).isUnmounted
-		) {
-			done = true;
+		const held = state.held;
+		if (!held) return;
+		if (held.at !== state.epoch || held.ticket !== state.waits || is_gone(instance, state)) {
+			state.held = null;
 			return;
 		}
 		if (suspense.pendingBranch && !suspense.isUnmounted) {
 			if (poll) setTimeout(() => check(true), ROUND_RECHECK_MS);
 			return;
 		}
-		done = true;
-		take();
+		state.held = null;
+		held.take();
 	};
 	suspense.effects?.push(() => check(false));
 	setTimeout(() => check(true), ROUND_RECHECK_MS);
@@ -1745,7 +1747,9 @@ function take_own_errors(instance, state, capture) {
 		// a new one loads: a component that appeared there in the new round,
 		// inside an element, is counted too.
 		if (suspense?.pendingBranch && !suspense.isUnmounted) {
-			if (passes_to_twin(instance)) return;
+			// While a boundary renders around it, the error goes on, as before:
+			// the boundary's hook that takes it adds it to that render.
+			if (passes_to_twin(instance) || find_render_frame(instance, null)) return;
 			capture_when_settled(instance, state, suspense, () =>
 				capture(captured_error, instance, info),
 			);

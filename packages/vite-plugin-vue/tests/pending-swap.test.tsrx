@@ -631,6 +631,69 @@ function OuterSuspense() @{
 	/>
 }
 
+const watcher_broken = ref(false);
+
+function throw_at_once() {
+	watch(
+		watcher_broken,
+		(broken) => {
+			if (broken) throw new Error('watcher');
+		},
+		{ immediate: true },
+	);
+}
+
+// A @try inside an authored Suspense whose body's own watcher throws as the
+// body first renders, around a component that never loads.
+function RenderThrowTry() @{
+	const Never = defineVaporAsyncComponent(() => new Promise<any>(() => {}));
+	@try {
+		throw_at_once();
+		<Never />
+	} @catch (err) {
+		<b class="render-caught">{String(err)}</b>
+	}
+}
+
+function RenderThrowApp() @{
+	@try {
+		<Suspense
+			v-slots={{
+				default: () => <RenderThrowTry />,
+				fallback: () => <i class="render-loading">{'loading'}</i>,
+			}}
+		/>
+	} @catch (err) {
+		<b class="render-outer">{String(err)}</b>
+	}
+}
+
+function label_or_throw(value: number): string {
+	if (value >= 8) throw new Error('at ' + value);
+	return String(value);
+}
+
+// As `SiblingExpression`, throwing a different error for each value from 8.
+function SiblingLatest() @{
+	const AsyncSibling = defineVaporAsyncComponent(load_sibling);
+	<div>
+		@try {
+			<section>
+				<AsyncSibling />
+				<div class="inner">
+					@try {
+						<p class="sibling-text">{label_or_throw(sibling_n.value)}</p>
+					} @catch (err) {
+						<b class="inner-caught">{(err as Error).message}</b>
+					}
+				</div>
+			</section>
+		} @pending {
+			<s class="sibling-wait">{'wait'}</s>
+		}
+	</div>
+}
+
 function InnerDone() @{
 	<i class="inner-done">{'inner'}</i>
 }
@@ -672,6 +735,34 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		expect(container.querySelector('.sibling-done')?.textContent).toBe('done');
 		expect(container.querySelector('.inner-caught')?.textContent).toBe('nine');
 		expect(handled).toEqual([]);
+		app.unmount();
+	});
+
+	it('shows the latest of the errors its own inline code threw while the Suspense waited', async () => {
+		sibling_n.value = 1;
+		const { app, handled } = mount_sibling(SiblingLatest);
+		await flush();
+		for (const value of [8, 9, 10]) {
+			sibling_n.value = value;
+			await flush();
+		}
+		finish_sibling(SiblingDone);
+		await settle();
+		expect(container.querySelector('.inner-caught')?.textContent).toBe('at 10');
+		expect(handled).toEqual([]);
+		app.unmount();
+	});
+
+	// The error comes while the @try renders: it shows the @catch then, as
+	// before, rather than waiting for a Suspense that waits for the body.
+	it('shows its @catch at once for its own error while it renders', async () => {
+		watcher_broken.value = true;
+		const { app, handled } = mount_sibling(RenderThrowApp);
+		await settle();
+		expect(container.querySelector('.render-caught')?.textContent).toBe('Error: watcher');
+		expect(container.querySelector('.render-loading')).toBeNull();
+		expect(handled).toEqual([]);
+		watcher_broken.value = false;
 		app.unmount();
 	});
 
