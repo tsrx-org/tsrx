@@ -7526,6 +7526,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 								<i ref={(...args: unknown[]) => void args} />
 								<b ref={function (el: unknown) { void arguments; void el; }} />
 								<Named />
+								<component is={props.name} />
 							</>
 						}
 						{props.name}
@@ -7580,9 +7581,10 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		// vue-jsx-vapor renders a fragment's own expression child with
 		// `createNodes`, which doesn't take the server's nodes; a `ref` that may
 		// be a string, a callback ref that may read its second argument (the
-		// instance's refs), a component tag that may hold a string, a custom
-		// directive and a `<slot>` resolve against the component rendering
-		// them, and so do `inject` and `provide`, under any local name. When one branch can't take `v-if`, the other
+		// instance's refs), a component tag that may hold a string, a
+		// `<component is>`, a custom directive and a `<slot>` resolve against
+		// the component rendering them, and so do `inject` and `provide`,
+		// under any local name. When one branch can't take `v-if`, the other
 		// stays in the choice too. Alone, or beside an element or a `@try`'s
 		// boundary, the `@if` is a `createIf` of its own, which already keeps
 		// its branch.

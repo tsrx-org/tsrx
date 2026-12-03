@@ -3926,8 +3926,8 @@ const REF_FACTORIES = new Set(['ref', 'shallowRef', 'useTemplateRef']);
  * (a second one gets that instance's refs), or as a `const` made by `ref()`,
  * `shallowRef()` or `useTemplateRef()`; a string literal is `reads_owner`'s.
  * So does a component tag that holds a string (`const Local = 'Local';
- * <Local />`): vue-jsx-vapor resolves it by name with
- * `resolveDynamicComponent`, in the component's own `components` too.
+ * <Local />`), and a `<component is>`: vue-jsx-vapor resolves those by name
+ * with `resolveDynamicComponent`, in the component's own `components` too.
  * The component tag and the callback's parameters count only with
  * `fragment`, for a branch that `fragment_branch_content` would scope: a
  * dynamic tag branch keeps #1589's rule, which scoped those.
@@ -3942,7 +3942,11 @@ function resolves_in_owner(node, fragment = false) {
 		JSXOpeningElement(opening, { next }) {
 			const name = /** @type {ESTreeJSX.JSXOpeningElement} */ (/** @type {unknown} */ (opening))
 				.name;
-			if (fragment && name.type === 'JSXIdentifier' && holds_string(name)) {
+			if (
+				fragment &&
+				name.type === 'JSXIdentifier' &&
+				(name.name === 'component' || holds_string(name))
+			) {
 				found = true;
 				return;
 			}
