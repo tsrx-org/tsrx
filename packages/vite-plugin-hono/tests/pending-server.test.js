@@ -162,6 +162,40 @@ export function AsyncThrowingPending(props) @{
 	}
 }
 
+export function NestedThrowingPending(props) @{
+	@try {
+		@try {
+			<Suspender promise={props.promise} />
+		} @pending {
+			<p class="inner-pending">{'inner loading'}</p>
+		}
+	} @pending {
+		const label = boom_label();
+		<p class="pending">{label}</p>
+	} @catch (error) {
+		<p class="caught">{(error as Error).message}</p>
+	}
+}
+
+function Boom(): never {
+	throw new Error('sibling boom');
+}
+
+export function DroppedPending(props) @{
+	@try {
+		<>
+			@try {
+				<Suspender promise={props.promise} />
+			} @pending {
+				<p class="inner-pending">{'inner loading'}</p>
+			}
+			<Boom />
+		</>
+	} @catch (error) {
+		<p class="caught">{(error as Error).message}</p>
+	}
+}
+
 export function ThemedPending(props) @{
 	<Theme.Provider value="dark">
 		@try {
@@ -209,14 +243,15 @@ beforeAll(async () => {
 		path.join(directory, 'Pending.tsrx'),
 	);
 	await writeFile(output_id, transformed.code);
-	const [module, { jsx }, { renderToReadableStream }, { Hono }] = await Promise.all([
-		import(`${pathToFileURL(output_id).href}?test=${Date.now()}`),
-		import('hono/jsx'),
-		import('hono/jsx/streaming'),
-		import('hono'),
-	]);
+	const [module, { ErrorBoundary, jsx, use }, { renderToReadableStream }, { Hono }] =
+		await Promise.all([
+			import(`${pathToFileURL(output_id).href}?test=${Date.now()}`),
+			import('hono/jsx'),
+			import('hono/jsx/streaming'),
+			import('hono'),
+		]);
 	mod = module;
-	hono = { jsx, renderToReadableStream, Hono };
+	hono = { ErrorBoundary, jsx, use, renderToReadableStream, Hono };
 });
 
 afterAll(async () => {
@@ -342,16 +377,20 @@ describe('@tsrx/vite-plugin-hono server @pending', () => {
 
 	// Hono's `Suspense` rejects without waiting for the children when its
 	// fallback fails; the children's later rejection stays handled.
-	// `AsyncBoom` rejects after 20 ms.
+	// `AsyncBoom` rejects after 20 ms. `DroppedPending`'s outer `@catch`
+	// drops a `@try … @pending` whose body still loads.
 	it.each([
-		['ThrowingPending', 'pending boom', 5],
-		['ThrowingPendingAsyncChild', 'pending boom', 5],
-		['ThrowingPendingThrownPromise', 'pending boom', 5],
-		['AsyncThrowingPending', 'async pending boom', 5],
-		['AsyncThrowingPendingUse', 'async pending boom', 40],
+		['ThrowingPending', 5, 'pending boom'],
+		['ThrowingPendingAsyncChild', 5, 'pending boom'],
+		['ThrowingPendingThrownPromise', 5, 'pending boom'],
+		['AsyncThrowingPending', 5, 'async pending boom'],
+		['AsyncThrowingPendingUse', 5, 'async pending boom'],
+		['AsyncThrowingPendingUse', 40, 'async pending boom'],
+		['NestedThrowingPending', 5, 'pending boom'],
+		['DroppedPending', 5, 'sibling boom'],
 	])(
-		'%s: leaves no unhandled rejection when the body rejects after the @pending body failed',
-		async (name, message, delay) => {
+		'%s, with the body rejecting after %i ms: leaves no unhandled rejection',
+		async (name, delay, message) => {
 			const streamed = await with_unhandled(() => stream(name, rejecting_props(delay)));
 			expect(streamed.html).toContain(`<p class="caught">${message}</p>`);
 			expect(streamed.html).not.toContain('child rejected');
@@ -386,5 +425,81 @@ describe('@tsrx/vite-plugin-hono server @pending', () => {
 		expect(streamed).toContain('<p class="outer-caught">pending boom</p>');
 		expect(streamed).not.toContain('class="outer"');
 		expect(await html('OuterCatch')).toBe('200 <p class="outer-caught">pending boom</p>');
+	});
+});
+
+describe('@tsrx/hono/suspense', () => {
+	/**
+	 * Streams what `make` renders with this `Suspense` and with Hono's, with
+	 * the boundary ids left out.
+	 *
+	 * @param {(Suspense: unknown) => unknown} make
+	 * @returns {Promise<string[]>}
+	 */
+	async function both(make) {
+		const [{ Suspense }, { Suspense: HonoSuspense }] = await Promise.all([
+			import('@tsrx/hono/suspense'),
+			import('hono/jsx'),
+		]);
+		/** @type {string[]} */
+		const html = [];
+		for (const suspense of [Suspense, HonoSuspense]) {
+			let text = '';
+			for await (const chunk of hono.renderToReadableStream(make(suspense))) {
+				text += new TextDecoder().decode(chunk);
+			}
+			html.push(text.replace(/<script>[\s\S]*?<\/script>/g, '').replace(/H:\d+/g, 'H'));
+		}
+		return html;
+	}
+
+	/** @param {{ promise: Promise<string> }} props */
+	const Use = (props) => hono.jsx('p', {}, hono.use(props.promise));
+
+	const later = () => new Promise((resolve) => setTimeout(() => resolve('done'), 5));
+
+	it.each([
+		['a zero child', (/** @type {any} */ S) => hono.jsx(S, { fallback: 'wait' }, 0)],
+		[
+			'a zero fallback',
+			(/** @type {any} */ S) => hono.jsx(S, { fallback: 0 }, hono.jsx(Use, { promise: later() })),
+		],
+		[
+			'an array child',
+			(/** @type {any} */ S) =>
+				hono.jsx(S, { fallback: 'wait' }, [0, hono.jsx(Use, { promise: later() }), 'a<b']),
+		],
+		[
+			'text children',
+			(/** @type {any} */ S) => hono.jsx(S, { fallback: 'wait' }, 'x<y', hono.jsx('b', {}, 'z')),
+		],
+	])('renders what Hono’s Suspense renders for %s', async (_name, make) => {
+		const [ours, hono_html] = await both(make);
+		expect(ours).toBe(hono_html);
+	});
+
+	it('keeps the rejection of a child in an array handled when the fallback fails', async () => {
+		const { Suspense } = await import('@tsrx/hono/suspense');
+		const Fails = () => {
+			throw new Error('fallback failed');
+		};
+		const Rejects = async () => {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			throw new Error('child rejected');
+		};
+		const result = await with_unhandled(async () => {
+			const app = hono.jsx(
+				hono.ErrorBoundary,
+				{ fallbackRender: (/** @type {Error} */ error) => hono.jsx('p', {}, error.message) },
+				hono.jsx(Suspense, { fallback: hono.jsx(Fails, {}) }, [hono.jsx(Rejects, {})], 'after'),
+			);
+			let text = '';
+			for await (const chunk of hono.renderToReadableStream(app)) {
+				text += new TextDecoder().decode(chunk);
+			}
+			return text;
+		});
+		expect(result.html).toContain('<p>fallback failed</p>');
+		expect(result.unhandled).toEqual([]);
 	});
 });
