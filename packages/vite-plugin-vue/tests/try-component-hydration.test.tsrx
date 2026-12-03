@@ -1,4 +1,5 @@
 import {
+	createVaporApp,
 	createVaporSSRApp,
 	defineComponent,
 	h,
@@ -190,6 +191,33 @@ function KeptBoundaryOutput() @{
 			}
 		</VaporKeepAlive>
 		<em>{'after'}</em>
+	</div>
+}
+
+// Client-only, a body that is a fragment of Vue's own keeps its anchor.
+const late_shown = ref(false);
+
+function LateIfBody() @{
+	<div>
+		@try {
+			<p v-if={late_shown.value} class="late">
+				{'late'}
+			</p>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+	</div>
+}
+
+function TeleportedBody() @{
+	<div>
+		@try {
+			<VaporTeleport to="#late-target">
+				<p class="teleported">{'teleported'}</p>
+			</VaporTeleport>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
 	</div>
 }
 
@@ -502,6 +530,44 @@ describe('tsrx-vue a component that is a @try body’s whole output, after hydra
 			}
 		},
 	);
+
+	it("leaves a client-only body that is Vue's own fragment its anchor", async () => {
+		late_shown.value = false;
+		const target = document.createElement('div');
+		target.id = 'late-target';
+		document.body.append(target);
+		const handled: string[] = [];
+		for (const component of [LateIfBody, TeleportedBody]) {
+			const app = createVaporApp(component);
+			app.config.errorHandler = (error) => {
+				handled.push(String(error));
+			};
+			try {
+				app.mount(container);
+				await flush();
+				late_shown.value = true;
+				await flush();
+			} finally {
+				app.unmount();
+			}
+		}
+		target.remove();
+		expect(handled).toEqual([]);
+	});
+
+	it('shows a v-if body that a client-only mount rendered empty once it turns true', async () => {
+		late_shown.value = false;
+		const app = createVaporApp(LateIfBody);
+		try {
+			app.mount(container);
+			await flush();
+			late_shown.value = true;
+			await flush();
+			expect(text('.late')).toBe('late');
+		} finally {
+			app.unmount();
+		}
+	});
 
 	it('replaces a VDOM host whose child changed its root before the first swap', async () => {
 		hydrated_n.value = 1;

@@ -455,8 +455,17 @@ function pending_setups(block, suspense, found = []) {
 function create_fragment(nodes, anchor = document.createTextNode('')) {
 	const fragment = new vapor.VaporFragment(nodes);
 	fragment.anchor = anchor;
+	own_fragments.add(fragment);
 	return fragment;
 }
+
+/**
+ * The fragments the boundary made around a block (`create_fragment`), not
+ * Vue's own, such as a `v-if`'s or a teleport's.
+ *
+ * @type {WeakSet<VaporFragment>}
+ */
+const own_fragments = new WeakSet();
 
 /**
  * The wrapper `normalize_block` gave each fragment that had no anchor.
@@ -702,16 +711,20 @@ function create_boundary_nodes(render, instance) {
 	// document is fine: the anchor goes where the nodes are. The first swap
 	// still places it when this couldn't (`resolve_value`).
 	//
-	// Until then the fragment has no anchor. Vue reads a fragment's anchor as
-	// the end of its block: a `createIf` whose branch ends with the boundary,
-	// such as a `VaporKeepAlive`'s `@if` branch, hydrates its own anchor right
-	// after that end, and with a detached one it threw (`insertBefore` of
-	// null) and stopped switching. Without one, Vue finds the end from the
-	// block's nodes, where the server put them.
+	// Until then a fragment the boundary made around nodes the server rendered
+	// has no anchor. Vue reads a fragment's anchor as the end of its block: a
+	// `createIf` whose branch ends with the boundary, such as a
+	// `VaporKeepAlive`'s `@if` branch, hydrates its own anchor right after that
+	// end, and with a detached one it threw (`insertBefore` of null) and
+	// stopped switching. Without one, Vue finds the end from the block's nodes.
+	// A client-only mount inserts the anchor with the nodes, which aren't in
+	// a parent yet, and a fragment of Vue's own keeps its anchor.
 	const rendered = nodes[0];
 	if (rendered && vapor.isFragment(rendered) && rendered.anchor && !rendered.anchor.parentNode) {
-		held_anchors.set(rendered, rendered.anchor);
-		rendered.anchor = undefined;
+		if (own_fragments.has(rendered) && first_node(rendered.nodes)) {
+			held_anchors.set(rendered, rendered.anchor);
+			rendered.anchor = undefined;
+		}
 		const placement = anchor_placement(nodes, rendered);
 		onScopeDispose(placement.drop, true);
 		// The boundary's instance, or the component a plain-function call
