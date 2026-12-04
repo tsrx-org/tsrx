@@ -3,7 +3,7 @@
   "description": "Vue compiler built on @tsrx/core",
   "license": "MIT",
   "author": "Dominic Gannaway",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "type": "module",
   "publishConfig": {
     "access": "public"
@@ -29,6 +29,10 @@
     "./scope": {
       "types": "./types/scope.d.ts",
       "default": "./src/scope.js"
+    },
+    "./element-tag": {
+      "types": "./types/element-tag.d.ts",
+      "default": "./src/element-tag.js"
     },
     "./dynamic": {
       "types": "./types/dynamic.d.ts"

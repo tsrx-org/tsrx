@@ -1,4 +1,4 @@
-import type { Block } from 'vue';
+import type { Block, ComponentInternalInstance, Directive } from 'vue';
 
 export interface TsrxScopeProps {
 	/** Runs a branch's setup statements and returns what it renders. */
@@ -31,3 +31,12 @@ export const TsrxFragmentScope: TsrxFragmentScopeComponent;
  * `content` now and returns what it rendered; elsewhere returns `content`.
  */
 export function scope_content(content: () => unknown): () => unknown;
+
+/** The instance current where it's called: what a scope's directives resolve with. */
+export function scope_owner(): ComponentInternalInstance | null;
+
+/** `resolveDirective(name)` as `owner` resolves it. */
+export function owner_directive(
+	owner: ComponentInternalInstance | null,
+	name: string,
+): Directive | undefined;

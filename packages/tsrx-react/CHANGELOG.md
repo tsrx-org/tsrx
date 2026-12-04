@@ -1,5 +1,13 @@
 # @tsrx/react
 
+## 0.5.19
+
+### Patch Changes
+
+- Updated dependencies
+  [[`fa6e496`](https://github.com/tsrx-org/tsrx/commit/fa6e496dab93ede54c58c8bd603122dabb69527d)]:
+  - @tsrx/core@0.13.1
+
 ## 0.5.18
 
 ### Patch Changes

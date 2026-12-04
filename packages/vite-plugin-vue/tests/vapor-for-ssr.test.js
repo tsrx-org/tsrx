@@ -345,6 +345,68 @@ export function Chain({ state }: { state: State }) @{
 }
 `,
 
+	// fragment-branch-hydration.test.tsrx hydrates what these render.
+	'fragment-branch.tsrx': `import { ref } from 'vue';
+
+type State = { on: boolean; away: boolean; name: string };
+
+const tag = ref('section');
+
+function BranchCounter(props: { label: string }) @{
+	const count = ref(0);
+	<button class="counter" onClick={() => count.value++}>
+		{props.label + ':' + count.value}
+	</button>
+}
+
+export function Several({ state }: { state: State }) @{
+	<div>
+		@if (state.on) {
+			<>
+				<BranchCounter label="on" />
+				<b>{'x'}</b>
+			</>
+		}
+		{state.name}
+	</div>
+}
+
+export function ElseSeveral({ state }: { state: State }) @{
+	<div>
+		{state.name}
+		@if (state.on) {
+			<BranchCounter label="on" />
+		} @else if (state.away) {
+			<>away</>
+		} @else {
+			<>
+				<i>{'o'}</i>
+				<i>{'ff'}</i>
+			</>
+		}
+	</div>
+}
+
+export function Statements({ state }: { state: State }) @{
+	<div>
+		@if (state.on) {
+			const label = 'on';
+			<>
+				<BranchCounter {label} />
+				<b>{'x'}</b>
+			</>
+		}
+		@if (state.away) {
+			const label = 'away';
+			<{tag.value} class="tag" title={label}>
+				<BranchCounter label="away" />
+			</{tag.value}>
+		}
+		{state.name}
+	</div>
+}
+`,
+
 	// if-chain-hydration.test.tsrx hydrates what these render.
 	'if-chain.tsrx': `import { ref } from 'vue';
 
@@ -748,6 +810,26 @@ export function Local(props: { n: number }) @{
 		}
 	</p>
 }`,
+
+	// element-tag.test.tsrx hydrates what `Button` renders.
+	'element-tag.tsrx': `import { ref } from 'vue';
+
+const tag = ref('button');
+
+export function Button() @{
+	<{tag.value} class="b1">{'x'}</{tag.value}>
+}
+
+function Local() @{
+	<b>{'local'}</b>
+}
+
+export function Registered() @{
+	<div>
+		<{tag.value} class="r">{'z'}</{tag.value}>
+	</div>
+}
+Object.assign(Registered, { components: { Button: Local } });`,
 };
 
 /** @type {string} */
@@ -960,6 +1042,47 @@ describe("[vue] an element's @if branch that is a dynamic tag on the server", ()
 				on: `<div>${section}Ann</div>`,
 				away: '<div><i>away</i>Ann</div>',
 				off: '<div><b>off</b>Ann</div>',
+			},
+		});
+	});
+});
+
+// An `@if` branch of several nodes or of text beside an expression child
+// renders through `TsrxFragmentScope`, whose content the server renders where
+// the branch is, between fragment markers; fragment-branch-hydration.test.tsrx
+// hydrates this markup.
+describe("[vue] an element's @if branch of several nodes or text on the server", () => {
+	it('renders the picked branch, or a comment', async () => {
+		const shapes = await server.ssrLoadModule('/fragment-branch.tsrx');
+		const states = {
+			on: { on: true, away: false, name: 'Ann' },
+			away: { on: false, away: true, name: 'Ann' },
+			off: { on: false, away: false, name: 'Ann' },
+		};
+		/** @type {Record<string, Record<string, string>>} */
+		const rendered = {};
+		for (const shape of ['Several', 'ElseSeveral', 'Statements']) {
+			rendered[shape] = {};
+			for (const [name, state] of Object.entries(states)) {
+				rendered[shape][name] = await renderToString(createSSRApp(shapes[shape], { state }));
+			}
+		}
+		const counter = (label) => `<button class="counter">${label}:0</button>`;
+		expect(rendered).toEqual({
+			Several: {
+				on: `<div><!--[-->${counter('on')}<b>x</b><!--]-->Ann</div>`,
+				away: '<div><!---->Ann</div>',
+				off: '<div><!---->Ann</div>',
+			},
+			ElseSeveral: {
+				on: `<div>Ann${counter('on')}</div>`,
+				away: '<div>Ann<!--[-->away<!--]--></div>',
+				off: '<div>Ann<!--[--><i>o</i><i>ff</i><!--]--></div>',
+			},
+			Statements: {
+				on: `<div><!--[-->${counter('on')}<b>x</b><!--]--><!---->Ann</div>`,
+				away: `<div><!----><!--[--><section class="tag" title="away">${counter('away')}</section><!--]-->Ann</div>`,
+				off: '<div><!----><!---->Ann</div>',
 			},
 		});
 	});
@@ -1184,6 +1307,22 @@ describe("[vue] a TsrxScope's statements on the server", () => {
 		};
 		expect(await renderToString(app)).toBe('<div><i>boom</i></div>');
 		expect(errors).toEqual([]);
+	});
+});
+
+// A component named after the element its dynamic tag renders, and a string
+// tag a component registers: the server renders a string tag as the element,
+// whatever the client resolves it to; element-tag.test.tsrx hydrates this
+// markup.
+describe('[vue] a string dynamic tag on the server', () => {
+	it('renders the element', async () => {
+		const { Button, Registered } = await server.ssrLoadModule('/element-tag.tsrx');
+		expect(await renderToString(createSSRApp(Button))).toBe(
+			'<!--[--><button class="b1">x</button><!--]-->',
+		);
+		expect(await renderToString(createSSRApp(Registered))).toBe(
+			'<div><!--[--><button class="r">z</button><!--]--></div>',
+		);
 	});
 });
 
