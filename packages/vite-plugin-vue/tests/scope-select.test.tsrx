@@ -1,4 +1,5 @@
 import { createVaporApp, createVaporSSRApp, nextTick, ref } from 'vue';
+import { getCurrentInstance } from 'vue-jsx-vapor';
 
 // A `<select v-model>` whose options sit in a branch that renders through
 // `TsrxScope` or `TsrxFragmentScope` follows an option whose value changes,
@@ -82,6 +83,35 @@ function Duplicates() @{
 			</select>
 		}
 		<b>{String(count.value)}</b>
+	</main>
+}
+
+let scope_updates: Set<() => void> | undefined;
+
+// Reads the select updates of the scope it renders in, its parent.
+function Peek() @{
+	const instance = getCurrentInstance() as unknown as {
+		parent?: { selectUpdates?: Set<() => void> };
+	};
+	scope_updates = instance.parent?.selectUpdates;
+	<i />
+}
+
+// A select of the component, and a scope beside it.
+function Reader() @{
+	<main>
+		<select v-model={selected.value}>
+			<option value="B">{'b'}</option>
+		</select>
+		<div>
+			{''}
+			@if (on.value) {
+				<>
+					<Peek />
+					<b />
+				</>
+			}
+		</div>
 	</main>
 }
 
@@ -182,6 +212,22 @@ describe('tsrx-vue a select whose options render in a scope', () => {
 		// one registered with the scope.
 		expect(container.querySelector('b')?.textContent).toBe('1');
 		expect(select.selectedIndex).toBe(1);
+		app.unmount();
+	});
+
+	it("lists its component's select updates every way Vue may read them", async () => {
+		const app = createVaporApp(Reader);
+		app.mount(container);
+		await flush();
+		const updates = scope_updates as Set<() => void>;
+		expect(updates.size).toBe(1);
+		expect([...updates]).toHaveLength(1);
+		expect([...updates.values()]).toHaveLength(1);
+		expect([...updates.keys()]).toHaveLength(1);
+		expect([...updates.entries()]).toHaveLength(1);
+		let calls = 0;
+		updates.forEach(() => calls++);
+		expect(calls).toBe(1);
 		app.unmount();
 	});
 });

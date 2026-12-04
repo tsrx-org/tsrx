@@ -80,8 +80,10 @@ function share_select_updates(instance) {
 /** @typedef {{ selectUpdates?: Set<() => void> }} SelectInstance */
 
 /**
- * A scope's select updates: its own, then its parent's, in size and in
- * order, which is all Vapor reads of the set besides `add` and `delete`.
+ * A scope's select updates: its own, then its parent's. Its size and every
+ * way to read it (`for … of`, `values`, `keys`, `entries`, `forEach`) list
+ * both; `add` and `delete`, which a select in the branch and its disposal
+ * call, change its own.
  */
 class ParentSelectUpdates extends Set {
 	/** @param {SelectInstance} parent */
@@ -94,10 +96,35 @@ class ParentSelectUpdates extends Set {
 		return super.size + (this.parent.selectUpdates?.size ?? 0);
 	}
 
-	[Symbol.iterator]() {
+	values() {
 		const parent = this.parent.selectUpdates;
 		const all = parent ? [...super.values(), ...parent] : [...super.values()];
 		return /** @type {SetIterator<() => void>} */ (/** @type {unknown} */ (all.values()));
+	}
+
+	keys() {
+		return this.values();
+	}
+
+	[Symbol.iterator]() {
+		return this.values();
+	}
+
+	entries() {
+		const all = [...this.values()].map(
+			(update) => /** @type {[() => void, () => void]} */ ([update, update]),
+		);
+		return /** @type {SetIterator<[() => void, () => void]>} */ (
+			/** @type {unknown} */ (all.values())
+		);
+	}
+
+	/**
+	 * @param {(value: () => void, key: () => void, set: Set<() => void>) => void} callback
+	 * @param {unknown} [this_arg]
+	 */
+	forEach(callback, this_arg) {
+		for (const update of this.values()) callback.call(this_arg, update, update, this);
 	}
 }
 
