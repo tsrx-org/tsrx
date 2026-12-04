@@ -9,6 +9,7 @@ import {
 	KeepAlive,
 	onBeforeUnmount,
 	onErrorCaptured,
+	onMounted,
 	onScopeDispose,
 	ref,
 	Suspense,
@@ -1373,6 +1374,39 @@ const KeptRoot = defineComponent({
 	},
 });
 
+// A page whose @try holds the held one, for Vue's default `Suspense`, which
+// keeps the old page on screen while a new one loads.
+function OldPage() @{
+	@try {
+		<div class="old-body">
+			<HeldTry />
+		</div>
+	} @catch (err) {
+		<b class="old-caught">{String(err)}</b>
+	}
+}
+
+const page_key = ref('old');
+let new_page_finish: () => void = () => {};
+const NewPage = defineComponent({
+	async setup() {
+		await new Promise<void>((resolve) => (new_page_finish = resolve));
+		return () => h('p', { class: 'new-page' }, 'new');
+	},
+});
+const PageSwitch = defineComponent({
+	setup() {
+		return () =>
+			h(Suspense, null, {
+				default: () =>
+					page_key.value === 'old'
+						? h(OldPage as never, { key: 'old' })
+						: h(NewPage, { key: 'new' }),
+				fallback: () => h('i', 'loading'),
+			});
+	},
+});
+
 const nested_inner = ref(true);
 let nested_finish: () => void = () => {};
 let nested_outer: { suspense?: { effects: Array<{ name?: string }> } } | null = null;
@@ -1646,7 +1680,10 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		app.unmount();
 	});
 
-	it('shows the latest of the errors its own inline code threw while the Suspense waited', async () => {
+	// It holds one error: the later ones go on as they went before. With
+	// nothing pending, the first would have shown the @catch, and the later
+	// ones never come.
+	it('shows the first of the errors its own inline code threw while the Suspense waited', async () => {
 		sibling_n.value = 1;
 		const { app, handled } = mount_sibling(SiblingLatest);
 		await flush();
@@ -1654,10 +1691,11 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 			sibling_n.value = value;
 			await flush();
 		}
+		expect(handled).toEqual(['Error: at 9', 'Error: at 10']);
 		finish_sibling(SiblingDone);
 		await settle();
-		expect(container.querySelector('.inner-caught')?.textContent).toBe('at 10');
-		expect(handled).toEqual([]);
+		expect(container.querySelector('.inner-caught')?.textContent).toBe('at 8');
+		expect(handled).toEqual(['Error: at 9', 'Error: at 10']);
 		app.unmount();
 	});
 
@@ -1746,8 +1784,9 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		app.unmount();
 	});
 
-	// The newer error the @try around it shows as that render throws stays.
-	it('drops its held error when a @try around it renders its body again and throws a newer error', async () => {
+	// That @try's swap doesn't wait: it shows the held error at once, as
+	// before, and its body doesn't render again.
+	it('leaves its error to a @try around it that shows it at once, before that body renders again and throws', async () => {
 		held_broken.value = false;
 		outer_step.value = 1;
 		const { app, handled } = mount_sibling(ThrowingApp);
@@ -1760,10 +1799,40 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		await settle();
 		await new Promise((resolve) => setTimeout(resolve, 70));
 		await flush();
-		expect(container.querySelector('.outer-caught')?.textContent).toBe('Error: newer');
+		expect(container.querySelector('.outer-caught')?.textContent).toBe('Error: held');
 		expect(handled).toEqual([]);
 		held_broken.value = false;
 		outer_step.value = 1;
+		app.unmount();
+	});
+
+	// A route switch: the old page's @try around the held one swaps at once,
+	// so it shows the error then, as before, and it stays until the new page
+	// shows.
+	it('leaves its error to a @try around it that shows it at once, while Vue’s Suspense keeps the old page', async () => {
+		held_broken.value = false;
+		page_key.value = 'old';
+		const handled: string[] = [];
+		const app = createApp(PageSwitch).use(vaporInteropPlugin);
+		app.config.errorHandler = (error) => {
+			handled.push(String(error));
+		};
+		app.mount(container);
+		await flush();
+		page_key.value = 'new';
+		await flush();
+		held_broken.value = true;
+		await flush();
+		expect(container.querySelector('.old-caught')?.textContent).toBe('Error: held');
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		expect(container.querySelector('.old-caught')?.textContent).toBe('Error: held');
+		new_page_finish();
+		await settle();
+		expect(container.querySelector('.new-page')?.textContent).toBe('new');
+		expect(handled).toEqual([]);
+		held_broken.value = false;
+		page_key.value = 'old';
 		app.unmount();
 	});
 
@@ -2085,6 +2154,9 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 				},
 			});
 			app = createApp(Root).use(vaporInteropPlugin);
+			// With none, the error it holds as the app unmounts is thrown, as it
+			// was as it came.
+			app.config.errorHandler = () => {};
 			app.mount(container);
 			await flush();
 			const before = vi.getTimerCount();
@@ -2134,7 +2206,8 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		app.unmount();
 	});
 
-	it('passes on each error it held if it goes away first', async () => {
+	// Each still reaches the app handler: the later one as it comes, as before.
+	it('passes on the error it held if it goes away first, after a later one went on', async () => {
 		held_message.value = '';
 		const { app, handled } = mount_sibling(MessageApp);
 		await flush();
@@ -2142,10 +2215,10 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		await flush();
 		held_message.value = 'two';
 		await flush();
-		expect(handled).toEqual([]);
+		expect(handled).toEqual(['Error: two']);
 		app.unmount();
 		await flush();
-		expect(handled).toEqual(['Error: one', 'Error: two']);
+		expect(handled).toEqual(['Error: two', 'Error: one']);
 		held_message.value = '';
 	});
 
@@ -2296,9 +2369,9 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		app.unmount();
 	});
 
-	// Main showed it in the @catch around it at once; the reset then showed
-	// the body again.
-	it('drops its held error when the @try that would have taken it resets first', async () => {
+	// That @catch shows it at once, as before; the reset then shows the body
+	// again.
+	it('leaves its error to the @try around it that shows it at once, which then resets', async () => {
 		held_broken.value = false;
 		seed_broken.value = false;
 		twin_records.length = 0;
@@ -2320,7 +2393,7 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		await settle();
 		expect(container.querySelector('.twin-recorded')).toBeNull();
 		expect(container.querySelector('.held-body')?.textContent).toBe('ok');
-		expect(twin_records).toEqual(['seed']);
+		expect(twin_records).toEqual(['seed', 'held']);
 		expect(handled).toEqual([]);
 		app.unmount();
 	});
@@ -2814,9 +2887,9 @@ describe('tsrx-vue a held @try error, delivered where it went before', () => {
 		expect(handled).toEqual(['watch failure']);
 		app.unmount();
 	});
-	// The hooks see each held error as it comes, so what they set off comes
-	// before it, also before the second one.
-	it('gives the @try that takes two held errors the latest, after one a hook set off', async () => {
+	// The hooks see the held error as it comes, so what they set off comes
+	// before it; the second error goes on as it comes.
+	it('gives the @try around it the latest of two errors, after one a hook set off for the first', async () => {
 		const message = ref('');
 		const shown = ref(true);
 		const ping = ref(0);
@@ -3001,7 +3074,8 @@ describe('tsrx-vue a held @try error, delivered where it went before', () => {
 		app.unmount();
 	});
 
-	it('delivers every held error, though the app handler throws for one', async () => {
+	// It holds A; B goes on as it comes, as before.
+	it('delivers its held error after a later one went on, though the app handler throws for it', async () => {
 		const a = ref(false);
 		const b = ref(false);
 		const shown = ref(true);
@@ -3061,7 +3135,8 @@ describe('tsrx-vue a held @try error, delivered where it went before', () => {
 			window.removeEventListener('error', listener);
 			process.off('uncaughtException', on_uncaught);
 		}
-		expect(seen).toEqual(['A', 'B']);
+		expect(seen).toEqual(['B', 'A']);
+		expect(thrown.map((error) => (error as Error).message)).toEqual(['handler failed']);
 		app.unmount();
 	});
 
@@ -3191,17 +3266,18 @@ describe('tsrx-vue a held @try error, delivered where it went before', () => {
 		app.unmount();
 	});
 
-	// The hook and the handler see the error once, as they did. (What the
-	// handler throws then escapes from where the error came on main, which
-	// can hand it to the handler again; here it is thrown on its own.)
-	it('runs a hook that throws, and an app handler that throws for that, once', async () => {
+	// What the handler throws escapes from where the error came, as it did,
+	// and Vue hands it to the hooks and the handler there.
+	it('runs a hook that throws, and an app handler that throws for that, as before', async () => {
 		const bad = ref(false);
 		const first = new Error('A');
 		const second = new Error('B');
 		const failure = new Error('handler failure');
+		const seen: string[] = [];
 		const Root = {
 			setup() {
 				onErrorCaptured((error) => {
+					seen.push((error as Error).message);
 					if (error === first) throw second;
 				});
 				return () =>
@@ -3239,7 +3315,160 @@ describe('tsrx-vue a held @try error, delivered where it went before', () => {
 			logged.mockRestore();
 			warned.mockRestore();
 		}
-		expect(handled.filter((message) => message !== 'handler failure')).toEqual(['B']);
+		expect(handled).toEqual(['B', 'handler failure']);
+		expect(seen).toEqual(['A', 'handler failure']);
+		expect(thrown).toEqual([]);
+		app.unmount();
+	});
+
+	// It holds the error it routes before the hooks run, so one that a hook on
+	// the way sets off from the @try's own code goes on, as it did.
+	it('lets an error a hook sets off from its own code, as it routes the held one, go on as before', async () => {
+		const first = ref(false);
+		const second = ref(false);
+		const seen: string[] = [];
+		const Root = {
+			setup() {
+				onErrorCaptured((error) => {
+					seen.push((error as Error).message);
+					if ((error as Error).message === 'A') second.value = true;
+				});
+				return () =>
+					pending(
+						boundary(() => {
+							watch(first, () => {
+								throw new Error('A');
+							});
+							watch(
+								second,
+								() => {
+									throw new Error('A2');
+								},
+								{ flush: 'sync' },
+							);
+							return text('p', 'body');
+						}, caught('inner')),
+					);
+			},
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		first.value = true;
+		await flush();
+		expect(seen).toEqual(['A', 'A2']);
+		expect(handled).toEqual(['A2']);
+		app.unmount();
+		await flush();
+		expect(handled).toEqual(['A2', 'A']);
+	});
+
+	// Vue runs a resolving Suspense's effects together, with the mounted hooks
+	// of what it waited for: a handler that throws for the held error, as it
+	// goes on from there, doesn't keep them from running.
+	it('lets the effects of its Suspense run, though the app handler throws for its held error', async () => {
+		const bad = ref(false);
+		const other = ref(false);
+		const mounted: string[] = [];
+		let finish: (value: unknown) => void = () => {};
+		const Child = defineComponent({
+			setup() {
+				onMounted(() => mounted.push('child'));
+				return () => h('u', 'ready');
+			},
+		});
+		const Load = defineComponent({
+			async setup() {
+				await new Promise((resolve) => (finish = resolve));
+				return () => h(Child);
+			},
+		});
+		const Other = defineComponent({
+			setup() {
+				watch(other, () => {
+					throw new Error('X');
+				});
+				return () => h('i', 'other');
+			},
+		});
+		const Root = {
+			setup: () => () =>
+				pending(
+					boundary(() => {
+						watch(bad, () => {
+							throw new Error('A');
+						});
+						return [text('p', 'body'), vapor.createComponent(Other)];
+					}, caught('inner')),
+					Load,
+				),
+		};
+		const { app, handled } = mount(Root);
+		app.config.errorHandler = (error) => {
+			handled.push((error as Error).message);
+			if ((error as Error).message === 'A') throw new Error('handler failure');
+		};
+		const thrown: unknown[] = [];
+		const on_uncaught = (error: unknown) => thrown.push((error as Error).message);
+		process.on('uncaughtException', on_uncaught);
+		const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			await flush();
+			bad.value = true;
+			await flush();
+			other.value = true;
+			await flush();
+			finish(undefined);
+			await flush();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		} finally {
+			process.off('uncaughtException', on_uncaught);
+			warned.mockRestore();
+		}
+		expect(html()).toBe('<section><u>ready</u><b>inner X</b></section>');
+		expect(handled).toEqual(['A']);
+		expect(mounted).toEqual(['child']);
+		expect(thrown).toEqual(['handler failure']);
+		app.unmount();
+	});
+
+	// With no app handler, Vue threw it in development as it came: it still
+	// throws it, as it goes on.
+	it('throws its held error on with no app handler, if it goes away first', async () => {
+		const bad = ref(false);
+		const shown = ref(true);
+		const first = new Error('A');
+		const Root = {
+			setup: () => () =>
+				pending(
+					shown.value
+						? boundary(() => {
+								watch(bad, () => {
+									throw first;
+								});
+								return text('p', 'body');
+							}, caught('inner'))
+						: null,
+				),
+		};
+		const app = createApp(Root as never).use(vaporInteropPlugin);
+		const thrown: unknown[] = [];
+		const on_uncaught = (error: unknown) => thrown.push(error);
+		process.on('uncaughtException', on_uncaught);
+		const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			app.mount(container);
+			await flush();
+			bad.value = true;
+			await flush();
+			expect(thrown).toEqual([]);
+			shown.value = false;
+			await flush();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		} finally {
+			process.off('uncaughtException', on_uncaught);
+			warned.mockRestore();
+		}
+		expect(thrown).toEqual([first]);
 		app.unmount();
 	});
 
