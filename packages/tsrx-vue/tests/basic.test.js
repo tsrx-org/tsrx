@@ -7544,12 +7544,6 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 					{props.name}
 					@if (props.on) {
 						<{props.tag}>
-							<i v-paint>{'nested directive'}</i>
-						</{props.tag}>
-					}
-					{props.name}
-					@if (props.on) {
-						<{props.tag}>
 							<i ref={fieldName}>{'string ref'}</i>
 						</{props.tag}>
 					}
@@ -7569,14 +7563,14 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(code).not.toContain('__TsrxFragmentScope');
 		expect(code).toContain('<TsrxDynamic_1 ref="field">');
 		expect(code).toContain('<TsrxDynamic_2><slot /></TsrxDynamic_2>');
-		// So does a custom directive, which vue-jsx-vapor resolves on the
-		// current instance.
+		// So does a \`v-\` directive on the tag itself, which \`v-if\` would
+		// combine with. (A custom directive inside the tag resolves with the
+		// component, #1595.)
 		expect(code).toContain(`<TsrxDynamic_3 v-paint>{'directive'}</TsrxDynamic_3>`);
-		// Anywhere in the branch: a custom directive, and a \`ref\` that may hold
-		// a string, which registers in the component's \`useTemplateRef\`.
-		expect(code).toContain(`<TsrxDynamic_4><i v-paint>{'nested directive'}</i></TsrxDynamic_4>`);
-		expect(code).toContain(`<TsrxDynamic_5><i ref={fieldName}>{'string ref'}</i></TsrxDynamic_5>`);
-		expect(code).toContain(`<TsrxDynamic_6 ref={props.name}>{'prop ref'}</TsrxDynamic_6>`);
+		// Anywhere in the branch: a \`ref\` that may hold a string, which
+		// registers in the component's \`useTemplateRef\`.
+		expect(code).toContain(`<TsrxDynamic_4><i ref={fieldName}>{'string ref'}</i></TsrxDynamic_4>`);
+		expect(code).toContain(`<TsrxDynamic_5 ref={props.name}>{'prop ref'}</TsrxDynamic_5>`);
 	});
 
 	it('scopes a dynamic tag branch whose refs are ref objects or functions', () => {
@@ -8025,6 +8019,116 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		// Beside a `@try`, an element tag hydrates from every server state in
 		// the scope, as on main.
 		expect(flat(code)).toContain(flat(`<section><__TsrxFragmentScope v-if={props.on}`));
+	});
+
+	it('scopes a fragment or dynamic tag branch whose custom directive resolves with its component', () => {
+		const { code } = compile(
+			`function Wrap(props: { children?: unknown }) @{
+				<section>{props.children}</section>
+			}
+			function List(props: { render: () => unknown }) @{
+				<ul>{props.render() as any}</ul>
+			}
+			export function App(props: { on: boolean; tag: string; name: string }) @{
+				<>
+					<div>
+						@if (props.on) {
+							<>
+								<b v-paint />
+								<i />
+							</>
+						}
+						{props.name}
+					</div>
+					<p>
+						@if (props.on) {
+							<{props.tag}>
+								<b v-paint />
+							</{props.tag}>
+						}
+						{props.name}
+					</p>
+					<Wrap>
+						<article>
+							@if (props.on) {
+								<>
+									<b v-paint />
+									<i />
+								</>
+							}
+							{props.name}
+						</article>
+					</Wrap>
+					<aside>
+						@if (props.on) {
+							<>
+								<List render={() => <b v-paint />} />
+								<i />
+							</>
+						}
+						{props.name}
+					</aside>
+					<nav>
+						@if (props.on) {
+							<>
+								<b v-foo-bar />
+								<i v-fooBar />
+							</>
+						}
+						{props.name}
+					</nav>
+					<header>
+						@if (props.on) {
+							<>
+								<b v-pAint />
+								<i />
+							</>
+						}
+						{props.name}
+					</header>
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// The scope resolves the directive with the component (#1595).
+		expect(flat(code)).toContain(flat(`<div><__TsrxFragmentScope v-if={props.on}`));
+		expect(flat(code)).toContain(flat(`<p><__TsrxFragmentScope v-if={props.on}`));
+		expect(code).toContain(`_$_owner_directive(_$_owner, 'paint')`);
+		// Where it wouldn't (slot content, a render prop, a second name for
+		// the binding, a name vue-jsx-vapor applies as written), the branch
+		// keeps the shared lowering, which resolves it with the component.
+		expect(flat(code)).toContain(flat(`<article>{props.on ? <><b v-paint /><i /></> : null}`));
+		expect(flat(code)).toContain(flat(`<aside>{props.on`));
+		expect(flat(code)).toContain(
+			flat(`<nav>{props.on ? <><b v-foo-bar /><i v-fooBar /></> : null}`),
+		);
+		expect(flat(code)).toContain(flat(`<header>{props.on ? <><b v-pAint /><i /></> : null}`));
+	});
+
+	it('keeps the shared lowering for a fragment branch whose directive binding the module uses', () => {
+		const { code } = compile(
+			`function other() {
+				const vPaint = 1;
+				return vPaint;
+			}
+			export function App(props: { on: boolean; name: string }) @{
+				<div>
+					@if (props.on) {
+						<>
+							<b v-paint />
+							<i />
+						</>
+					}
+					{props.name}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// `resolve_scope_directives` leaves a directive alone when the module
+		// already uses the binding vue-jsx-vapor would apply in its place.
+		expect(code).not.toContain('__TsrxFragmentScope');
 	});
 
 	it('keeps scoping a dynamic tag branch as main does past the fragment guards', () => {
