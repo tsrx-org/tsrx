@@ -513,6 +513,35 @@ function MiddleRenders() @{
 	</div>
 }
 
+// As above, but the outer body's own error comes before the middle @try.
+function MiddleRendersAfter() @{
+	<div>
+		@try {
+			<section>
+				<Second />
+				@try {
+					<div class="mb">
+						@try {
+							<div class="ib">
+								<Thrower />
+							</div>
+						} @catch (err) {
+							events.push('inner catch ' + String(err));
+							<CatchThrower />
+						}
+					</div>
+				} @catch (err) {
+					events.push('middle catch ' + String(err));
+					<Boom m="middle catch" />
+				}
+			</section>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+		<span class="after">{'after'}</span>
+	</div>
+}
+
 function boom(message: string): string {
 	if (broken.value) throw new Error(message);
 	return message;
@@ -957,6 +986,21 @@ describe('tsrx-vue the @catch of a @try body that throws as it hydrates', () => 
 				'<div><b class="caught">Error: catch comp</b><span class="after">after</span></div>',
 			);
 			expect(events).toEqual(['outer catch Error: catch comp']);
+		} finally {
+			app.unmount();
+		}
+	});
+	it("keeps the outer body's first error over what a middle @catch throws after it", async () => {
+		const { app, handled } = await hydrate(
+			MiddleRendersAfter,
+			'<div><section><em>kid2</em><div class="mb"><div class="ib"><em>kid</em></div></div></section><span class="after">after</span></div>',
+		);
+		try {
+			expect(strip()).toBe(
+				'<div><b class="caught">Error: second</b><span class="after">after</span></div>',
+			);
+			expect(events).toEqual(['inner catch Error: child', 'middle catch Error: catch comp']);
+			expect(handled).toEqual([]);
 		} finally {
 			app.unmount();
 		}
