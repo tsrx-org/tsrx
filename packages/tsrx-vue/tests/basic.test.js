@@ -8181,6 +8181,112 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(flat(code)).toContain(flat(`<div><__TsrxFragmentScope v-if={props.on}`));
 	});
 
+	it('keeps the createIf of an @if alone whose tag only looks like a component', () => {
+		const { code } = compile(
+			`import { lookup as defineComponent } from './names.js';
+			import Child from './Child.tsrx';
+			import * as UI from 'some-ui';
+			function Local() @{
+				<b>{'local'}</b>
+			}
+			const { name: Destructured } = Local;
+			let Renamed: any = Local;
+			export function swap() {
+				Renamed = defineComponent();
+			}
+			const _Under = 'Local';
+			export let answer = '';
+			export function App(props: { on: boolean }) @{
+				<>
+					<div>
+						@if (props.on) {
+							<>
+								<Destructured />
+								<i />
+							</>
+						}
+					</div>
+					<p>
+						@if (props.on) {
+							<>
+								<Renamed />
+								<i />
+							</>
+						}
+					</p>
+					<section>
+						@if (props.on) {
+							<>
+								<_Under />
+								<i />
+							</>
+						}
+					</section>
+					<article>
+						@if (props.on) {
+							<>
+								<Child.name />
+								<UI.Button />
+							</>
+						}
+					</article>
+					<aside>
+						@if (props.on) {
+							<>
+								<b ref={(node: unknown) => void (answer = String(defineComponent()))} />
+								<i />
+							</>
+						}
+					</aside>
+					<nav>
+						@if (props.on) {
+							<>
+								<b>{(([text]: any) => text)(props as any)}</b>
+								<i />
+							</>
+						}
+					</nav>
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// A name destructured out of a component, a function imported under a
+		// factory's name, a tag that doesn't start with a capital letter, a
+		// member of a default import, a callback `ref` (it runs as the
+		// element mounts), and array destructuring (an iterator).
+		expect(code).not.toContain('__TsrxFragmentScope');
+	});
+
+	it('scopes an @if alone whose tag a renamed Vue factory makes', () => {
+		const { code } = compile(
+			`import { defineVaporComponent as make } from 'vue-jsx-vapor';
+			import * as UI from 'some-ui';
+			function Counter() @{
+				<b>{'counter'}</b>
+			}
+			const Other = make(() => null);
+			let Tag: any = Counter;
+			export function swap() {
+				for (Tag of [Other]) {
+				}
+			}
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						<>
+							<Tag />
+							<UI.Button />
+						</>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(flat(code)).toContain(flat(`<div><__TsrxFragmentScope v-if={props.on}`));
+	});
+
 	it('checks a long chain of component aliases once per binding', () => {
 		const aliases = Array.from(
 			{ length: 30 },

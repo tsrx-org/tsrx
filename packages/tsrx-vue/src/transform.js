@@ -3794,6 +3794,10 @@ function renders_alike_in_scope(node) {
 		NewExpression() {
 			alike = false;
 		},
+		ArrayPattern() {
+			// Array destructuring runs an iterator too.
+			alike = false;
+		},
 		SpreadElement(spread, { path, next }) {
 			// An array's spread runs the iterator, which may be anything.
 			if (path.at(-1)?.type === 'ArrayExpression') {
@@ -3814,7 +3818,7 @@ function renders_alike_in_scope(node) {
 					: name;
 			if (
 				root.type === 'JSXIdentifier' &&
-				/^[A-Z]/.test(name.type === 'JSXIdentifier' ? name.name : 'A')
+				!/^[a-z]/.test(name.type === 'JSXIdentifier' ? name.name : 'A')
 			) {
 				const binding = tag_binding(root);
 				if (!binding || !holds_component(binding, name.type === 'JSXMemberExpression')) {
@@ -3832,7 +3836,8 @@ function renders_alike_in_scope(node) {
 }
 
 /**
- * Whether `fn`, a function in a branch, runs as the branch renders: an IIFE.
+ * Whether `fn`, a function in a branch, runs as the branch renders and
+ * mounts: an IIFE, or a callback `ref`.
  *
  * @param {AST.Node} fn
  * @param {AST.Node[]} path
@@ -3840,6 +3845,14 @@ function renders_alike_in_scope(node) {
  */
 function is_called_here(fn, path) {
 	const parent = path.at(-1);
+	if (parent?.type === 'JSXExpressionContainer') {
+		// A callback `ref` runs as the element mounts, in the scope.
+		const attribute = /** @type {AST.Node | undefined} */ (path.at(-2));
+		return (
+			attribute?.type === 'JSXAttribute' &&
+			/** @type {ESTreeJSX.JSXAttribute} */ (/** @type {unknown} */ (attribute)).name.name === 'ref'
+		);
+	}
 	return (
 		parent?.type === 'CallExpression' &&
 		/** @type {AST.CallExpression} */ (parent).callee === fn &&
@@ -3876,7 +3889,7 @@ function holds_component(binding, member, following = new Set()) {
 			!(binding.reassigned && !writes.length) &&
 			!writes.some((reference) => writes_string(reference, following)) &&
 			(binding.declaration_kind === 'import'
-				? imports_component(binding)
+				? imports_component(binding, member)
 				: !member && is_component_binding(binding, following));
 	} finally {
 		following.delete(binding);
@@ -3896,15 +3909,26 @@ let component_cycles = 0;
  * Whether an import binding comes from where a component would: a package,
  * or a module whose extension is a component file's (`.tsrx`, `.vue`,
  * `.tsx`, `.jsx`). A string a plain module exports (`./names`) would
- * resolve by name.
+ * resolve by name. For a member tag (`<ns.Button>`), only a namespace
+ * import: a member of a default or named import may be a string
+ * (`<Child.name>`).
  *
  * @param {Binding} binding
+ * @param {boolean} member
  * @returns {boolean}
  */
-function imports_component(binding) {
-	const source = /** @type {{ source?: { value?: unknown } } | null} */ (
+function imports_component(binding, member) {
+	const declaration = /** @type {AST.ImportDeclaration | null} */ (
 		/** @type {unknown} */ (binding.initial)
-	)?.source?.value;
+	);
+	const source = declaration?.source?.value;
+	if (
+		member &&
+		declaration?.specifiers.find(({ local }) => local === binding.node)?.type !==
+			'ImportNamespaceSpecifier'
+	) {
+		return false;
+	}
 	return (
 		typeof source === 'string' &&
 		(!/^[./]/.test(source) || /\.(tsrx|vue|tsx|jsx)(\?.*)?$/.test(source))
@@ -3924,6 +3948,9 @@ function is_component_binding(binding, following) {
 	const initial = /** @type {AST.Node | null} */ (binding.initial);
 	if (!initial) return false;
 	if (initial.type === 'ClassDeclaration' || initial.type === 'FunctionDeclaration') return true;
+	// A name destructured out of the initializer holds a part of it.
+	const declarator = binding.references.find(({ node }) => node === binding.node)?.path.at(-1);
+	if (declarator?.type !== 'VariableDeclarator' || declarator.id !== binding.node) return false;
 	return (
 		['const', 'let', 'var'].includes(String(binding.declaration_kind)) &&
 		is_component_value(initial, following)
@@ -4260,7 +4287,9 @@ function resolves_in_owner(node, fragment = false) {
  * @returns {boolean}
  */
 function holds_string(name) {
-	if (!/^[A-Z]/.test(name.name)) return false;
+	// vue-jsx-vapor renders a tag that doesn't start with a lowercase letter
+	// as a component (`<_Tag />`, `<$Tag />`).
+	if (/^[a-z]/.test(name.name)) return false;
 	const binding = tag_binding(name);
 	if (binding === undefined) return named_string(name.name, new Set());
 	return !!binding && binding_holds_string(binding, new Set());
@@ -4406,16 +4435,18 @@ function is_component_value(node, following) {
 }
 
 /**
- * Whether `call` calls a component factory imported under its own name
- * (`COMPONENT_FACTORIES`).
+ * Whether `call` calls a component factory (`COMPONENT_FACTORIES`) imported
+ * from Vue or vue-jsx-vapor, under any local name (`owner_import`).
  *
  * @param {AST.CallExpression} call
  * @returns {boolean}
  */
 function calls_component_factory(call) {
 	const callee = /** @type {AST.Node} */ (call.callee);
-	if (callee.type !== 'Identifier' || !COMPONENT_FACTORIES.has(callee.name)) return false;
-	return resolve_reference(callee)?.declaration_kind === 'import';
+	if (callee.type !== 'Identifier') return false;
+	const binding = resolve_reference(callee);
+	const name = binding && owner_import(binding);
+	return !!name && COMPONENT_FACTORIES.has(name);
 }
 
 /** Wrappers an assignment target can sit in that still write the binding. */
