@@ -1015,6 +1015,9 @@ export function TsrxErrorBoundary(props, ctx) {
 
 				/** @type {RenderFrame} */
 				const frame = { instance: vapor.currentInstance, errors: [], own: [] };
+				// A reset during this render, as from a hook its own error reached,
+				// leaves that error behind, as one held before a reset (`applies`).
+				const at = state.epoch;
 				/** @type {unknown} */
 				let content;
 				// The content's effects, and the components it creates, live in a
@@ -1032,7 +1035,14 @@ export function TsrxErrorBoundary(props, ctx) {
 				} finally {
 					rendering.pop();
 				}
-				if (frame.errors.length === 0 && frame.own.length > 0) frame.errors.push(frame.own[0]);
+				if (
+					frame.errors.length === 0 &&
+					frame.own.length > 0 &&
+					state.epoch === at &&
+					!(instance && put_away(instance, state))
+				) {
+					frame.errors.push(frame.own[0]);
+				}
 				if (frame.errors.length === 0) {
 					noted();
 					return content;
@@ -1678,7 +1688,9 @@ function applies(state, held) {
  * @returns {'page' | 'away' | 'elsewhere'}
  */
 function placement(instance, state) {
-	let below = !!first_node(/** @type {VaporBlock | undefined} */ (state.rendered))?.isConnected;
+	const own = first_node(/** @type {VaporBlock | undefined} */ (state.rendered));
+	if (leaving(own)) return 'away';
+	let below = !!own?.isConnected;
 	let all = below;
 	/** @type {unknown} */
 	let child = instance;
@@ -1697,6 +1709,7 @@ function placement(instance, state) {
 		if (!vapor_instance && link.type?.__isKeepAlive && kept && kept !== child) return 'away';
 		const node = vapor_instance ? first_node(vapor_instance.block) : link.subTree?.el;
 		if (!(node instanceof Node)) continue;
+		if (leaving(node)) return 'away';
 		const here = node.isConnected;
 		// A `VaporKeepAlive` moves the child it puts away out of the document.
 		if (vapor_instance && here && !below && link.type?.__isKeepAlive) return 'away';
@@ -1704,6 +1717,46 @@ function placement(instance, state) {
 		below = here;
 	}
 	return all ? 'page' : 'elsewhere';
+}
+
+/**
+ * The key under which Vue keeps the callback of a leave transition that is
+ * running on an element, a VDOM or a Vapor one. Absent from a Vue that doesn't
+ * export it.
+ *
+ * @type {symbol | undefined}
+ */
+const leave_key = /** @type {{ leaveCbKey?: symbol }} */ (/** @type {unknown} */ (Vue)).leaveCbKey;
+
+/**
+ * Whether `node`, or an element around it, is leaving: a leave transition
+ * keeps it in the document after Vue removed it, or after a `KeepAlive` put
+ * away the component it renders, whose deactivation (`isDeactivated`) can
+ * wait in the effects of a pending `Suspense` that may drop them.
+ *
+ * @param {Node | null | undefined} node
+ * @returns {boolean}
+ */
+function leaving(node) {
+	if (!leave_key) return false;
+	for (let current = node; current; current = current.parentNode) {
+		if (/** @type {Record<symbol, unknown>} */ (/** @type {unknown} */ (current))[leave_key])
+			return true;
+	}
+	return false;
+}
+
+/**
+ * Whether a `KeepAlive` has put the boundary `instance` away, or a leave
+ * transition is taking it out of the page (`placement`, `deactivated`): its
+ * own error, which went on as before, adds no `@catch` there.
+ *
+ * @param {ComponentInternalInstance} instance
+ * @param {BoundaryState} state
+ * @returns {boolean}
+ */
+function put_away(instance, state) {
+	return placement(instance, state) === 'away' || deactivated(instance);
 }
 
 /**
@@ -1770,6 +1823,8 @@ function hold_until_settled(instance, state, suspense, error, source, info, capt
 	held_errors.set(/** @type {object} */ (source), held);
 	if (state.wake) return;
 	let done = false;
+	/** @type {ReturnType<typeof setTimeout> | undefined} */
+	let timer;
 	/** @param {boolean} poll */
 	const check = (poll) => {
 		if (done) return;
@@ -1783,10 +1838,11 @@ function hold_until_settled(instance, state, suspense, error, source, info, capt
 		// them `settled` and a `KeepAlive`'s deactivation; or the app's
 		// container isn't in a document.
 		if (current && !away && (waiting || where === 'elsewhere')) {
-			if (poll) setTimeout(() => check(true), ROUND_RECHECK_MS);
+			if (poll) timer = setTimeout(() => check(true), ROUND_RECHECK_MS);
 			return;
 		}
 		done = true;
+		clearTimeout(timer);
 		state.held = null;
 		state.wake = null;
 		held_errors.delete(/** @type {object} */ (source));
@@ -1813,7 +1869,7 @@ function hold_until_settled(instance, state, suspense, error, source, info, capt
 	// After the render or unmount that removes the boundary, or the reset, has
 	// ended.
 	state.wake = () => queueMicrotask(() => check(false));
-	setTimeout(() => check(true), ROUND_RECHECK_MS);
+	timer = setTimeout(() => check(true), ROUND_RECHECK_MS);
 }
 
 /**

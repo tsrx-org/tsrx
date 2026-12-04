@@ -12,6 +12,8 @@ import {
 	Suspense,
 	Teleport,
 	Transition,
+	VaporKeepAlive,
+	VaporTransition,
 	vaporInteropPlugin,
 	watch,
 } from 'vue';
@@ -1089,5 +1091,437 @@ describe('tsrx-vue a @try that holds its own error while its Suspense is pending
 		expect(catches).toEqual(['inner seed', 'inner B']);
 		expect(handled).toEqual(['A', 'B']);
 		app.unmount();
+	});
+});
+
+// A VaporTransition keeps the page a VaporKeepAlive put away in the document
+// while it leaves, and the page's deactivation waits in the effects of a
+// pending Suspense around it (a navigation in progress), which can drop them.
+describe('tsrx-vue a held own error on a page leaving a VaporKeepAlive', () => {
+	const bad = ref(false);
+	const page = ref(true);
+	const route = ref('old');
+	const leaves: Array<() => void> = [];
+	let finish_x: (component: unknown) => void = () => {};
+	function leave_label(): string {
+		if (bad.value) throw new Error('E');
+		return 'ok';
+	}
+	function Inner() @{
+		const X = defineVaporAsyncComponent(() => new Promise<any>((resolve) => (finish_x = resolve)));
+		<section>
+			<X />
+			@try {
+				<p class="leave-d">{leave_label()}</p>
+			} @catch (err) {
+				<b class="leave-caught">{note('D', err)}</b>
+			}
+		</section>
+	}
+	function Page() @{
+		<article>
+			<Suspense v-slots={{ default: () => <Inner />, fallback: () => <i>{'inner wait'}</i> }} />
+		</article>
+	}
+	function FlatPage() @{
+		<article>
+			@try {
+				<p class="leave-d">{leave_label()}</p>
+			} @catch (err) {
+				<b class="leave-caught">{note('D', err)}</b>
+			}
+		</article>
+	}
+	function Other() @{
+		<u class="other">{'other'}</u>
+	}
+	function FlatOld() @{
+		<VaporTransition css={false} onLeave={(_el: Element, done: () => void) => leaves.push(done)}>
+			<VaporKeepAlive>
+				@if (page.value) {
+					<FlatPage />
+				} @else {
+					<Other />
+				}
+			</VaporKeepAlive>
+		</VaporTransition>
+	}
+	function Old() @{
+		<VaporTransition css={false} onLeave={(_el: Element, done: () => void) => leaves.push(done)}>
+			<VaporKeepAlive>
+				@if (page.value) {
+					<Page />
+				} @else {
+					<Other />
+				}
+			</VaporKeepAlive>
+		</VaporTransition>
+	}
+	function start(old: unknown = Old) {
+		const New = defineComponent({
+			async setup() {
+				await new Promise(() => {});
+				return () => h('p', 'new');
+			},
+		});
+		const Root = defineComponent({
+			setup: () => () =>
+				h(
+					Suspense,
+					{ timeout: -1 },
+					{
+						default: () =>
+							route.value === 'old' ? h(old as never, { key: 'old' }) : h(New, { key: 'new' }),
+						fallback: () => h('i', 'loading'),
+					},
+				),
+		});
+		const handled: string[] = [];
+		const app = createApp(Root).use(vaporInteropPlugin);
+		app.config.errorHandler = (error) => handled.push(String(error));
+		app.mount(container);
+		return { app, handled };
+	}
+	beforeEach(() => {
+		bad.value = false;
+		page.value = true;
+		route.value = 'old';
+		leaves.length = 0;
+		rendered.length = 0;
+	});
+
+	it('shows nothing on the leaving page when its Suspense settles inside the pending round', async () => {
+		const { app, handled } = start();
+		await wait(0);
+		route.value = 'new';
+		await flush();
+		bad.value = true;
+		await flush();
+		page.value = false;
+		await flush();
+		expect(leaves.length).toBe(1);
+		finish_x(Done);
+		await wait(120);
+		expect(container.querySelector('.leave-caught')).toBeNull();
+		expect(rendered).toEqual([]);
+		for (const done of leaves.splice(0)) done();
+		await wait(60);
+		page.value = true;
+		await wait(120);
+		expect(container.querySelector('.leave-d')?.textContent).toBe('ok');
+		expect(rendered).toEqual([]);
+		expect(handled).toEqual(['Error: E']);
+		app.unmount();
+	});
+
+	it('shows nothing on the leaving page when the pending round goes back', async () => {
+		const { app, handled } = start(FlatOld);
+		await wait(0);
+		route.value = 'new';
+		await flush();
+		bad.value = true;
+		await flush();
+		page.value = false;
+		await flush();
+		expect(leaves.length).toBe(1);
+		route.value = 'old';
+		await wait(120);
+		expect(container.querySelector('.leave-caught')).toBeNull();
+		expect(rendered).toEqual([]);
+		for (const done of leaves.splice(0)) done();
+		await wait(60);
+		page.value = true;
+		await wait(120);
+		expect(container.querySelector('.leave-d')?.textContent).toBe('ok');
+		expect(rendered).toEqual([]);
+		expect(handled).toEqual(['Error: E']);
+		app.unmount();
+	});
+});
+
+// Review RG3's Codex round: a hook that resets the @try for its own render
+// error, and the poll's timer after the app unmounts.
+describe('tsrx-vue a render-time own error and a reset, and the poll timer', () => {
+	const text = (tag: string, value: string) =>
+		Object.assign(document.createElement(tag), { textContent: value });
+	const boundary = (
+		content: () => unknown,
+		fallback: (error: unknown, reset: () => void) => unknown,
+	) => h(TsrxErrorBoundary as never, { content, fallback });
+	function loader() {
+		let finish: () => void = () => {};
+		const Load = defineComponent({
+			async setup() {
+				await new Promise<void>((resolve) => (finish = resolve));
+				return () => h('u', 'ready');
+			},
+		});
+		return { Load, finish: () => finish() };
+	}
+	function start(Root: unknown) {
+		const handled: string[] = [];
+		const app = createApp(Root as never).use(vaporInteropPlugin);
+		app.config.errorHandler = (error) => handled.push((error as Error).message);
+		app.mount(container);
+		return { app, handled };
+	}
+
+	it('leaves a render-time own error behind when a hook resets the @try during that render', async () => {
+		const catches: string[] = [];
+		let seed = true;
+		let once = true;
+		let retry: () => void = () => {};
+		const seen: string[] = [];
+		const { Load, finish } = loader();
+		const Host = defineComponent({
+			setup() {
+				onErrorCaptured((error) => {
+					seen.push((error as Error).message);
+					if ((error as Error).message === 'A') {
+						retry();
+						return false;
+					}
+				});
+				return () =>
+					h('section', [
+						h(Load),
+						boundary(
+							() => {
+								if (seed) throw new Error('seed');
+								watch(
+									() => 1,
+									() => {
+										if (once) {
+											once = false;
+											throw new Error('A');
+										}
+									},
+									{ immediate: true },
+								);
+								return text('p', 'body');
+							},
+							(error, reset) => {
+								retry = reset;
+								catches.push((error as Error).message);
+								return text('b', (error as Error).message);
+							},
+						),
+					]);
+			},
+		});
+		const { app, handled } = start({
+			setup: () => () =>
+				h(Suspense, null, { default: () => h(Host), fallback: () => h('i', 'wait') }),
+		});
+		await flush();
+		seed = false;
+		retry();
+		await flush();
+		finish();
+		await wait(120);
+		expect(container.innerHTML.replace(/<!--[^]*?-->/g, '')).toBe(
+			'<section><u>ready</u><p>body</p></section>',
+		);
+		expect(catches).toEqual(['seed']);
+		expect(seen).toEqual(['A']);
+		expect(handled).toEqual([]);
+		app.unmount();
+	});
+
+	it('shows nothing for a render-time own error on a page a KeepAlive put away', async () => {
+		const catches: string[] = [];
+		const bad = ref(false);
+		const page = ref(true);
+		const Never = defineComponent({
+			async setup() {
+				await new Promise(() => {});
+				return () => h('u', 'never');
+			},
+		});
+		const Page = defineComponent({
+			setup: () => () =>
+				h(Suspense, null, {
+					default: () =>
+						h('section', [
+							boundary(
+								() => {
+									if (bad.value) {
+										watch(
+											() => 1,
+											() => {
+												throw new Error('E');
+											},
+											{ immediate: true },
+										);
+									}
+									return text('p', 'body');
+								},
+								(error) => {
+									catches.push((error as Error).message);
+									return text('b', (error as Error).message);
+								},
+							),
+							h(Never),
+						]),
+					fallback: () => h('i', 'wait'),
+				}),
+		});
+		const Other = defineComponent({ setup: () => () => h('u', 'other') });
+		const { app, handled } = start({
+			setup: () => () => h(KeepAlive, null, { default: () => (page.value ? h(Page) : h(Other)) }),
+		});
+		await flush();
+		page.value = false;
+		await flush();
+		bad.value = true;
+		await flush();
+		page.value = true;
+		await wait(60);
+		expect(catches).toEqual([]);
+		expect(handled).toEqual(['E']);
+		app.unmount();
+	});
+
+	it('shows nothing for a render-time own error on a page leaving a VaporKeepAlive', async () => {
+		const vapor = Vue as unknown as {
+			createComponent: (component: unknown, props?: unknown, slots?: unknown) => unknown;
+			defineVaporComponent: (setup: () => unknown) => unknown;
+			createIf: (condition: () => unknown, yes: () => unknown, no?: () => unknown) => unknown;
+		};
+		const catches: string[] = [];
+		const bad = ref(false);
+		const page = ref(true);
+		const route = ref('old');
+		const leaves: Array<() => void> = [];
+		const Page = vapor.defineVaporComponent(() =>
+			vapor.createComponent(TsrxErrorBoundary, {
+				content: () => () => {
+					if (bad.value) {
+						watch(
+							() => 1,
+							() => {
+								throw new Error('E');
+							},
+							{ immediate: true },
+						);
+					}
+					return text('p', 'body');
+				},
+				fallback: () => (error: unknown) => {
+					catches.push((error as Error).message);
+					return text('b', (error as Error).message);
+				},
+			}),
+		);
+		const Other = vapor.defineVaporComponent(() => text('u', 'other'));
+		const Old = vapor.defineVaporComponent(() =>
+			vapor.createComponent(
+				VaporTransition,
+				{ css: () => false, onLeave: () => (_el: Element, done: () => void) => leaves.push(done) },
+				{
+					default: () =>
+						vapor.createComponent(VaporKeepAlive, null, {
+							default: () =>
+								vapor.createIf(
+									() => page.value,
+									() => vapor.createComponent(Page),
+									() => vapor.createComponent(Other),
+								),
+						}),
+				},
+			),
+		);
+		const New = defineComponent({
+			async setup() {
+				await new Promise(() => {});
+				return () => h('p', 'new');
+			},
+		});
+		const { app, handled } = start({
+			setup: () => () =>
+				h(
+					Suspense,
+					{ timeout: -1 },
+					{
+						default: () =>
+							route.value === 'old' ? h(Old as never, { key: 'old' }) : h(New, { key: 'new' }),
+						fallback: () => h('i', 'wait'),
+					},
+				),
+		});
+		await flush();
+		route.value = 'new';
+		await flush();
+		page.value = false;
+		await flush();
+		expect(leaves.length).toBe(1);
+		bad.value = true;
+		await flush();
+		expect(catches).toEqual([]);
+		for (const done of leaves.splice(0)) done();
+		await wait(60);
+		expect(catches).toEqual([]);
+		expect(handled).toEqual(['E']);
+		app.unmount();
+	});
+
+	it('leaves no poll timer behind once the app unmounts', async () => {
+		const bad = ref(false);
+		const { Load } = loader();
+		const live = new Set<unknown>();
+		const original_set = globalThis.setTimeout;
+		const original_clear = globalThis.clearTimeout;
+		globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+			const handle: unknown = original_set(
+				() => {
+					live.delete(handle);
+					fn();
+				},
+				ms,
+				...(rest as []),
+			);
+			if (ms === 50) live.add(handle);
+			return handle;
+		}) as typeof setTimeout;
+		globalThis.clearTimeout = ((handle: unknown) => {
+			live.delete(handle);
+			return original_clear(handle as never);
+		}) as typeof clearTimeout;
+		try {
+			const { app, handled } = start({
+				setup: () => () =>
+					h(Suspense, null, {
+						default: () =>
+							h('section', [
+								h(Load),
+								boundary(
+									() => {
+										watch(
+											bad,
+											() => {
+												if (bad.value) throw new Error('E');
+											},
+											{ flush: 'sync' },
+										);
+										return text('p', 'body');
+									},
+									() => text('b', 'caught'),
+								),
+							]),
+						fallback: () => h('i', 'wait'),
+					}),
+			});
+			await flush();
+			bad.value = true;
+			await flush();
+			expect(live.size).toBe(1);
+			app.unmount();
+			await flush();
+			expect(live.size).toBe(0);
+			expect(handled).toEqual(['E']);
+		} finally {
+			globalThis.setTimeout = original_set;
+			globalThis.clearTimeout = original_clear;
+		}
 	});
 });
