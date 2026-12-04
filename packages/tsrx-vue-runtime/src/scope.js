@@ -57,31 +57,47 @@ function create_scope() {
 }
 
 /**
- * Makes a scope's `<select>` updates its parent's. Vapor applies a select's
- * `v-model` again after the effects of the instance it registered on
- * (`selectUpdates`) run, so the selection follows options whose value
- * changes. A scope's effects are the scope's own, so an option in a branch,
- * of a select in the component around it, changed its value without the
- * select following. Sharing the set and the job that runs it, the scope's
- * effects run the parent's select updates as the parent's own effects do,
- * and a select in the branch registers with the parent, which a scope in a
- * scope reaches through its own.
+ * Has a scope's effects apply its parent's `<select>` models again too.
+ * Vapor applies a select's `v-model` again after the effects of the
+ * instance it registered on run (`selectUpdates`, a set of updates), so the
+ * selection follows options whose value changes. A scope's effects are the
+ * scope's own, so an option in a branch, of a select in the component
+ * around it, changed its value without the select following. The scope's
+ * set holds what a select in the branch registers, as before, and lists its
+ * parent's after them (`ParentSelectUpdates`), which a scope in a scope
+ * reaches through its own. The parent's effects still apply only the
+ * parent's.
  *
  * @param {ComponentInternalInstance} instance
  */
 function share_select_updates(instance) {
-	const parent = /** @type {Record<string, unknown> | null} */ (
-		/** @type {unknown} */ (instance.parent)
-	);
+	const parent = /** @type {SelectInstance | null} */ (/** @type {unknown} */ (instance.parent));
 	if (!parent) return;
-	for (const key of ['selectUpdates', 'selectUpdateJob']) {
-		Object.defineProperty(instance, key, {
-			get: () => parent[key],
-			set: (/** @type {unknown} */ value) => {
-				parent[key] = value;
-			},
-			configurable: true,
-		});
+	/** @type {SelectInstance} */ (/** @type {unknown} */ (instance)).selectUpdates =
+		new ParentSelectUpdates(parent);
+}
+
+/** @typedef {{ selectUpdates?: Set<() => void> }} SelectInstance */
+
+/**
+ * A scope's select updates: its own, then its parent's, in size and in
+ * order, which is all Vapor reads of the set besides `add` and `delete`.
+ */
+class ParentSelectUpdates extends Set {
+	/** @param {SelectInstance} parent */
+	constructor(parent) {
+		super();
+		this.parent = parent;
+	}
+
+	get size() {
+		return super.size + (this.parent.selectUpdates?.size ?? 0);
+	}
+
+	[Symbol.iterator]() {
+		const parent = this.parent.selectUpdates;
+		const all = parent ? [...super.values(), ...parent] : [...super.values()];
+		return /** @type {SetIterator<() => void>} */ (/** @type {unknown} */ (all.values()));
 	}
 }
 

@@ -68,6 +68,23 @@ function InBranch() @{
 	</main>
 }
 
+const count = ref(0);
+
+// A select whose options share a value, in a branch with setup statements,
+// beside text its component updates.
+function Duplicates() @{
+	<main class="duplicates">
+		@if (on.value) {
+			const label = 'first';
+			<select v-model={selected.value}>
+				<option value="B">{label}</option>
+				<option value="B">{'second'}</option>
+			</select>
+		}
+		<b>{String(count.value)}</b>
+	</main>
+}
+
 const hosts = { Merging, Statements, Grouped, InBranch };
 type Shape = keyof typeof hosts;
 
@@ -96,6 +113,7 @@ function peek() {
 
 describe('tsrx-vue a select whose options render in a scope', () => {
 	beforeEach(() => {
+		count.value = 0;
 		on.value = true;
 		option_value.value = 'A';
 		selected.value = 'B';
@@ -148,4 +166,22 @@ describe('tsrx-vue a select whose options render in a scope', () => {
 			});
 		}
 	}
+
+	it("keeps the choice made in a branch's select when its component updates", async () => {
+		const app = createVaporApp(Duplicates);
+		app.mount(container);
+		await flush();
+		const select = container.querySelector('select') as HTMLSelectElement;
+		expect(select.selectedIndex).toBe(0);
+		select.selectedIndex = 1;
+		select.dispatchEvent(new Event('change'));
+		await flush();
+		count.value++;
+		await flush();
+		// The component's own effects apply only its own selects' models: this
+		// one registered with the scope.
+		expect(container.querySelector('b')?.textContent).toBe('1');
+		expect(select.selectedIndex).toBe(1);
+		app.unmount();
+	});
 });

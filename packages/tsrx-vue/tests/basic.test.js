@@ -7952,7 +7952,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(code).not.toContain('__TsrxFragmentScope');
 	});
 
-	it("tells a fragment branch's string component tag by the binding the tag reads", () => {
+	it("counts only the bindings a fragment branch's component tag may read", () => {
 		const { code } = compile(
 			`function Child() @{
 				<b>{'child'}</b>
@@ -8031,12 +8031,13 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		);
 
 		// A same-named string, or a same-named binding assigned again, in
-		// another function or in an outer scope the component shadows, isn't
-		// what the tag reads, and reading a binding in a destructuring default
-		// doesn't assign it.
+		// another function can't be what the tag reads, and reading a binding
+		// in a destructuring default doesn't assign it.
 		expect(flat(code)).toContain(flat(`<div><__TsrxFragmentScope v-if={props.on}`));
-		expect(flat(code)).toContain(flat(`<p><__TsrxFragmentScope v-if={props.on}`));
 		expect(flat(code)).toContain(flat(`<section><__TsrxFragmentScope v-if={props.on}`));
+		// One in a scope around the tag still counts, as on main, even where
+		// the component shadows it.
+		expect(flat(code)).toContain(flat(`<p>{props.on ? <><Shadowed /><i /></> : null}`));
 		// A write the analysis doesn't mark as a reassignment (behind `!`, or a
 		// `for … of` head) counts as on main: not at all. Its string may name
 		// an element, which renders in the scope.
@@ -8045,12 +8046,13 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(flat(code)).toContain(flat(`<article>{props.on ? <><Reassigned /><i /></> : null}`));
 	});
 
-	it("resolves a fragment branch's component tag in a parameter default outside the function's body", () => {
+	it("counts a string in any scope around a fragment branch's component tag, as on main", () => {
 		const { code } = compile(
 			`function Registered() @{
 				<b>{'registered'}</b>
 			}
 			const Tag = 'Registered';
+			const Base = 'Registered';
 			function make(
 				name: string,
 				output = <div>
@@ -8066,51 +8068,67 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 				const Tag = Registered;
 				return output;
 			}
-			function own(
-				Tag: any,
-				output = <p>
-					@if (Tag) {
+			function render(Tag: any, name: string) {
+				return <p>
+					@if (name) {
 						<>
 							<Tag />
 							<i />
 						</>
 					}
-					{String(Tag)}
-				</p>,
-			) {
-				return output;
+					{name}
+				</p>;
 			}
-			const named = function Named(
-				output = <section>
-					@if (output) {
-						<>
-							<Named />
-							<i />
-						</>
-					}
-					{'named'}
-				</section>,
+			function alias(
+				name: string,
+				draw = () => {
+					const Aliased = Base;
+					return <section>
+						@if (name) {
+							<>
+								<Aliased />
+								<i />
+							</>
+						}
+						{name}
+					</section>;
+				},
 			) {
-				const Named = 'Registered';
-				return [output, Named];
-			};
+				const Base = Registered;
+				return draw();
+			}
 			export function App(props: { name: string }) @{
 				<>
 					{make(props.name)}
-					{own(Registered)}
-					{named()}
+					{render(Tag, props.name)}
+					{alias(props.name)}
+					@for (const Tag of [
+						<article>
+							@if (props.name) {
+								<>
+									<Tag />
+									<i />
+								</>
+							}
+							{props.name}
+						</article>,
+					]) {
+						<nav>{Tag}</nav>
+					}
 				</>
 			}`,
 			'App.tsrx',
 		);
 
-		// A parameter's default can't see what the function's body declares:
-		// `<Tag />` there reads the module's string.
+		// A parameter's default can't see what the function's body declares,
+		// a parameter may hold the module's string, and a `@for`'s iterable
+		// reads outside its rows: the analysis's scopes don't tell those
+		// apart, so a string declared in any scope around the tag counts.
 		expect(flat(code)).toContain(flat(`<div>{name ? <><Tag /><i /></> : null}`));
-		// It sees the function's parameters, and a function expression's own
-		// name.
-		expect(flat(code)).toContain(flat(`<p><__TsrxFragmentScope v-if={Tag}`));
-		expect(flat(code)).toContain(flat(`<section><__TsrxFragmentScope v-if={output}`));
+		expect(flat(code)).toContain(flat(`<p>{name ? <><Tag /><i /></> : null}`));
+		expect(flat(code)).toContain(flat(`<section>{name ? <><Aliased /><i /></> : null}`));
+		expect(flat(code)).toContain(flat(`<article>{props.name ? <><Tag /><i /></> : null}`));
+		expect(code).not.toContain('TsrxFragmentScope v-if');
 	});
 
 	it("keeps main's lowering where scoping a fragment branch would leave another choice a createIf, and scopes a dynamic tag beside a @try as main does", () => {

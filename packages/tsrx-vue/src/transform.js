@@ -3994,84 +3994,73 @@ function resolves_in_owner(node, fragment = false) {
 }
 
 /**
- * Whether a component tag's name may hold a string: the binding it reads
- * (`tag_binding`) starts as one (`string_valued`) or is assigned again
- * (`binding_holds_string`). Without the scope analysis, or for a tag it
- * can't place, any binding of that name in the module counts.
+ * Whether a component tag's name may hold a string: a binding of that name
+ * that the tag may read (`reads_string`) starts as one (`string_valued`) or
+ * is assigned again. The scope analysis doesn't record a tag as a
+ * reference, so this goes by name, as before, but only through the scopes
+ * around the tag: a binding in another function or block can't be what it
+ * reads. Every scope around it counts, not only the innermost one that
+ * declares the name: the analysis puts a function's parameters and body in
+ * one scope, where a parameter's default can't see the body.
  *
  * @param {ESTreeJSX.JSXIdentifier} name
  * @returns {boolean}
  */
 function holds_string(name) {
-	if (!/^[A-Z]/.test(name.name)) return false;
-	const binding = tag_binding(name);
-	if (binding === undefined) return named_string(name.name, new Set());
-	return !!binding && binding_holds_string(binding, new Set());
+	return (
+		/^[A-Z]/.test(name.name) &&
+		reads_string(
+			/** @type {{ name: string, start?: unknown }} */ (/** @type {unknown} */ (name)),
+			new Set(),
+		)
+	);
 }
 
 /**
- * The binding a JSX tag name reads, which the scope analysis doesn't record
- * as a reference: the innermost declaration of that name in a scope around
- * the tag that the tag can see (`hidden_at`). `null` for a global;
- * `undefined` without the scope analysis, or for a tag the transform made.
+ * Whether a binding named as `node` (a tag's name or an identifier) in a
+ * scope whose node contains `node` may hold a string
+ * (`binding_holds_string`). Without the scope analysis's positions, for a
+ * node the transform made, any binding of that name in the module counts.
  *
- * @param {ESTreeJSX.JSXIdentifier} name
- * @returns {Binding | null | undefined}
- */
-function tag_binding(name) {
-	const position = /** @type {{ start?: unknown }} */ (/** @type {unknown} */ (name)).start;
-	if (!owner_resolver || typeof position !== 'number') return undefined;
-	/** @type {Array<{ node: AST.Node, scope: ScopeInterface, size: number }>} */
-	const around = [];
-	for (const [node, scope] of owner_resolver.analysis.scopes) {
-		const { start, end } = /** @type {{ start?: unknown, end?: unknown }} */ (
-			/** @type {unknown} */ (node)
-		);
-		if (
-			typeof start === 'number' &&
-			typeof end === 'number' &&
-			start <= position &&
-			position < end
-		) {
-			around.push({ node, scope, size: end - start });
-		}
-	}
-	around.sort((a, b) => a.size - b.size);
-	for (const { node, scope } of around) {
-		const binding = scope.declarations.get(name.name);
-		if (binding && !hidden_at(node, binding, position)) return binding;
-	}
-	return owner_resolver.analysis.scope.declarations.get(name.name) ?? null;
-}
-
-/**
- * Whether `binding`, which the analysis declares in the scope of `node`, is
- * out of sight at `position`, where the analysis's one scope covers code
- * that JavaScript keeps apart: a function's parameters see its parameters
- * and its own name, never what its body declares, and a `switch`'s
- * discriminant sees nothing its cases declare.
- *
- * @param {AST.Node} node
- * @param {Binding} binding
- * @param {number} position
+ * @param {{ name: string, start?: unknown }} node
+ * @param {Set<Binding>} seen bindings already followed, against cycles
  * @returns {boolean}
  */
-function hidden_at(node, binding, position) {
-	if (node.type === 'SwitchStatement') return contains(node.discriminant, position);
-	if (
-		node.type !== 'FunctionDeclaration' &&
-		node.type !== 'FunctionExpression' &&
-		node.type !== 'ArrowFunctionExpression'
-	) {
-		return false;
+function reads_string(node, seen) {
+	if (!owner_resolver) return false;
+	const position = node.start;
+	for (const declaration of declarations_named(node.name)) {
+		if (
+			(typeof position !== 'number' || contains(declaration.node, position)) &&
+			binding_holds_string(declaration.binding, seen)
+		) {
+			return true;
+		}
 	}
-	return (
-		node.params.some((param) => contains(/** @type {AST.Node} */ (param), position)) &&
-		binding.declaration_kind !== 'param' &&
-		binding.declaration_kind !== 'rest_param' &&
-		// A named function expression's own name, in its scope too.
-		!(node.type === 'FunctionExpression' && binding.node === node.id)
-	);
+	return false;
+}
+
+/**
+ * Every binding named `name` in the module, with the node of the scope
+ * that declares it; kept for the transform.
+ *
+ * @param {string} name
+ * @returns {Array<{ node: AST.Node, binding: Binding }>}
+ */
+function declarations_named(name) {
+	const resolver = /** @type {OwnerResolver} */ (owner_resolver);
+	let index = resolver.declarations;
+	if (!index) {
+		index = resolver.declarations = new Map();
+		for (const [node, scope] of resolver.analysis.scopes) {
+			for (const [declared, binding] of scope.declarations) {
+				let list = index.get(declared);
+				if (!list) index.set(declared, (list = []));
+				if (!list.some((entry) => entry.binding === binding)) list.push({ node, binding });
+			}
+		}
+	}
+	return index.get(name) ?? [];
 }
 
 /**
@@ -4089,11 +4078,11 @@ function contains(node, position) {
 }
 
 /**
- * Whether `binding` may hold a string: it starts as one (`string_valued`),
- * or it is assigned again, which may give it one.
+ * Whether `binding` may hold a string: it is assigned again, which may give
+ * it one, or it starts as one (`string_valued`).
  *
  * @param {Binding} binding
- * @param {Set<Binding | string>} seen bindings and names already followed, against cycles
+ * @param {Set<Binding>} seen
  * @returns {boolean}
  */
 function binding_holds_string(binding, seen) {
@@ -4106,31 +4095,12 @@ function binding_holds_string(binding, seen) {
 }
 
 /**
- * Whether a binding named `name`, in any scope of the module, may hold a
- * string (`binding_holds_string`): for a name without the scope analysis's
- * binding.
- *
- * @param {string} name
- * @param {Set<Binding | string>} seen bindings and names already followed, against cycles
- * @returns {boolean}
- */
-function named_string(name, seen) {
-	if (!owner_resolver || seen.has(name)) return false;
-	seen.add(name);
-	for (const scope of owner_resolver.analysis.scopes.values()) {
-		const binding = scope.declarations.get(name);
-		if (binding && binding_holds_string(binding, seen)) return true;
-	}
-	return false;
-}
-
-/**
  * Whether `node` may evaluate to a string: a string or template literal, a
  * concatenation, `String(…)`, a choice or a logical expression with such a
- * side, or a name whose binding may hold one (`binding_holds_string`).
+ * side, or a name that may hold one (`reads_string`).
  *
  * @param {AST.Node} node
- * @param {Set<Binding | string>} seen
+ * @param {Set<Binding>} seen
  * @returns {boolean}
  */
 function string_valued(node, seen) {
@@ -4148,11 +4118,8 @@ function string_valued(node, seen) {
 			return string_valued(value.consequent, seen) || string_valued(value.alternate, seen);
 		case 'LogicalExpression':
 			return string_valued(value.left, seen) || string_valued(value.right, seen);
-		case 'Identifier': {
-			const binding = resolve_reference(/** @type {AST.Identifier} */ (value));
-			if (binding === undefined) return named_string(value.name, seen);
-			return !!binding && binding_holds_string(binding, seen);
-		}
+		case 'Identifier':
+			return reads_string(value, seen);
 		default:
 			return false;
 	}
@@ -4345,6 +4312,7 @@ function is_owner_source(source) {
  *   analysis: OwnerAnalysis,
  *   references?: Map<string, Binding | null>,
  *   tainted?: Set<Binding>,
+ *   declarations?: Map<string, Array<{ node: AST.Node, binding: Binding }>>,
  * }} OwnerResolver
  */
 
