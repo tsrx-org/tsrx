@@ -3,12 +3,14 @@
 /** @import { VaporRuntime } from '../types/vapor-runtime' */
 
 import * as Vue from 'vue';
-import { ErrorCodes, getCurrentInstance, handleError, resolveDirective } from 'vue';
+import { createVNode, ErrorCodes, getCurrentInstance, handleError, resolveDirective } from 'vue';
 import { define_vapor_flag, own_instance, renders_on_server } from './vapor-component.js';
 
 // Apart from the boundary runtime (`error-boundary.js`), which reads Vue's
 // whole namespace: an app that renders a scope and no `@try` doesn't bundle
 // that. `error-boundary.js` re-exports these, so imports from there still work.
+
+/** @typedef {{ provides: object }} ProvidingInstance */
 
 /**
  * Renders what `__content` returns, as its setup. Used by the `@tsrx/vue`
@@ -89,8 +91,10 @@ function create_fragment_scope() {
  * Vue renders the scope as a functional component after the content around
  * it has returned, outside any setup, so this runs `content` right away, as
  * the branch's IIFE ran before `TsrxScope`: its statements run in the setup
- * of the component that renders the branch, where `provide` and
- * `onServerPrefetch` work, and a throw reaches the `@catch` around it.
+ * of the component that renders the branch, where `onServerPrefetch` works,
+ * and a throw reaches the `@catch` around it. What they `provide` there
+ * reaches the branch's output only, not the component's other children, as
+ * from the scope's own setup on the client.
  * Elsewhere it returns `content`, for `TsrxScope` to run as its setup.
  *
  * @param {() => unknown} content
@@ -98,8 +102,63 @@ function create_fragment_scope() {
  */
 export function scope_content(content) {
 	if (!renders_on_server()) return content;
-	const rendered = content();
-	return () => rendered;
+	const instance = /** @type {ProvidingInstance | null} */ (
+		/** @type {unknown} */ (getCurrentInstance())
+	);
+	if (!instance) {
+		const rendered = content();
+		return () => rendered;
+	}
+	// As the scope's own setup on the client, a child of this component's,
+	// `provide` writes to a copy of this component's provides, which only the
+	// branch's output gets (through `TsrxScope`'s own provides), never this component's other
+	// children: Vue's `provide` writes to the current instance's own provides
+	// once they differ from its parent's. What Vue runs for another component
+	// meanwhile, such as an error hook of a parent that a watcher's throw
+	// calls, provides to that one, as before. `inject` there still reads what
+	// the parent provides, not what this component does, as before: it reads
+	// the parent's provides, which the parent's own code can provide to too.
+	const { provides } = instance;
+	const own = Object.create(provides);
+	instance.provides = own;
+	/** @type {unknown} */
+	let rendered;
+	try {
+		rendered = content();
+	} finally {
+		instance.provides = provides;
+	}
+	if (Reflect.ownKeys(own).length === 0) return () => rendered;
+	/** @returns {unknown} */
+	const provide_to_output = () => {
+		// `TsrxScope` calls this as Vue's server renderer renders it as a
+		// functional component: its instance is the rendering one, which a vnode
+		// made now records as its `ctx` (`getCurrentInstance()` prefers a setup
+		// running around the render, as when `renderToString` is called in a
+		// setup). The scope's children inherit its provides, so what the
+		// statements provided reaches the branch's output only, and no component
+		// is added: `$parent`, global mixins and `useId()` see main's tree. A
+		// component that hands the scope a function of its own that calls this
+		// one leaves the scope rendering it, so the scope's type counts too.
+		const scope =
+			/** @type {{ ctx: (ProvidingInstance & { props: Record<string, unknown>; type: unknown }) | null }} */ (
+				/** @type {unknown} */ (createVNode('i'))
+			).ctx;
+		if (
+			scope &&
+			(scope.props.__content === provide_to_output ||
+				scope.type === TsrxScope ||
+				scope.type === TsrxFragmentScope)
+		) {
+			const inherited = /** @type {Record<PropertyKey, unknown>} */ (Object.create(scope.provides));
+			for (const key of Reflect.ownKeys(own)) {
+				inherited[key] = /** @type {Record<PropertyKey, unknown>} */ (own)[key];
+			}
+			scope.provides = inherited;
+		}
+		return rendered;
+	};
+	return provide_to_output;
 }
 
 /**
