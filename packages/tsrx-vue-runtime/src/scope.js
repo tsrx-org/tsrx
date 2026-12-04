@@ -137,12 +137,19 @@ export function scope_content(content) {
 		// running around the render, as when `renderToString` is called in a
 		// setup). The scope's children inherit its provides, so what the
 		// statements provided reaches the branch's output only, and no component
-		// is added: `$parent`, global mixins and `useId()` see main's tree.
+		// is added: `$parent`, global mixins and `useId()` see main's tree. A
+		// component that hands the scope a function of its own that calls this
+		// one leaves the scope rendering it, so the scope's type counts too.
 		const scope =
-			/** @type {{ ctx: (ProvidingInstance & { props: Record<string, unknown> }) | null }} */ (
+			/** @type {{ ctx: (ProvidingInstance & { props: Record<string, unknown>; type: unknown }) | null }} */ (
 				/** @type {unknown} */ (createVNode('i'))
 			).ctx;
-		if (scope && scope.props.__content === provide_to_output) {
+		if (
+			scope &&
+			(scope.props.__content === provide_to_output ||
+				scope.type === TsrxScope ||
+				scope.type === TsrxFragmentScope)
+		) {
 			const inherited = /** @type {Record<PropertyKey, unknown>} */ (Object.create(scope.provides));
 			for (const key of Reflect.ownKeys(own)) {
 				inherited[key] = /** @type {Record<PropertyKey, unknown>} */ (own)[key];

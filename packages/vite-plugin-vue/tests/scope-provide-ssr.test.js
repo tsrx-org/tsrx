@@ -16,6 +16,7 @@ import { tsrxVue } from '../src/index.js';
 const FIXTURES = {
 	'provide.tsrx': `import { createSSRApp, defineComponent, getCurrentInstance, h, inject, onErrorCaptured, onServerPrefetch, provide, useId, watchEffect } from 'vue';
 import { renderToString } from 'vue/server-renderer';
+import { TsrxScope, scope_content } from '@tsrx/vue/scope';
 function Reader(props: { tag: string }) @{
 	const value = inject('key', 'none');
 	<i>{props.tag + ':' + value}</i>
@@ -215,6 +216,24 @@ function Outer() @{
 }
 export function Reenters() @{
 	<Outer />
+}
+// A component that hands \`TsrxScope\` a function of its own around the
+// branch's content.
+const Forward = defineComponent({
+	props: ['__content'],
+	setup(props) {
+		return () => h(TsrxScope, { __content: () => props.__content() });
+	},
+});
+export function Forwards() @{
+	const content = scope_content(() => {
+		provide('key', 'branch');
+		return <Reader tag="fwd" />;
+	});
+	<div>
+		<Forward __content={content} />
+		<Reader tag="after" />
+	</div>
 }`,
 };
 
@@ -350,6 +369,10 @@ describe("[vue] provide and inject in a branch's statements on the server", () =
 		expect(module.reentered.map((html) => html.replace(/<!--.*?-->/g, ''))).toEqual([
 			'<div><u>ParentOf/TsrxScope</u></div>',
 		]);
+	});
+
+	it('reach the output of a scope that a component forwards the content to', async () => {
+		expect(await render('Forwards')).toBe('<div><i>fwd:branch</i><i>after:none</i></div>');
 	});
 
 	// A global `serverPrefetch` mixin makes each stateful component an async
