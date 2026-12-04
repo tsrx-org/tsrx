@@ -7451,6 +7451,37 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(code).not.toContain("'PAINT'");
 	});
 
+	it("leaves a scope in a component's slot expression to that component, not a Fragment's", () => {
+		const { code } = compile(
+			`import { Fragment } from 'vue';
+			import { Holder } from './holder';
+			export function App(props: { on: boolean }) @{
+				<div>
+					<Holder>
+						{<div>
+							@if (props.on) {
+								const inner = 1;
+								<b v-held title={String(inner)} />
+							}
+							{'tail'}
+						</div>}
+					</Holder>
+					@if (props.on) {
+						const n = 1;
+						<Fragment>{<i v-frag title={String(n)} />}</Fragment>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// Holder renders the expression in its slot, so the scope there resolves
+		// with Holder, as without the scope; a Fragment renders its children in
+		// place.
+		expect(code).not.toContain("'held'");
+		expect(code).toContain("vFrag = _$_owner_directive(_$_owner, 'frag'),");
+	});
+
 	it('leaves a directive whose binding would reach something else', () => {
 		const { code } = compile(
 			`import { Wrap } from './wrap';

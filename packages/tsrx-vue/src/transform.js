@@ -5031,21 +5031,26 @@ function resolve_scope_directives(program, transform_context) {
 					let root_at = path.length - 1;
 					while (root_at > at && !is_jsx_node(path[root_at])) root_at -= 1;
 					while (root_at - 1 > at && is_jsx_node(path[root_at - 1])) root_at -= 1;
-					// JSX in an expression or a row in a component's children, inside
-					// the scope, renders in that component's slot, where
-					// vue-jsx-vapor resolves it with the slot's component: left out,
-					// as a render prop is.
-					const scope_at = path.lastIndexOf(
-						/** @type {AST.Node} */ (chain.findLast((link) => link.scope)?.fn),
-					);
-					const in_slot = path
-						.slice(scope_at + 1, root_at)
-						.some(
-							(node, index, between) =>
-								is_slot_component(node) &&
-								(between[index + 1] ?? path[root_at]) !==
-									/** @type {AST.TSRXJSXElement} */ (node).openingElement,
-						);
+					// JSX in an expression or a row in a component's children renders
+					// in that component's slot, where vue-jsx-vapor resolves it with
+					// the slot's component: left out, as a render prop is. Inside the
+					// scope, up to the JSX; and around the scope, from the function
+					// whose start keeps the owner, which can't see that component.
+					const scope_link = chain.findLast((link) => link.scope);
+					const scope_at = path.lastIndexOf(/** @type {AST.Node} */ (scope_link?.fn));
+					const owner_link = chain
+						.slice(0, chain.indexOf(/** @type {FunctionLink} */ (scope_link)))
+						.findLast((link) => !link.in_place);
+					const owner_at = owner_link ? path.indexOf(owner_link.fn) : -1;
+					const in_slot =
+						path
+							.slice(scope_at + 1, root_at)
+							.some(
+								(node, index, between) =>
+									is_slot_component(node) &&
+									(between[index + 1] ?? path[root_at]) !==
+										/** @type {AST.TSRXJSXElement} */ (node).openingElement,
+							) || in_slot_expression(path, owner_at, scope_at);
 					uses.push({
 						binding,
 						directive,
@@ -5410,11 +5415,39 @@ function is_function(node) {
 function is_slot_component(node) {
 	if (node.type !== 'JSXElement') return false;
 	const tag = /** @type {AST.TSRXJSXElement} */ (node).openingElement.name;
-	if (tag.type === 'JSXMemberExpression') return true;
-	if (tag.type !== 'JSXIdentifier' || /^[a-z]/.test(tag.name)) return false;
+	// vue-jsx-vapor renders a `Fragment`'s children in place, without a slot.
+	if (tag.type === 'JSXMemberExpression') return tag.property.name !== 'Fragment';
+	if (tag.type !== 'JSXIdentifier' || /^[a-z]/.test(tag.name) || tag.name === 'Fragment') {
+		return false;
+	}
 	return (
 		tag.name !== VAPOR_FOR_INTERNAL_NAME && !is_scope_element(node) && !BOUNDARY_NAMES.has(tag.name)
 	);
+}
+
+/**
+ * Whether the path between `from` and `to` (exclusive) runs from a component
+ * element's children through an expression child: JSX there renders in that
+ * component's slot. A child that is an element is hoisted to the JSX around
+ * the component instead, and an attribute's value is read under the parent.
+ *
+ * @param {AST.Node[]} path
+ * @param {number} from
+ * @param {number} to
+ * @returns {boolean}
+ */
+function in_slot_expression(path, from, to) {
+	for (let index = from + 1; index < to; index += 1) {
+		const node = path[index];
+		if (!is_slot_component(node)) continue;
+		if (path[index + 1] === /** @type {AST.TSRXJSXElement} */ (node).openingElement) continue;
+		for (let below = index + 1; below < to; below += 1) {
+			if (path[below].type === 'JSXExpressionContainer' && is_jsx_node(path[below - 1])) {
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 /**
