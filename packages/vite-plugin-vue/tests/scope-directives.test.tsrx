@@ -431,3 +431,114 @@ describe('tsrx-vue a branch rendered through TsrxScope', () => {
 		app.unmount();
 	});
 });
+
+// A branch of several nodes, or a dynamic tag, beside an expression child
+// renders through `TsrxFragmentScope` (#1589, #1596), and resolves its
+// directives as a `TsrxScope` branch does.
+const shown = ref(true);
+const tag = ref('section');
+const name = ref('Ann');
+
+function FragmentCounter() @{
+	const count = ref(0);
+	<button class="fragment-counter" onClick={() => count.value++}>
+		{String(count.value)}
+	</button>
+}
+
+function FragmentBranch() @{
+	<div class="fragment-directive">
+		@if (shown.value) {
+			<>
+				<FragmentCounter />
+				<i v-paint={'fragment'} />
+			</>
+		}
+		{name.value}
+	</div>
+}
+
+Object.assign(FragmentBranch, { directives: { paint } });
+
+function DynamicBranch() @{
+	<div class="dynamic-directive">
+		@if (shown.value) {
+			<{tag.value} class="tag">
+				<FragmentCounter />
+				<i v-paint={'dynamic'} />
+			</{tag.value}>
+		}
+		{name.value}
+	</div>
+}
+
+Object.assign(DynamicBranch, { directives: { paint } });
+
+describe('tsrx-vue a branch rendered through TsrxFragmentScope', () => {
+	it.each([
+		['FragmentBranch', FragmentBranch, '.fragment-directive', 'fragment'],
+		['DynamicBranch', DynamicBranch, '.dynamic-directive', 'dynamic'],
+	] as const)(
+		'%s applies a directive its component registered and keeps its state',
+		async (_, Component, host, label) => {
+			shown.value = true;
+			tag.value = 'section';
+			name.value = 'Ann';
+			const app = createVaporApp(Component);
+			const { warnings, errors } = track(app);
+			app.mount(container);
+			await nextTick();
+			expect(container.querySelector(host + ' i')?.textContent).toBe('painted:' + label);
+			const button = container.querySelector('.fragment-counter') as HTMLElement;
+			button.click();
+			await nextTick();
+			name.value = 'Bo';
+			await nextTick();
+			expect(container.querySelector('.fragment-counter')).toBe(button);
+			expect(button.textContent).toBe('1');
+			shown.value = false;
+			await nextTick();
+			shown.value = true;
+			await nextTick();
+			expect(container.querySelector(host + ' i')?.textContent).toBe('painted:' + label);
+			expect(warnings).toEqual([]);
+			expect(errors).toEqual([]);
+			app.unmount();
+		},
+	);
+
+	it.each([
+		[
+			'FragmentBranch',
+			FragmentBranch,
+			'<div class="fragment-directive"><!--[--><button class="fragment-counter">0</button><i></i><!--]-->Ann</div>',
+			'.fragment-directive',
+			'fragment',
+		],
+		[
+			'DynamicBranch',
+			DynamicBranch,
+			'<div class="dynamic-directive"><!--[--><section class="tag"><button class="fragment-counter">0</button><i></i></section><!--]-->Ann</div>',
+			'.dynamic-directive',
+			'dynamic',
+		],
+	] as const)(
+		'%s applies it as it hydrates server markup',
+		async (_, Component, html, host, label) => {
+			shown.value = true;
+			tag.value = 'section';
+			name.value = 'Ann';
+			container.innerHTML = html;
+			const button = container.querySelector('.fragment-counter');
+			const app = createVaporSSRApp(Component);
+			const { warnings, errors } = track(app);
+			app.mount(container);
+			await nextTick();
+			expect(container.querySelector('.fragment-counter')).toBe(button);
+			expect(container.querySelector(host + ' i')?.textContent).toBe('painted:' + label);
+			expect(warnings).toEqual([]);
+			expect(errors).toEqual([]);
+			app.unmount();
+		},
+	);
+});

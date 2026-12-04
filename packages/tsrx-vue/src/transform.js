@@ -315,6 +315,7 @@ const transform_jsx = createJsxTransform(vue_platform);
 export function transform(ast, source, filename, options, analysis) {
 	const outer = owner_resolver;
 	owner_resolver = analysis ? { analysis } : null;
+	directive_host = null;
 	try {
 		return transform_jsx(ast, source, filename, options);
 	} finally {
@@ -3938,13 +3939,65 @@ const BUILT_IN_DIRECTIVES = new Set([
 	'v-memo',
 ]);
 
+/**
+ * The names a module's code uses, while `render_element_ifs_as_directives`
+ * lowers it, and whether the host element it is at sits in a component's
+ * children: what `resolves_with_owner` needs. `null` elsewhere.
+ *
+ * @type {{ used: Set<string>, in_component: boolean } | null}
+ */
+let directive_host = null;
+
+/**
+ * Whether `resolve_scope_directives` resolves the custom directive
+ * `attribute` applies, in a branch that would render through
+ * `TsrxFragmentScope`, with the component rendering the branch, as it
+ * resolved without the scope (#1595): a conservative subset of the uses it
+ * resolves. The host element doesn't sit in a component's children (in slot
+ * content, vue-jsx-vapor resolves with the slot's component); the module
+ * doesn't use the binding vue-jsx-vapor would apply in its place (`vPaint`
+ * for `v-paint`), and the name has no capital second letter (`taken`); no
+ * other directive in the branch maps to that binding; and no function in
+ * the branch other than an IIFE holds the attribute, since such a function
+ * may render apart. `path` is the attribute's ancestors in the branch;
+ * `directives` the bindings seen in it, against a second name for one.
+ *
+ * @param {AST.Node} attribute
+ * @param {AST.Node[]} path
+ * @param {Map<string, string>} directives
+ * @returns {boolean}
+ */
+function resolves_with_owner(attribute, path, directives) {
+	if (!directive_host || directive_host.in_component) return false;
+	const directive = custom_directive(attribute);
+	const binding = directive && directive_binding(directive);
+	if (!directive || !binding || taken(directive_host.used, binding, directive)) return false;
+	if ((directives.get(binding) ?? directive) !== directive) return false;
+	directives.set(binding, directive);
+	return path.every(
+		(node, index) =>
+			!(
+				node.type === 'ArrowFunctionExpression' ||
+				node.type === 'FunctionExpression' ||
+				node.type === 'FunctionDeclaration' ||
+				node.type === 'ClassBody'
+			) ||
+			(node.type !== 'ClassBody' &&
+				!node.async &&
+				!node.generator &&
+				path[index - 1]?.type === 'CallExpression' &&
+				/** @type {AST.CallExpression} */ (path[index - 1]).callee === node),
+	);
+}
+
 /** Calls whose result is a ref object, which works from any instance. */
 const REF_FACTORIES = new Set(['ref', 'shallowRef', 'useTemplateRef']);
 
 /**
  * Whether an element in `node` has an attribute vue-jsx-vapor resolves on
  * the current instance: a custom directive, which it looks up with
- * `resolveDirective` (in the component's own `directives` too), or a `ref`
+ * `resolveDirective` (in the component's own `directives` too), unless the
+ * scope resolves it with the component (`resolves_with_owner`), or a `ref`
  * that may be a string, which registers in that instance's template refs
  * (`useTemplateRef`). A `ref` is safe only as a function of one parameter
  * (a second one gets that instance's refs), or as a `const` made by `ref()`,
@@ -3962,6 +4015,8 @@ const REF_FACTORIES = new Set(['ref', 'shallowRef', 'useTemplateRef']);
  */
 function resolves_in_owner(node, fragment = false) {
 	let found = false;
+	/** @type {Map<string, string>} */
+	const directives = new Map();
 	walk(node, null, {
 		JSXOpeningElement(opening, { next }) {
 			const name = /** @type {ESTreeJSX.JSXOpeningElement} */ (/** @type {unknown} */ (opening))
@@ -3976,10 +4031,14 @@ function resolves_in_owner(node, fragment = false) {
 			}
 			next();
 		},
-		JSXAttribute(attribute, { next }) {
+		JSXAttribute(attribute, { path, next }) {
 			const name = /** @type {ESTreeJSX.JSXAttribute} */ (/** @type {unknown} */ (attribute)).name;
 			const full = name.type === 'JSXNamespacedName' ? name.namespace.name : String(name.name);
-			if (full.startsWith('v-') && !BUILT_IN_DIRECTIVES.has(full.split('_')[0])) {
+			if (
+				full.startsWith('v-') &&
+				!BUILT_IN_DIRECTIVES.has(full.split('_')[0]) &&
+				!resolves_with_owner(attribute, path, directives)
+			) {
 				found = true;
 				return;
 			}
@@ -5535,9 +5594,21 @@ function scope_element(content, source, transform_context, fragment = false) {
  */
 function render_element_ifs_as_directives(program, transform_context) {
 	const fragments = !hooks_error_capture(program);
+	/** @type {Set<string>} */
+	const used = new Set();
+	walk(/** @type {AST.Node} */ (program), null, {
+		Identifier(node, { next }) {
+			used.add(node.name);
+			next();
+		},
+		JSXIdentifier(node, { next }) {
+			used.add(node.name);
+			next();
+		},
+	});
 	const walked = /** @type {AST.Program} */ (
 		walk(/** @type {AST.Node} */ (program), null, {
-			JSXElement(node, { next }) {
+			JSXElement(node, { path, next }) {
 				const element = /** @type {ESTreeJSX.JSXElement} */ (
 					/** @type {unknown} */ (next() ?? node)
 				);
@@ -5558,8 +5629,18 @@ function render_element_ifs_as_directives(program, transform_context) {
 				const merges = host && merges_expression_children(element.children, transform_context);
 				const dynamic_merges =
 					host && !has_element_child(element.children, transform_context, false);
+				// In slot content, vue-jsx-vapor resolves a directive with the slot's
+				// component, which `resolve_scope_directives` leaves out.
+				const in_component = path.some(
+					(ancestor) =>
+						ancestor.type === 'JSXElement' &&
+						(is_component_like_element(/** @type {AST.TSRXJSXElement} */ (ancestor)) ||
+							(ancestor.openingElement.name.type === 'JSXIdentifier' &&
+								['template', 'slot', 'component'].includes(ancestor.openingElement.name.name))),
+				);
 				/** @param {boolean} fragments_here */
 				const lower = (fragments_here) => {
+					directive_host = { used, in_component };
 					let changed = false;
 					/** @type {ESTreeJSX.JSXElement['children']} */
 					const children = [];
@@ -5605,6 +5686,7 @@ function render_element_ifs_as_directives(program, transform_context) {
 						});
 						if (branches.else) children.push(with_directive(branches.else, 'v-else'));
 					});
+					directive_host = null;
 					return { children, changed };
 				};
 				const needs_scope = transform_context.needs_scope;
