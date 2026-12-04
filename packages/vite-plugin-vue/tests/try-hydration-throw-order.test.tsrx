@@ -343,7 +343,7 @@ describe('tsrx-vue the @catch of a @try body that throws as it hydrates', () => 
 		}
 	});
 
-	it("doesn't run the inner @catch's mounted hook after its boundary unmounted", async () => {
+	it("runs the inner @catch's mounted hook before the outer @try replaces it", async () => {
 		const { app } = await hydrate(
 			ReplayAfterUnmount,
 			'<div><div class="ob"><div class="ib"><em>kid</em></div></div><span class="after">after</span></div>',
@@ -352,7 +352,7 @@ describe('tsrx-vue the @catch of a @try body that throws as it hydrates', () => 
 			expect(strip()).toBe(
 				'<div><b class="caught">Error: catch comp</b><span class="after">after</span></div>',
 			);
-			expect(events).not.toContain('catch mounted');
+			expect(events).toEqual(['catch mounted', 'catch before unmount']);
 		} finally {
 			app.unmount();
 		}

@@ -1208,6 +1208,55 @@ function dropping_for(instance, remove) {
 let re_rendering = null;
 
 /**
+ * The boundary rendering its fallback in place of hydrated content, after it
+ * mounted (`render_deferred_fallback`), while it does.
+ *
+ * @type {ComponentInternalInstance | null}
+ */
+let swapping = null;
+
+/**
+ * Renders the fallback of the boundary `instance` in place of the hydrated
+ * content it kept until it mounted (`mounts_fallback`), with the hooks its
+ * code registers (`render_with_mounted_hooks`).
+ *
+ * When the boundary around it dropped its content too, and waits for this
+ * render (`swap_note`), what the fallback throws as it renders goes to that
+ * content's render frame again, and from there to its place among what that
+ * content threw, as when the fallback rendered as the content did.
+ *
+ * @param {ComponentInternalInstance} instance
+ * @param {BoundaryState} state
+ * @param {TsrxErrorBoundaryProps} props
+ * @param {Array<() => void>} created the hooks the boundaries the render
+ * creates add to `instance` (`track_created`)
+ * @returns {unknown}
+ */
+function render_deferred_fallback(instance, state, props, created) {
+	const note = state.swap_note;
+	state.swap_note = null;
+	const frame = note?.frame;
+	const before = frame?.errors.length ?? 0;
+	const outer = swapping;
+	swapping = instance;
+	if (frame) rendering.push(frame);
+	try {
+		return render_with_mounted_hooks(state, () => render_fallback(state, props));
+	} catch (fallback_error) {
+		if (!frame) throw fallback_error;
+		frame.errors.push(fallback_error);
+		for (const remove of created.splice(0)) remove();
+		return null;
+	} finally {
+		swapping = outer;
+		if (frame && note) {
+			rendering.pop();
+			note.errors.push(...frame.errors.splice(before));
+		}
+	}
+}
+
+/**
  * A reusable Vue error boundary component.
  *
  * Used by the `@tsrx/vue` compiler to implement `try/catch` blocks.
@@ -1232,27 +1281,12 @@ export function TsrxErrorBoundary(props, ctx) {
 				if (state.caught) {
 					if (!state.mounts_fallback) return render_fallback(state, props);
 					state.mounts_fallback = false;
-					const note = state.swap_note;
-					state.swap_note = null;
-					if (!note) return render_with_mounted_hooks(state, () => render_fallback(state, props));
-					// The boundary around this one dropped its content too, and
-					// waits for this render: what the fallback throws as it renders
-					// goes to that content's render frame again, and from there to
-					// its place among what the content threw, as when the fallback
-					// rendered as the content did.
-					const frame = note.frame;
-					const before = frame.errors.length;
-					rendering.push(frame);
-					try {
-						return render_with_mounted_hooks(state, () => render_fallback(state, props));
-					} catch (fallback_error) {
-						frame.errors.push(fallback_error);
-						for (const remove of created.splice(0)) remove();
-						return null;
-					} finally {
-						rendering.pop();
-						note.errors.push(...frame.errors.splice(before));
-					}
+					return render_deferred_fallback(
+						/** @type {ComponentInternalInstance} */ (instance),
+						state,
+						props,
+						created,
+					);
 				}
 				// The content renders again, after a reset: what the fallback created
 				// before is gone. Until now, what it throws still goes on, also right
@@ -1878,7 +1912,17 @@ function initialize_boundary_state(instance) {
 				return false;
 			}
 			state.epoch++;
-			show();
+			if (swapping && swapping !== instance && chain_to(swapping, instance).length > 0) {
+				// What a boundary inside this one threw as it renders its fallback
+				// in place of hydrated content, after it mounted: swap once that
+				// fallback's mounted hooks have run (`render_with_mounted_hooks`),
+				// as they ran before this boundary swapped when the fallback
+				// rendered as the page hydrated.
+				const at = state.epoch;
+				queuePostFlushCb(() => {
+					if (state.epoch === at && !is_gone(instance, state)) show();
+				});
+			} else show();
 		} else {
 			const at = state.epoch;
 			const ticket = ++state.waits;
