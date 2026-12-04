@@ -61,6 +61,9 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * @property {boolean} mounts_fallback whether the fallback renders first in
  * place of content hydration placed, after the boundary has mounted
  * (`catch_once_mounted`)
+ * @property {(() => void) | null} replay queues the hooks the fallback's code
+ * registered as it rendered after the boundary mounted
+ * (`render_with_mounted_hooks`), once its nodes are in
  * @property {[number, number] | null} fallback_rendered the uids taken around
  * the fallback's last render: its components, which can register an async
  * setup with the `Suspense` only as they are inserted, after it
@@ -544,14 +547,17 @@ function suspense_pending(instance) {
  * are already in a parent: hydration placed them, adopting the server's or
  * making them in their place. A client-only render leaves them out of any
  * parent until the boundary inserts them; a document fragment other than a
- * shadow root doesn't count.
+ * shadow root doesn't count, and neither does a parent outside the page.
  *
  * @param {unknown} content
  * @returns {boolean}
  */
 function placed_by_hydration(content) {
-	const parent = first_node(/** @type {VaporBlock | undefined} */ (content))?.parentNode;
-	if (!parent) return false;
+	const first = first_node(/** @type {VaporBlock | undefined} */ (content));
+	const parent = first?.parentNode;
+	// In the page: a node the content renders that already sat in a detached
+	// container, such as a `{node}` expression, isn't one hydration placed.
+	if (!parent || !first?.isConnected) return false;
 	// A shadow root, which hydration can fill, is a document fragment too.
 	return (
 		parent.nodeType !== Node.DOCUMENT_FRAGMENT_NODE ||
@@ -596,27 +602,38 @@ function catch_once_mounted(instance, state) {
  * @param {() => unknown} render
  * @returns {unknown}
  */
-function render_with_mounted_hooks(render) {
+function render_with_mounted_hooks(state, render) {
 	const owner =
-		/** @type {{ bm?: Function[] | null, m?: Function[] | null, isMounted?: boolean } | null} */ (
+		/** @type {{ bm?: Function[] | null, m?: Function[] | null, a?: Function[] | null, isMounted?: boolean, isUnmounted?: boolean, isDeactivated?: boolean, shapeFlag?: number, scope?: { active: boolean } } | null} */ (
 			/** @type {unknown} */ (vapor.currentInstance)
 		);
 	const before_mount = owner?.bm?.length ?? 0;
 	const mounted = owner?.m?.length ?? 0;
+	const activated = owner?.a?.length ?? 0;
 	try {
 		return render();
 	} finally {
 		if (
 			owner?.isMounted &&
-			((owner.bm?.length ?? 0) > before_mount || (owner.m?.length ?? 0) > mounted)
+			((owner.bm?.length ?? 0) > before_mount ||
+				(owner.m?.length ?? 0) > mounted ||
+				(owner.a?.length ?? 0) > activated)
 		) {
 			const before_mount_hooks = owner.bm?.slice(before_mount) ?? [];
-			// The mounted hooks are read once the before-mount ones have run,
-			// which can register more.
-			queuePostFlushCb(() => {
-				for (const hook of before_mount_hooks) hook();
-				for (const hook of owner.m?.slice(mounted) ?? []) hook();
-			});
+			state.replay = () =>
+				queuePostFlushCb(() => {
+					// Gone by now, as when what the fallback threw made a boundary
+					// further out swap: Vue drops the queued mounted hooks of what it
+					// unmounts, and so does this.
+					if (owner.isUnmounted || owner.scope?.active === false) return;
+					for (const hook of before_mount_hooks) hook();
+					// Read once the before-mount ones have run, which can register more.
+					for (const hook of owner.m?.slice(mounted) ?? []) hook();
+					// A `KeepAlive`'s cached child runs its activated hooks as it
+					// mounts too (COMPONENT_SHOULD_KEEP_ALIVE).
+					if ((owner.shapeFlag ?? 0) & 256 && !owner.isDeactivated)
+						for (const hook of owner.a?.slice(activated) ?? []) hook();
+				});
 		}
 	}
 }
@@ -937,6 +954,14 @@ function create_boundary_nodes(render, instance) {
 			nodes[0] = scope.run(() => resolve_value(nodes[0], render(), undefined, instance));
 		} finally {
 			re_rendering = outer;
+			// After the fallback's nodes are in, and its components have queued
+			// their mounted hooks, which run first, as when it mounts with the
+			// boundary.
+			const replay = state?.replay;
+			if (state && replay) {
+				state.replay = null;
+				replay();
+			}
 		}
 	});
 
@@ -1076,7 +1101,7 @@ export function TsrxErrorBoundary(props, ctx) {
 				if (state.caught) {
 					if (!state.mounts_fallback) return render_fallback(state, props);
 					state.mounts_fallback = false;
-					return render_with_mounted_hooks(() => render_fallback(state, props));
+					return render_with_mounted_hooks(state, () => render_fallback(state, props));
 				}
 				// The content renders again, after a reset: what the fallback created
 				// before is gone. Until now, what it throws still goes on, also right
@@ -1152,6 +1177,11 @@ export function TsrxErrorBoundary(props, ctx) {
 				) {
 					state.shows_content = false;
 					state.mounts_fallback = true;
+					// What the content creates from now on, such as a component
+					// its own `@if` mounts as a component of it mounts, is told
+					// from the content's as when the fallback renders now
+					// (`thrown_by_fallback`).
+					if (state.fallback_from === null) state.fallback_from = take_uid();
 					catch_once_mounted(instance, state);
 					return content;
 				}
@@ -1542,6 +1572,7 @@ function create_boundary_state() {
 		stopping: null,
 		renders_fallback: false,
 		mounts_fallback: false,
+		replay: null,
 		fallback_rendered: null,
 		unmounting: false,
 		dropped_by: null,
