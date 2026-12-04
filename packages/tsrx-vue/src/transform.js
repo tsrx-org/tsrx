@@ -3753,9 +3753,10 @@ const COMPONENT_FACTORIES = new Set([
  * as a string, by name against the current instance, would find what the
  * scope registers, which is nothing. Functions in the branch that it doesn't
  * call as it renders (an event handler, a render prop) don't count; an
- * async IIFE does, since its body runs at once up to its first `await`. Not
- * seen: a getter, or a `toString` that `String()` calls, that reads the
- * current instance.
+ * async IIFE does, since its body runs at once up to its first `await`, and
+ * so does an array spread, which runs an iterator. Not seen: a getter, or a
+ * `toString` or `valueOf` that a conversion calls, that reads the current
+ * instance, and a string a package exports as a component's name.
  *
  * @param {AST.Node} node
  * @returns {boolean}
@@ -3792,6 +3793,14 @@ function renders_alike_in_scope(node) {
 		},
 		NewExpression() {
 			alike = false;
+		},
+		SpreadElement(spread, { path, next }) {
+			// An array's spread runs the iterator, which may be anything.
+			if (path.at(-1)?.type === 'ArrayExpression') {
+				alike = false;
+				return;
+			}
+			next();
 		},
 		TaggedTemplateExpression() {
 			alike = false;
@@ -3852,18 +3861,36 @@ function is_called_here(fn, path) {
  * @returns {boolean}
  */
 function holds_component(binding, member, following = new Set()) {
-	if (following.has(binding)) return false;
+	const known = member ? undefined : owner_resolver?.components?.get(binding);
+	if (known !== undefined) return known;
+	if (following.has(binding)) {
+		component_cycles += 1;
+		return false;
+	}
+	const cycles = component_cycles;
 	following.add(binding);
+	let result = false;
 	try {
 		const writes = binding.references.filter(written);
-		if (binding.reassigned && !writes.length) return false;
-		if (writes.some((reference) => writes_string(reference, following))) return false;
-		if (binding.declaration_kind === 'import') return imports_component(binding);
-		return !member && is_component_binding(binding, following);
+		result =
+			!(binding.reassigned && !writes.length) &&
+			!writes.some((reference) => writes_string(reference, following)) &&
+			(binding.declaration_kind === 'import'
+				? imports_component(binding)
+				: !member && is_component_binding(binding, following));
 	} finally {
 		following.delete(binding);
 	}
+	// Each binding's answer once per transform, against an exponential walk
+	// through aliases; not one cut short by a cycle, which is conservative.
+	if (!member && owner_resolver && cycles === component_cycles) {
+		(owner_resolver.components ??= new Map()).set(binding, result);
+	}
+	return result;
 }
+
+/** How many times `holds_component` met a binding it was already checking. */
+let component_cycles = 0;
 
 /**
  * Whether an import binding comes from where a component would: a package,
@@ -4346,8 +4373,9 @@ function writes_string({ node, path }, following = new Set()) {
 
 /**
  * Whether `node` is a component as a value: a function or class expression,
- * a call of an imported component factory (`defineVaporComponent(…)`), or a
- * name whose binding holds one (`holds_component`).
+ * a call of an imported component factory (`defineVaporComponent(…)`), a
+ * name whose binding holds one (`holds_component`), or a choice (`?:`,
+ * `||`, `??`) between such values.
  *
  * @param {AST.Node} node
  * @param {Set<Binding>} following
@@ -4363,6 +4391,15 @@ function is_component_value(node, following) {
 		return true;
 	}
 	if (value.type === 'CallExpression') return calls_component_factory(value);
+	if (value.type === 'ConditionalExpression') {
+		return (
+			is_component_value(value.consequent, following) &&
+			is_component_value(value.alternate, following)
+		);
+	}
+	if (value.type === 'LogicalExpression' && value.operator !== '&&') {
+		return is_component_value(value.left, following) && is_component_value(value.right, following);
+	}
 	if (value.type !== 'Identifier') return false;
 	const binding = resolve_reference(value);
 	return !!binding && holds_component(binding, false, following);
@@ -4665,6 +4702,7 @@ function is_owner_source(source) {
  *   analysis: OwnerAnalysis,
  *   references?: Map<string, Binding | null>,
  *   tainted?: Set<Binding>,
+ *   components?: Map<Binding, boolean>,
  * }} OwnerResolver
  */
 

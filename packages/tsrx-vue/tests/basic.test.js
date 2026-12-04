@@ -8106,6 +8106,14 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 							</>
 						}
 					</nav>
+					<header>
+						@if (props.on) {
+							<>
+								<b title={[...(props as any).items] as any} />
+								<i />
+							</>
+						}
+					</header>
 				</>
 			}`,
 			'App.tsrx',
@@ -8126,6 +8134,8 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		// component factory, and an async IIFE, whose body runs at once.
 		expect(flat(code)).toContain(flat(`<aside>{props.on ? <><Plain /><Made /></> : null}</aside>`));
 		expect(flat(code)).toContain(flat(`<nav>{props.on`));
+		// An array's spread runs an iterator.
+		expect(flat(code)).toContain(flat(`<header>{props.on`));
 		// An event handler doesn't run as the branch renders, and `String()`
 		// reads nothing of the instance.
 		expect(flat(code)).toContain(flat(`<article><__TsrxFragmentScope v-if={props.on}`));
@@ -8148,6 +8158,8 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			export function swap() {
 				for (Swapped of [Child, Other]) {
 				}
+				for (Swapped of [Math.random() > 0.5 ? Child : Other]) {
+				}
 				Swapped = Other;
 			}
 			export function App(props: { on: boolean }) @{
@@ -8166,6 +8178,37 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			'App.tsrx',
 		);
 
+		expect(flat(code)).toContain(flat(`<div><__TsrxFragmentScope v-if={props.on}`));
+	});
+
+	it('checks a long chain of component aliases once per binding', () => {
+		const aliases = Array.from(
+			{ length: 30 },
+			(_, index) =>
+				`let T${index + 1}: any = T${index};\n` +
+				`export function w${index + 1}() { T${index + 1} = T${index}; }`,
+		).join('\n');
+		const { code } = compile(
+			`function C() @{
+				<b>{'c'}</b>
+			}
+			let T0: any = C;
+			${aliases}
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						<>
+							<T30 />
+							<i />
+						</>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// Each alias reads the one before twice (its initializer and a write);
+		// without remembering each binding's answer, this took exponential time.
 		expect(flat(code)).toContain(flat(`<div><__TsrxFragmentScope v-if={props.on}`));
 	});
 
