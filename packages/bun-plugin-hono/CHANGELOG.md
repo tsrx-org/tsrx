@@ -1,5 +1,14 @@
 # @tsrx/bun-plugin-hono
 
+## 0.1.35
+
+### Patch Changes
+
+- Updated dependencies
+  [[`fa6e496`](https://github.com/tsrx-org/tsrx/commit/fa6e496dab93ede54c58c8bd603122dabb69527d)]:
+  - @tsrx/core@0.13.1
+  - @tsrx/hono@0.3.20
+
 ## 0.1.34
 
 ### Patch Changes
