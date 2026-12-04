@@ -38,12 +38,6 @@ export interface VaporRuntime {
 	VaporFragment: new (nodes: VaporBlock) => VaporFragment;
 	isFragment(value: unknown): value is VaporFragment;
 	isVaporComponent(value: unknown): value is VaporComponentInstance;
-	/**
-	 * Makes `instance` the component Vue's development warnings name and hand
-	 * to `app.config.warnHandler`, until `popWarningContext`.
-	 */
-	pushWarningContext?(instance: ComponentInternalInstance): void;
-	popWarningContext?(): void;
 	/** Runs `fn` now and re-runs it whenever its reactive dependencies change. */
 	renderEffect(fn: () => void): void;
 	insert(block: VaporBlock, parent: ParentNode, anchor?: Node | null): void;

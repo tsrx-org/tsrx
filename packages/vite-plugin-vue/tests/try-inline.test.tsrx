@@ -435,7 +435,8 @@ describe("tsrx-vue a @try body's inline code, more cases", () => {
 			await flush();
 			expect(container.querySelector('.pending-loading')).toBeNull();
 			expect(text('.pending-caught')).toBe('Error: inline');
-			expect(handled).toEqual([]);
+			// The handler got it as it came, as before.
+			expect(handled).toEqual(['Error: inline']);
 			app.unmount();
 		},
 	);

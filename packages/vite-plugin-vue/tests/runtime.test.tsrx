@@ -6268,7 +6268,8 @@ describe('tsrx-vue a @catch that throws', () => {
 		await flush();
 		expect(container.querySelector('.hidden-loading')).toBeNull();
 		expect(text('.nested-caught')).toBe('Error: nested body');
-		expect(handled).toEqual([]);
+		// The handler got it as it came, as before.
+		expect(handled).toEqual(['nested body']);
 		app.unmount();
 	});
 
