@@ -1,5 +1,50 @@
 # @tsrx/vue
 
+## 0.7.1
+
+### Patch Changes
+
+- [#1602](https://github.com/tsrx-org/tsrx/pull/1602)
+  [`341f68a`](https://github.com/tsrx-org/tsrx/commit/341f68a0663d13ee67c22782059714d1dbbcdb2c)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target, what
+  the setup statements of an `@if` branch or a `@switch` case provide with
+  `provide()` now reaches only the branch's output on the server too, as on the
+  client. On the client those statements run as the setup of the branch's own
+  `TsrxScope`. The server runs them in the setup of the component that renders the
+  branch, so what they provided reached that component's other children too
+  (siblings before and after the branch, other branches) and replaced what the
+  component itself provided for them; hydration then replaced the server's text
+  with the client's.
+
+- [#1601](https://github.com/tsrx-org/tsrx/pull/1601)
+  [`2971177`](https://github.com/tsrx-org/tsrx/commit/297117740f561fc1e8800a35075c426696aaaa2d)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target, a
+  same-named string elsewhere in the module no longer takes an element's `@if`
+  branch of several nodes or text out of `TsrxFragmentScope` when the branch's
+  component tag is known to hold a component.
+  [#1596](https://github.com/tsrx-org/tsrx/issues/1596) keeps such a branch out of
+  the scope when a tag may hold a string, by name across the whole module, so
+  `function unrelated() { const Counter = 'unused' }`, or a `let Counter` assigned
+  again in another function, also unscoped `<><Counter /><b /></>` beside
+  `function Counter()`. That branch then rendered again on every change and didn't
+  hydrate from server-on markup. Now, when every binding of the tag's name
+  declared in a scope around it is never written and holds a function, a class, a
+  function or class expression, a call of Vue's component factory on options or a
+  function, or another such name, the branch keeps its scope. Otherwise, including
+  for a parameter, an import, a TypeScript namespace member, a name inside an
+  `enum`, a module that calls `eval`, a name declared twice, an ambient `declare`
+  declaration, or a branch that renders `<option>` elements, the check is main's.
+  A branch this now keeps in `TsrxFragmentScope` behaves as
+  [#1596](https://github.com/tsrx-org/tsrx/issues/1596)'s scoped branches do (see
+  0.7.0's Migration): the component's own `onUpdated` doesn't run for updates
+  inside it, its children's `$parent` is the scope, and an `onErrorCaptured` the
+  component registers through a helper sees the branch's errors.
+- Updated dependencies
+  [[`fe7719a`](https://github.com/tsrx-org/tsrx/commit/fe7719a3ce354c84ec7b48ce21bd3bd24fb7f111),
+  [`341f68a`](https://github.com/tsrx-org/tsrx/commit/341f68a0663d13ee67c22782059714d1dbbcdb2c),
+  [`2971177`](https://github.com/tsrx-org/tsrx/commit/297117740f561fc1e8800a35075c426696aaaa2d)]:
+  - @tsrx/vue-runtime@0.3.4
+
 ## 0.7.0
 
 ### Minor Changes
