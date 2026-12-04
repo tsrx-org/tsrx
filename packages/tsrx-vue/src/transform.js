@@ -3667,13 +3667,10 @@ function merges_expression_children(children, transform_context) {
  * dynamic tag branch scopes only right beside an expression child
  * (`dynamic_tags`, `beside_expression_child`). A choice that keeps a branch
  * the scope can't take stays in the effect, as on main, with only its
- * dynamic tags scoped. Elsewhere, where the `@if` is a `createIf` of its
- * own, a branch of several nodes or text scopes only when that `createIf`
- * doesn't hydrate (`keeps_create_if`); otherwise only branches with setup
- * statements scope. Without `fragments`, in a module that hooks
- * `onErrorCaptured`, a fragment doesn't scope: what its elements throw would
- * reach the component's own hook as a child's error, where Vue skips that
- * hook for the component's own.
+ * dynamic tags scoped. Elsewhere only branches with setup statements scope.
+ * Without `fragments`, in a module that hooks `onErrorCaptured`, a fragment
+ * doesn't scope: what its elements throw would reach the component's own
+ * hook as a child's error, where Vue skips that hook for the component's own.
  *
  * @param {AST.ConditionalExpression} node
  * @param {TransformContext} transform_context
@@ -3683,7 +3680,7 @@ function merges_expression_children(children, transform_context) {
  * @returns {AST.ConditionalExpression}
  */
 function scope_element_if(node, transform_context, merges, dynamic_tags, fragments) {
-	if (!fragments || (!merges && keeps_create_if(node))) {
+	if (!merges || !fragments) {
 		return scope_statement_branches(node, transform_context, dynamic_tags);
 	}
 	const needs_scope = transform_context.needs_scope;
@@ -3696,45 +3693,6 @@ function scope_element_if(node, transform_context, merges, dynamic_tags, fragmen
 	return scope_statement_branches(node, transform_context, dynamic_tags);
 }
 
-/**
- * Whether an element's `@if` keeps the `createIf` vue-jsx-vapor makes of it
- * where it doesn't share a `setNodes` call (`scope_element_if`): an `@if` /
- * `@else` pair, whose `createIf` hydrates whatever the server rendered for
- * it, or a choice with a branch that has setup statements before a fragment,
- * whose statements would run once per mount in a scope, where the IIFE runs
- * them again whenever what they read changes. Without `@else`, the empty
- * branch is `createNodes(null)`, which doesn't take the `<!---->` the server
- * rendered for a false condition: hydrating that throws `insertBefore` and
- * stops the rest of the component. An `@else if` chain's inner `createIf`
- * doesn't take the fragment the server renders around a later branch: Vue
- * reports a mismatch and renders the branch again. Those scope their
- * branches of several nodes or text, so that the `@if` takes `v-if`, when
- * each such branch renders the same in a scope (`renders_alike_in_scope`):
- * here the branch renders and keeps its state on the client without one.
- *
- * @param {AST.ConditionalExpression} node
- * @returns {boolean}
- */
-function keeps_create_if(node) {
-	/** @type {AST.Expression[]} */
-	const branches = [];
-	/** @type {AST.Expression} */
-	let choice = node;
-	while (choice.type === 'ConditionalExpression') {
-		branches.push(choice.consequent);
-		choice = choice.alternate;
-	}
-	branches.push(choice);
-	return (
-		(branches.length === 2 && !is_null_literal(choice)) ||
-		branches.some(
-			(branch) =>
-				returns_fragment_after_statements(branch) ||
-				(branch.type === 'JSXFragment' && !renders_alike_in_scope(branch)),
-		)
-	);
-}
-
 /** Factories whose result, held in a binding, is a component. */
 const COMPONENT_FACTORIES = new Set([
 	'defineVaporComponent',
@@ -3742,123 +3700,6 @@ const COMPONENT_FACTORIES = new Set([
 	'defineAsyncComponent',
 	'defineVaporAsyncComponent',
 ]);
-
-/**
- * Whether `node`, a branch of several nodes or text, renders the same in a
- * `TsrxFragmentScope` as in the component: nothing in it, as it renders,
- * calls a function (`String()` aside), which could read the current
- * instance (a composable calling `inject` or `provide`, a function that
- * returns a component's name), and each component tag reads a binding that
- * holds a component (`holds_component`). A name vue-jsx-vapor resolves
- * as a string, by name against the current instance, would find what the
- * scope registers, which is nothing. Functions in the branch that it doesn't
- * call as it renders (an event handler, a render prop) don't count; an
- * async IIFE does, since its body runs at once up to its first `await`, and
- * so does an array spread, which runs an iterator. Not seen: a getter, or a
- * `toString` or `valueOf` that a conversion calls, that reads the current
- * instance, and a string a package exports as a component's name.
- *
- * @param {AST.Node} node
- * @returns {boolean}
- */
-function renders_alike_in_scope(node) {
-	let alike = true;
-	walk(node, null, {
-		/** @param {AST.Node} fn */
-		ArrowFunctionExpression(fn, { path, next }) {
-			if (is_called_here(fn, path)) next();
-		},
-		/** @param {AST.Node} fn */
-		FunctionExpression(fn, { path, next }) {
-			if (is_called_here(fn, path)) next();
-		},
-		CallExpression(call, { next }) {
-			const callee = /** @type {AST.CallExpression} */ (call).callee;
-			if (
-				!(
-					callee.type === 'Identifier' &&
-					callee.name === 'String' &&
-					resolve_reference(callee) === null
-				) &&
-				!(
-					(callee.type === 'ArrowFunctionExpression' || callee.type === 'FunctionExpression') &&
-					!callee.async &&
-					!callee.generator
-				)
-			) {
-				alike = false;
-				return;
-			}
-			next();
-		},
-		NewExpression() {
-			alike = false;
-		},
-		ArrayPattern() {
-			// Array destructuring runs an iterator too.
-			alike = false;
-		},
-		SpreadElement(spread, { path, next }) {
-			// An array's spread runs the iterator, which may be anything.
-			if (path.at(-1)?.type === 'ArrayExpression') {
-				alike = false;
-				return;
-			}
-			next();
-		},
-		TaggedTemplateExpression() {
-			alike = false;
-		},
-		JSXOpeningElement(opening, { next }) {
-			const name = /** @type {ESTreeJSX.JSXOpeningElement} */ (/** @type {unknown} */ (opening))
-				.name;
-			const root =
-				name.type === 'JSXMemberExpression'
-					? /** @type {ESTreeJSX.JSXMemberExpression | ESTreeJSX.JSXIdentifier} */ (name.object)
-					: name;
-			if (
-				root.type === 'JSXIdentifier' &&
-				!/^[a-z]/.test(name.type === 'JSXIdentifier' ? name.name : 'A')
-			) {
-				const binding = tag_binding(root);
-				if (!binding || !holds_component(binding, name.type === 'JSXMemberExpression')) {
-					alike = false;
-					return;
-				}
-			} else if (root.type !== 'JSXIdentifier') {
-				alike = false;
-				return;
-			}
-			next();
-		},
-	});
-	return alike;
-}
-
-/**
- * Whether `fn`, a function in a branch, runs as the branch renders and
- * mounts: an IIFE, or a callback `ref`.
- *
- * @param {AST.Node} fn
- * @param {AST.Node[]} path
- * @returns {boolean}
- */
-function is_called_here(fn, path) {
-	const parent = path.at(-1);
-	if (parent?.type === 'JSXExpressionContainer') {
-		// A callback `ref` runs as the element mounts, in the scope.
-		const attribute = /** @type {AST.Node | undefined} */ (path.at(-2));
-		return (
-			attribute?.type === 'JSXAttribute' &&
-			/** @type {ESTreeJSX.JSXAttribute} */ (/** @type {unknown} */ (attribute)).name.name === 'ref'
-		);
-	}
-	return (
-		parent?.type === 'CallExpression' &&
-		/** @type {AST.CallExpression} */ (parent).callee === fn &&
-		!(/** @type {AST.Function} */ (fn).async || /** @type {AST.Function} */ (fn).generator)
-	);
-}
 
 /**
  * Whether `binding`, which a component tag reads, holds a component: an
@@ -3955,26 +3796,6 @@ function is_component_binding(binding, following) {
 		['const', 'let', 'var'].includes(String(binding.declaration_kind)) &&
 		is_component_value(initial, following)
 	);
-}
-
-/**
- * Whether `node` is a branch with setup statements, as the shared lowering
- * renders it (`(() => { …statements; return <>…</> })()`), that returns a
- * fragment.
- *
- * @param {AST.Expression} node
- * @returns {boolean}
- */
-function returns_fragment_after_statements(node) {
-	if (
-		node.type !== 'CallExpression' ||
-		node.callee.type !== 'ArrowFunctionExpression' ||
-		node.callee.body.type !== 'BlockStatement'
-	) {
-		return false;
-	}
-	const last = node.callee.body.body.at(-1);
-	return last?.type === 'ReturnStatement' && last.argument?.type === 'JSXFragment';
 }
 
 /**
@@ -6016,9 +5837,7 @@ function scope_element(content, source, transform_context, fragment = false) {
  * A branch with setup statements is one element once it renders through
  * `TsrxScope`; where the element's expression children render in one
  * `setNodes` call, so is a branch of several nodes, of text, or a dynamic
- * tag, through `TsrxFragmentScope` (`scope_element_if`), and elsewhere a
- * branch of several nodes or text of an `@if` without `@else` or with
- * `@else if` (`keeps_create_if`).
+ * tag, through `TsrxFragmentScope` (`scope_element_if`).
  *
  * @param {AST.Program} program
  * @param {TransformContext} transform_context
@@ -6101,25 +5920,19 @@ function render_element_ifs_as_directives(program, transform_context) {
 				const needs_scope = transform_context.needs_scope;
 				const needs_fragment_scope = transform_context.needs_fragment_scope;
 				let { children, changed } = lower(fragments);
-				// Where the expression children merge, a fragment branch's `v-if`
-				// makes the element's other choices `createIf`s. One with an empty,
-				// text or fragment branch throws `insertBefore` on server markup and
-				// stops the rest of the component hydrating, where in the merged
-				// `setNodes` call it stayed silent: keep the element as main lowers
-				// it. One whose branches are all plain elements hydrates
-				// (`hydrates_as_choice`). Elsewhere every choice is a `createIf`
-				// already, or, behind a sequence, a `setNodes` value of its own,
-				// which the `v-if` leaves as it was.
+				// A fragment branch's `v-if` makes the element's other choices
+				// `createIf`s, and one with an empty branch throws `insertBefore` on
+				// server-off markup and stops the rest of the component hydrating,
+				// where in the merged `setNodes` call it stayed silent: keep the
+				// element as main lowers it.
 				if (
 					fragments &&
-					merges &&
 					children.some(
 						(child) =>
 							child.type === 'JSXExpressionContainer' &&
 							child.expression.type !== 'JSXEmptyExpression' &&
 							unwrap_expression(/** @type {AST.Node} */ (child.expression)).type ===
-								'ConditionalExpression' &&
-							!hydrates_as_choice(/** @type {AST.Node} */ (child.expression)),
+								'ConditionalExpression',
 					)
 				) {
 					transform_context.needs_scope = needs_scope;
@@ -6133,59 +5946,6 @@ function render_element_ifs_as_directives(program, transform_context) {
 		})
 	);
 	program.body = walked.body;
-}
-
-/**
- * `node` without the wrappers vue-jsx-vapor looks through when it decides
- * whether an expression child is a choice: `as`, `satisfies`, `!`, `<T>`,
- * an instantiation and parentheses. Not a sequence (`(0, c ? a : b)`), which
- * it renders with `setNodes`.
- *
- * @param {AST.Node} node
- * @returns {AST.Node}
- */
-function unwrap_type_expression(node) {
-	let expression = node;
-	while (
-		expression.type === 'TSAsExpression' ||
-		expression.type === 'TSSatisfiesExpression' ||
-		expression.type === 'TSNonNullExpression' ||
-		expression.type === 'TSTypeAssertion' ||
-		expression.type === 'TSInstantiationExpression' ||
-		/** @type {{ type: string }} */ (expression).type === 'ParenthesizedExpression'
-	) {
-		expression = /** @type {AST.Node} */ (
-			/** @type {{ expression: unknown }} */ (expression).expression
-		);
-	}
-	return expression;
-}
-
-/**
- * Whether a choice left beside a converted `@if` hydrates as the `createIf`
- * vue-jsx-vapor makes of it: each branch, through nested choices, is a plain
- * element (`c ? <em /> : <strong />`). An empty branch (`null`), text, a
- * fragment, a component or a sequence doesn't count. A nested choice's later
- * branch, as an `@else if` chain's, hydrates with a `Hydration node
- * mismatch` warning and renders its element again; in the merged `setNodes`
- * call the element threw instead and stopped the component.
- *
- * @param {AST.Node} node
- * @returns {boolean}
- */
-function hydrates_as_choice(node) {
-	const value = unwrap_type_expression(node);
-	if (value.type === 'ConditionalExpression') {
-		return hydrates_as_choice(value.consequent) && hydrates_as_choice(value.alternate);
-	}
-	if (value.type !== 'JSXElement') return false;
-	const name = /** @type {ESTreeJSX.JSXElement} */ (/** @type {unknown} */ (value)).openingElement
-		.name;
-	return (
-		name.type === 'JSXIdentifier' &&
-		/^[a-z]/.test(name.name) &&
-		!['template', 'slot', 'component'].includes(name.name)
-	);
 }
 
 /**

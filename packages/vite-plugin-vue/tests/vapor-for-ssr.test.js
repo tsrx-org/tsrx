@@ -405,46 +405,6 @@ export function Statements({ state }: { state: State }) @{
 		{state.name}
 	</div>
 }
-
-export function Alone({ state }: { state: State }) @{
-	<div>
-		@if (state.on) {
-			<>
-				<BranchCounter label="on" />
-				<b>{'x'}</b>
-			</>
-		}
-		<em>{'e'}</em>
-	</div>
-}
-
-export function Chain({ state }: { state: State }) @{
-	<div>
-		@if (state.on) {
-			<>
-				<BranchCounter label="on" />
-				<b>{'x'}</b>
-			</>
-		} @else if (state.away) {
-			<>away</>
-		} @else {
-			<i>{'off'}</i>
-		}
-	</div>
-}
-
-export function TwoArm({ state }: { state: State }) @{
-	<div>
-		@if (state.on) {
-			<>
-				<BranchCounter label="on" />
-				<b>{'x'}</b>
-			</>
-		}
-		{state.away ? <em>{'yes'}</em> : <strong>{'no'}</strong>}
-		{state.name}
-	</div>
-}
 `,
 
 	// if-chain-hydration.test.tsrx hydrates what these render.
@@ -1087,8 +1047,7 @@ describe("[vue] an element's @if branch that is a dynamic tag on the server", ()
 	});
 });
 
-// An element's `@if` branch of several nodes or of text beside an
-// expression child, or in an `@if` without `@else` or an `@else if` chain,
+// An `@if` branch of several nodes or of text beside an expression child
 // renders through `TsrxFragmentScope`, whose content the server renders where
 // the branch is, between fragment markers; fragment-branch-hydration.test.tsrx
 // hydrates this markup.
@@ -1102,7 +1061,7 @@ describe("[vue] an element's @if branch of several nodes or text on the server",
 		};
 		/** @type {Record<string, Record<string, string>>} */
 		const rendered = {};
-		for (const shape of ['Several', 'ElseSeveral', 'Statements', 'Alone', 'Chain', 'TwoArm']) {
+		for (const shape of ['Several', 'ElseSeveral', 'Statements']) {
 			rendered[shape] = {};
 			for (const [name, state] of Object.entries(states)) {
 				rendered[shape][name] = await renderToString(createSSRApp(shapes[shape], { state }));
@@ -1124,21 +1083,6 @@ describe("[vue] an element's @if branch of several nodes or text on the server",
 				on: `<div><!--[-->${counter('on')}<b>x</b><!--]--><!---->Ann</div>`,
 				away: `<div><!----><!--[--><section class="tag" title="away">${counter('away')}</section><!--]-->Ann</div>`,
 				off: '<div><!----><!---->Ann</div>',
-			},
-			Alone: {
-				on: `<div><!--[-->${counter('on')}<b>x</b><!--]--><em>e</em></div>`,
-				away: '<div><!----><em>e</em></div>',
-				off: '<div><!----><em>e</em></div>',
-			},
-			Chain: {
-				on: `<div><!--[-->${counter('on')}<b>x</b><!--]--></div>`,
-				away: '<div><!--[-->away<!--]--></div>',
-				off: '<div><i>off</i></div>',
-			},
-			TwoArm: {
-				on: `<div><!--[-->${counter('on')}<b>x</b><!--]--><strong>no</strong>Ann</div>`,
-				away: '<div><!----><em>yes</em>Ann</div>',
-				off: '<div><!----><strong>no</strong>Ann</div>',
 			},
 		});
 	});
