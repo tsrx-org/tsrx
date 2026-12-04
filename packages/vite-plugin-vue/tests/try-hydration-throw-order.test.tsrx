@@ -123,6 +123,163 @@ function KeptActivated() @{
 	</div>
 }
 
+function KeptTry() @{
+	<div class="kept">
+		@try {
+			<div class="body">
+				<Thrower />
+			</div>
+		} @catch (err) {
+			onActivated(() => events.push('catch activated'));
+			<b class="caught">{String(err)}</b>
+		}
+	</div>
+}
+
+// The @try is inside a component that is a KeepAlive's branch.
+function KeptNested() @{
+	<div>
+		<VaporKeepAlive>
+			@if (shown.value) {
+				<KeptTry />
+			} @else {
+				<span class="other">{'other'}</span>
+			}
+		</VaporKeepAlive>
+		<span class="after">{'after'}</span>
+	</div>
+}
+
+function Second() @{
+	if (broken.value) throw new Error('second');
+	<em>{'kid2'}</em>
+}
+
+// Both bodies throw; the inner @catch's component throws as it renders, and
+// comes before the outer body's own error.
+function OuterSuppress() @{
+	<div>
+		@try {
+			<div class="ob">
+				@try {
+					<div class="ib">
+						<Thrower />
+					</div>
+				} @catch (err) {
+					events.push('inner catch ' + String(err));
+					<p class="ic">
+						<CatchThrower />
+					</p>
+				}
+				<Second />
+			</div>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+		<span class="after">{'after'}</span>
+	</div>
+}
+
+// As above, but the outer body's own error comes first.
+function InnerAfter() @{
+	<div>
+		@try {
+			<div class="ob">
+				<Second />
+				@try {
+					<div class="ib">
+						<Thrower />
+					</div>
+				} @catch (err) {
+					events.push('inner catch ' + String(err));
+					onMounted(() => events.push('inner catch mounted'));
+					<p class="ic">
+						<CatchThrower />
+					</p>
+				}
+			</div>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+		<span class="after">{'after'}</span>
+	</div>
+}
+
+// Both bodies throw, and the inner @catch's own code throws as it renders.
+function InnerInline() @{
+	<div>
+		@try {
+			<div class="ob">
+				@try {
+					<div class="ib">
+						<Thrower />
+					</div>
+				} @catch (err) {
+					events.push('inner catch ' + String(err));
+					if (broken.value) throw new Error('inline');
+					<p class="ic">{String(err)}</p>
+				}
+				<Second />
+			</div>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+		<span class="after">{'after'}</span>
+	</div>
+}
+
+// Both bodies throw, the outer body's first, and then the inner @catch's
+// parameter pattern throws as the boundary calls its fallback.
+function InnerParam() @{
+	<div>
+		@try {
+			<div class="ob">
+				<Second />
+				@try {
+					<div class="ib">
+						<Thrower />
+					</div>
+				} @catch ({ cause: { code } }) {
+					<p class="ic">{String(code)}</p>
+				}
+			</div>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+		<span class="after">{'after'}</span>
+	</div>
+}
+
+function MountThrower() @{
+	onMounted(() => {
+		if (broken.value) throw new Error('mounted');
+	});
+	<s>{'mt'}</s>
+}
+
+// Both bodies throw, and a component of the outer body throws as it mounts.
+function OuterMounted() @{
+	<div>
+		@try {
+			<div class="ob">
+				@try {
+					<div class="ib">
+						<Thrower />
+					</div>
+				} @catch (err) {
+					events.push('inner catch ' + String(err));
+					<p class="ic">{String(err)}</p>
+				}
+				<MountThrower />
+				<Second />
+			</div>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+		<span class="after">{'after'}</span>
+	</div>
+}
+
 const storage = document.createElement('div');
 
 function existing(): Node {
@@ -238,6 +395,97 @@ describe('tsrx-vue the @catch of a @try body that throws as it hydrates', () => 
 				'<div><b class="caught">Error: child</b><span class="after">after</span></div>',
 			);
 			expect(events).toEqual(['catch activated']);
+		} finally {
+			app.unmount();
+		}
+	});
+	it("runs the activated hook of a @catch inside a KeepAlive branch's component as it first shows", async () => {
+		const { app } = await hydrate(
+			KeptNested,
+			'<div><div class="kept"><div class="body"><em>kid</em></div></div><span class="after">after</span></div>',
+		);
+		try {
+			expect(strip()).toBe(
+				'<div><div class="kept"><b class="caught">Error: child</b></div><span class="after">after</span></div>',
+			);
+			expect(events).toEqual(['catch activated']);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it('shows the error an inner @catch throws as it renders when the outer body throws too, as it comes first', async () => {
+		const { app, handled } = await hydrate(
+			OuterSuppress,
+			'<div><div class="ob"><div class="ib"><em>kid</em></div><em>kid2</em></div><span class="after">after</span></div>',
+		);
+		try {
+			expect(strip()).toBe(
+				'<div><b class="caught">Error: catch comp</b><span class="after">after</span></div>',
+			);
+			expect(events).toEqual(['inner catch Error: child']);
+			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it("runs an inner @catch when the outer body throws first, and keeps the outer body's error", async () => {
+		const { app, handled } = await hydrate(
+			InnerAfter,
+			'<div><div class="ob"><em>kid2</em><div class="ib"><em>kid</em></div></div><span class="after">after</span></div>',
+		);
+		try {
+			expect(strip()).toBe(
+				'<div><b class="caught">Error: second</b><span class="after">after</span></div>',
+			);
+			expect(events).toEqual(['inner catch Error: child', 'inner catch mounted']);
+			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+	it("shows what an inner @catch's own code throws as it renders when the outer body throws too", async () => {
+		const { app, handled } = await hydrate(
+			InnerInline,
+			'<div><div class="ob"><div class="ib"><em>kid</em></div><em>kid2</em></div><span class="after">after</span></div>',
+		);
+		try {
+			expect(strip()).toBe(
+				'<div><b class="caught">Error: inline</b><span class="after">after</span></div>',
+			);
+			expect(events).toEqual(['inner catch Error: child']);
+			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it('runs an inner @catch, and shows what the outer body throws as it mounts, when both bodies throw', async () => {
+		const { app, handled } = await hydrate(
+			OuterMounted,
+			'<div><div class="ob"><div class="ib"><em>kid</em></div><s>mt</s><em>kid2</em></div><span class="after">after</span></div>',
+		);
+		try {
+			expect(strip()).toBe(
+				'<div><b class="caught">Error: mounted</b><span class="after">after</span></div>',
+			);
+			expect(events).toEqual(['inner catch Error: child']);
+			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+	it("keeps the outer body's first error when an inner @catch's parameter pattern throws after it", async () => {
+		const { app, handled } = await hydrate(
+			InnerParam,
+			'<div><div class="ob"><em>kid2</em><div class="ib"><em>kid</em></div></div><span class="after">after</span></div>',
+		);
+		try {
+			expect(strip()).toBe(
+				'<div><b class="caught">Error: second</b><span class="after">after</span></div>',
+			);
+			expect(handled).toEqual([]);
 		} finally {
 			app.unmount();
 		}
