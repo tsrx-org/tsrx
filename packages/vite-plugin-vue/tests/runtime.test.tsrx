@@ -6257,7 +6257,7 @@ describe('tsrx-vue a @catch that throws', () => {
 		app.unmount();
 	});
 
-	it('lets a Suspense in the @catch resolve after a @try inside it throws while pending', async () => {
+	it('lets a Suspense in the @catch resolve, then shows the @catch of a @try inside it that threw while pending', async () => {
 		const app = await mount(SuspendedTryInCatch, {});
 		expect(text('.hidden-loading')).toBe('loading');
 		nested_broken.value = true;
@@ -6267,6 +6267,8 @@ describe('tsrx-vue a @catch that throws', () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 		await flush();
 		expect(container.querySelector('.hidden-loading')).toBeNull();
+		expect(text('.nested-caught')).toBe('Error: nested body');
+		// The handler got it as it came, as before.
 		expect(handled).toEqual(['nested body']);
 		app.unmount();
 	});

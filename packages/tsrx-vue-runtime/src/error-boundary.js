@@ -69,8 +69,26 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * a swap still waiting from before then no longer applies
  * @property {number} waits counts the swaps that waited: only the latest one
  * still applies, as the latest error would have shown
+ * @property {number} waited_at the `epoch` as the latest swap that waited
+ * began: while it is still the `epoch`, that swap applies, and shows its
+ * error before any the boundary holds (`hold_until_settled`)
  * @property {unknown} rendered the blocks the boundary renders into
+ * @property {HeldError | null} held an error the boundary's own inline code
+ * threw while its `Suspense` waited, which it shows once that stops waiting
+ * (`hold_until_settled`)
+ * @property {(() => void) | null} wake has the check for `held` look again,
+ * as the boundary goes or resets
  * @property {() => void} reset
+ */
+
+/**
+ * @typedef {object} HeldError
+ * @property {unknown} error
+ * @property {unknown} info what Vue passed the error hook as its origin
+ * @property {boolean} taken whether a boundary further out took it as it went
+ * on, as before: then that one shows it
+ * @property {number} at the boundary's `epoch` as it came
+ * @property {number} ticket the boundary's `waits` as it came
  */
 
 /** @typedef {{ asyncDep?: Promise<unknown> | null, asyncResolved?: boolean }} AsyncSetupState */
@@ -87,7 +105,7 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
 
 /** @typedef {{ pendingBranch?: unknown, pendingId?: number }} PendingSuspense */
 
-/** @typedef {PendingSuspense & { isUnmounted?: boolean }} SuspenseState */
+/** @typedef {PendingSuspense & { isUnmounted?: boolean, effects?: Function[], parent?: SuspenseState | null }} SuspenseState */
 
 /** @typedef {{ parent?: InstanceLink | null, $?: InstanceLink }} InstanceLink */
 
@@ -95,6 +113,10 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * @typedef {object} RenderFrame
  * @property {unknown} instance the instance current while the boundary renders
  * @property {unknown[]} errors what its content threw, first one first
+ * @property {unknown[]} own what the boundary's own inline code threw as it
+ * rendered while its `Suspense` waited, which went on as before: the render
+ * shows the first of them only if nothing else reached `errors`
+ * (`take_own_errors`)
  */
 
 /** @type {WeakMap<ComponentInternalInstance, BoundaryState>} */
@@ -992,7 +1014,10 @@ export function TsrxErrorBoundary(props, ctx) {
 				state.stopping?.end();
 
 				/** @type {RenderFrame} */
-				const frame = { instance: vapor.currentInstance, errors: [] };
+				const frame = { instance: vapor.currentInstance, errors: [], own: [] };
+				// A reset during this render, as from a hook its own error reached,
+				// leaves that error behind, as one held before a reset (`applies`).
+				const at = state.epoch;
 				/** @type {unknown} */
 				let content;
 				// The content's effects, and the components it creates, live in a
@@ -1009,6 +1034,14 @@ export function TsrxErrorBoundary(props, ctx) {
 					frame.errors.push(caught_error);
 				} finally {
 					rendering.pop();
+				}
+				if (
+					frame.errors.length === 0 &&
+					frame.own.length > 0 &&
+					state.epoch === at &&
+					!(instance && put_away(instance, state))
+				) {
+					frame.errors.push(frame.own[0]);
 				}
 				if (frame.errors.length === 0) {
 					noted();
@@ -1425,11 +1458,15 @@ function create_boundary_state() {
 		dropped_by: null,
 		epoch: 0,
 		waits: 0,
+		waited_at: -1,
 		rendered: undefined,
+		held: null,
+		wake: null,
 		reset() {
 			state.caught = null;
 			state.epoch++;
 			state.version.value++;
+			state.wake?.();
 		},
 	};
 	return state;
@@ -1452,7 +1489,10 @@ function initialize_boundary_state(instance) {
 		state.unmounting = true;
 		state.dropped_by = re_rendering;
 		state.stopping?.end();
+		state.wake?.();
 	});
+	// Also when Vue disposes of one dropped before it mounted.
+	onScopeDispose(() => state.wake?.());
 
 	/**
 	 * @param {unknown} captured_error
@@ -1476,6 +1516,7 @@ function initialize_boundary_state(instance) {
 		);
 		if (frame) {
 			frame.errors.push(captured_error);
+			took(captured_error, source);
 			return false;
 		}
 		// Thrown as the boundary goes away, or as its render that swaps in the
@@ -1502,6 +1543,7 @@ function initialize_boundary_state(instance) {
 		// A `@try` the fallback rendered takes what its own content's inline
 		// code throws before this hook runs (`take_own_errors`).
 		if (from_fallback) return;
+		took(captured_error, source);
 		// Thrown outside a render: swap in the fallback.
 		const show = () => {
 			state.caught = { error: captured_error };
@@ -1552,6 +1594,7 @@ function initialize_boundary_state(instance) {
 		} else {
 			const at = state.epoch;
 			const ticket = ++state.waits;
+			state.waited_at = at;
 			// Whether this swap still applies: no reset or other error since,
 			// and no later error waiting, and the boundary still there.
 			const current = () =>
@@ -1596,6 +1639,240 @@ function initialize_boundary_state(instance) {
 }
 
 /**
+ * The errors boundaries hold (`hold_until_settled`), by the source Vue passes
+ * the error hooks.
+ *
+ * @type {WeakMap<object, HeldError>}
+ */
+const held_errors = new WeakMap();
+
+/**
+ * Notes that a boundary took `error` from `source` as it went on: a `@try`
+ * that holds it leaves it to that one.
+ *
+ * @param {unknown} error
+ * @param {unknown} source
+ */
+function took(error, source) {
+	const held = held_errors.get(/** @type {object} */ (source));
+	if (held && Object.is(held.error, error)) held.taken = true;
+}
+
+/**
+ * Whether `held` still applies to the boundary with `state`: it hasn't reset
+ * or taken another error since. One it took before is about to show, and
+ * the boundary holds nothing then (`hold_until_settled`).
+ *
+ * @param {BoundaryState} state
+ * @param {HeldError} held
+ * @returns {boolean}
+ */
+function applies(state, held) {
+	return held.at === state.epoch && held.ticket === state.waits;
+}
+
+/**
+ * Where the boundary `instance` is: `'page'` when its nodes, and the root
+ * nodes of the components around it, are in a document; `'away'` when a
+ * `KeepAlive` has put away the component it sits in: one that a VDOM
+ * `KeepAlive` no longer renders, or that a `VaporKeepAlive` in the document
+ * has moved out of it. Vue does that at once, before the effects that mark
+ * the component deactivated (which can be dropped with a round of the
+ * `Suspense` they wait in), and a `Teleport` or a leave transition can keep
+ * the boundary's nodes in the document meanwhile. `'elsewhere'` otherwise,
+ * as in the hidden branch of a pending `Suspense`, or in an app whose
+ * container isn't in a document.
+ *
+ * @param {ComponentInternalInstance} instance
+ * @param {BoundaryState} state
+ * @returns {'page' | 'away' | 'elsewhere'}
+ */
+function placement(instance, state) {
+	const own = first_node(/** @type {VaporBlock | undefined} */ (state.rendered));
+	if (leaving(own)) return 'away';
+	let below = !!own?.isConnected;
+	let all = below;
+	/** @type {unknown} */
+	let child = instance;
+	/** @type {InstanceLink | null | undefined} */
+	let current = /** @type {InstanceLink} */ (/** @type {unknown} */ (instance)).parent;
+	for (; current; child = current, current = current.parent) {
+		const link =
+			/** @type {{ type?: { __isKeepAlive?: boolean }, subTree?: { el?: unknown, component?: unknown, ssContent?: { component?: unknown } | null } }} */ (
+				current
+			);
+		const vapor_instance = vapor.isVaporComponent(current) ? current : null;
+		// A VDOM `KeepAlive` renders its current child as its root, or as the
+		// content of the `Suspense` it renders: any other child it holds is
+		// put away, also while a leave transition keeps it in the document.
+		const kept = (link.subTree?.ssContent ?? link.subTree)?.component;
+		if (!vapor_instance && link.type?.__isKeepAlive && kept && kept !== child) return 'away';
+		const node = vapor_instance ? first_node(vapor_instance.block) : link.subTree?.el;
+		if (!(node instanceof Node)) continue;
+		if (leaving(node)) return 'away';
+		const here = node.isConnected;
+		// A `VaporKeepAlive` moves the child it puts away out of the document.
+		if (vapor_instance && here && !below && link.type?.__isKeepAlive) return 'away';
+		if (!here) all = false;
+		below = here;
+	}
+	return all ? 'page' : 'elsewhere';
+}
+
+/**
+ * The key under which Vue keeps the callback of a leave transition that is
+ * running on an element, a VDOM or a Vapor one. Absent from a Vue that doesn't
+ * export it.
+ *
+ * @type {symbol | undefined}
+ */
+const leave_key = /** @type {{ leaveCbKey?: symbol }} */ (/** @type {unknown} */ (Vue)).leaveCbKey;
+
+/**
+ * Whether `node`, or an element around it, is leaving: a leave transition
+ * keeps it in the document after Vue removed it, or after a `KeepAlive` put
+ * away the component it renders, whose deactivation (`isDeactivated`) can
+ * wait in the effects of a pending `Suspense` that may drop them.
+ *
+ * @param {Node | null | undefined} node
+ * @returns {boolean}
+ */
+function leaving(node) {
+	if (!leave_key) return false;
+	for (let current = node; current; current = current.parentNode) {
+		if (/** @type {Record<symbol, unknown>} */ (/** @type {unknown} */ (current))[leave_key])
+			return true;
+	}
+	return false;
+}
+
+/**
+ * Whether a `KeepAlive` has put the boundary `instance` away, or a leave
+ * transition is taking it out of the page (`placement`, `deactivated`): its
+ * own error, which went on as before, adds no `@catch` there.
+ *
+ * @param {ComponentInternalInstance} instance
+ * @param {BoundaryState} state
+ * @returns {boolean}
+ */
+function put_away(instance, state) {
+	return placement(instance, state) === 'away' || deactivated(instance);
+}
+
+/**
+ * Whether `instance` or a component around it is deactivated: a `KeepAlive`
+ * has put it away.
+ *
+ * @param {ComponentInternalInstance} instance
+ * @returns {boolean}
+ */
+function deactivated(instance) {
+	/** @type {(InstanceLink & { isDeactivated?: boolean }) | null | undefined} */
+	let current = /** @type {InstanceLink} */ (/** @type {unknown} */ (instance));
+	for (; current; current = current.parent) {
+		if (current.isDeactivated) return true;
+	}
+	return false;
+}
+
+/**
+ * Has the boundary `instance` show `error`, which its own inline code threw
+ * while `suspense` waits, once the `Suspense` stops waiting, as it resolves
+ * or goes back to the branch it shows. The error goes on as before, to the
+ * hooks around the boundary and to the boundary further out or the app
+ * handler that took it then; this only adds the boundary's own `@catch`,
+ * where no boundary further out takes it, as a hook that stops it or the app
+ * handler doesn't. Swapping before the `Suspense` stops waiting could unmount
+ * a component of the body it waits for (one in an element, or a nested
+ * `Suspense` that counts towards it), and it would then wait for good.
+ *
+ * It holds the first such error, as with nothing pending the first would
+ * have swapped the body out, and none while it is about to show another
+ * error it took, at once or once a swap that waits ends: that one shows, as
+ * before. It shows the held error only while it stays and shows its content:
+ * not after a reset or another error it took, once it goes, or while a
+ * `KeepAlive` has put it away, then or as the `Suspense` settles. An error
+ * held before a reset no longer applies: one after it takes its place.
+ *
+ * A `Suspense` runs its `effects` as it resolves, or moves them to a pending
+ * `Suspense` around it, or runs them once an `out-in` transition has ended;
+ * it drops them when a new round replaces the branch it waits for, or goes
+ * back to the branch it was showing, so the boundary also checks every
+ * `ROUND_RECHECK_MS`, as a waiting swap does, and as it goes or resets
+ * (`wake`). The check after the `effects` waits for the flush to end, so it
+ * sees what the rest of them did, such as a `KeepAlive` inside the
+ * `Suspense` putting the boundary away or a mounted hook removing it. It
+ * shows the error only on the page (`placement`): a `Suspense` that settled
+ * while its effects wait has its branch elsewhere still, and the check
+ * waits on. One check waits per boundary; it ends, removing what it added to
+ * the `effects`, once it has shown the error or there is none to show.
+ *
+ * @param {ComponentInternalInstance} instance
+ * @param {BoundaryState} state
+ * @param {SuspenseState} suspense
+ * @param {unknown} error
+ * @param {unknown} source
+ * @param {unknown} info
+ * @param {(captured_error: unknown, source: unknown, info?: unknown) => false | undefined} capture
+ */
+function hold_until_settled(instance, state, suspense, error, source, info, capture) {
+	if (state.caught || state.waited_at === state.epoch) return;
+	if (state.held && !state.held.taken && applies(state, state.held)) return;
+	/** @type {HeldError} */
+	const held = (state.held = { error, info, taken: false, at: state.epoch, ticket: state.waits });
+	held_errors.set(/** @type {object} */ (source), held);
+	if (state.wake) return;
+	let done = false;
+	/** @type {ReturnType<typeof setTimeout> | undefined} */
+	let timer;
+	/** @param {boolean} poll */
+	const check = (poll) => {
+		if (done) return;
+		const shown = state.held;
+		const current = !!shown && !shown.taken && applies(state, shown) && !is_gone(instance, state);
+		const waiting = !!suspense.pendingBranch && !suspense.isUnmounted;
+		const where = current ? placement(instance, state) : 'elsewhere';
+		const away = where === 'away' || deactivated(instance);
+		// Settled, but not on the page yet: a pending `Suspense` around it, or
+		// an `out-in` transition, holds back the `Suspense`'s effects, and with
+		// them `settled` and a `KeepAlive`'s deactivation; or the app's
+		// container isn't in a document.
+		if (current && !away && (waiting || where === 'elsewhere')) {
+			if (poll) timer = setTimeout(() => check(true), ROUND_RECHECK_MS);
+			return;
+		}
+		done = true;
+		clearTimeout(timer);
+		state.held = null;
+		state.wake = null;
+		held_errors.delete(/** @type {object} */ (source));
+		// Vue moves the `effects` of one that resolves inside a pending one.
+		/** @type {SuspenseState | null | undefined} */
+		let around = suspense;
+		for (; around; around = around.parent) {
+			const index = around.effects?.indexOf(settled) ?? -1;
+			if (index !== -1) around.effects?.splice(index, 1);
+		}
+		// Once its `Suspense` has settled, on the page (`placement`); one that
+		// went away while the boundary stays, as in a `KeepAlive`, left it
+		// nowhere to show it.
+		if (current && !away && !waiting && !suspense.isUnmounted) {
+			capture(
+				/** @type {HeldError} */ (shown).error,
+				instance,
+				/** @type {HeldError} */ (shown).info,
+			);
+		}
+	};
+	const settled = () => queueMicrotask(() => check(false));
+	suspense.effects?.push(settled);
+	// After the render or unmount that removes the boundary, or the reset, has
+	// ended.
+	state.wake = () => queueMicrotask(() => check(false));
+	timer = setTimeout(() => check(true), ROUND_RECHECK_MS);
+}
+
+/**
  * Has `capture` take the errors `instance` itself is the source of, while it
  * shows its content.
  *
@@ -1611,7 +1888,10 @@ function initialize_boundary_state(instance) {
  * comes while the boundary unmounts; and what comes while the boundary's
  * `Suspense` is pending, since swapping could unmount a component in an
  * element of the body that the `Suspense` waits for, which the boundary
- * can't find (see `pending_setups`).
+ * can't find (see `pending_setups`). Such an error still goes on to the
+ * hooks and the boundary or the app handler that took it before; if no
+ * boundary takes it, the boundary also shows it once the `Suspense` stops
+ * waiting (`hold_until_settled`).
  *
  * The hook is removed when Vue disposes of the boundary, as it unmounts or
  * after it was dropped before it mounted, or when the boundary render that
@@ -1636,7 +1916,27 @@ function take_own_errors(instance, state, capture) {
 		// Also in the branch a `Suspense` (`timeout: -1`) keeps showing while
 		// a new one loads: a component that appeared there in the new round,
 		// inside an element, is counted too, and the boundary can't find it.
-		if (suspense?.pendingBranch && !suspense.isUnmounted) return;
+		if (suspense?.pendingBranch && !suspense.isUnmounted) {
+			// It goes on, as before. What its own render tears down isn't its
+			// own, and the inner boundary of a `@try` with `@pending` hands its
+			// error to the `@catch` around its `Suspense`.
+			if (
+				passes_to_twin(instance) ||
+				torn_down_by_render(captured_error, instance, instance, state) ||
+				torn_down_with_dropped_content(instance, info, instance, state) ||
+				stopped_inside(captured_error, instance, instance, state)
+			) {
+				return;
+			}
+			// Thrown as the boundary renders: that render also shows the
+			// `@catch` at once, as a `@try` around it has it do, unless
+			// something else reached the render first, such as an error a
+			// hook on the way set off, which a `@try` around it puts first.
+			const frame = find_render_frame(instance, instance);
+			if (frame) frame.own.push(captured_error);
+			else hold_until_settled(instance, state, suspense, captured_error, source, info, capture);
+			return;
+		}
 		return capture(captured_error, instance, info);
 	}, /** @type {ComponentInternalInstance} */ (/** @type {unknown} */ (parent)));
 	const hooks = /** @type {Function[]} */ (parent.ec);
