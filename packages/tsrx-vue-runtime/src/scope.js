@@ -40,6 +40,7 @@ function create_scope() {
 	function TsrxScope(props, ctx) {
 		const instance = own_instance(ctx);
 		if (!instance) return props.__content();
+		share_select_updates(instance);
 		try {
 			return props.__content();
 		} catch (error) {
@@ -53,6 +54,35 @@ function create_scope() {
 	// A Vapor component in every app (see `TsrxErrorBoundary.__vapor`).
 	define_vapor_flag(TsrxScope);
 	return /** @type {TsrxScopeComponent} */ (/** @type {unknown} */ (TsrxScope));
+}
+
+/**
+ * Makes a scope's `<select>` updates its parent's. Vapor applies a select's
+ * `v-model` again after the effects of the instance it registered on
+ * (`selectUpdates`) run, so the selection follows options whose value
+ * changes. A scope's effects are the scope's own, so an option in a branch,
+ * of a select in the component around it, changed its value without the
+ * select following. Sharing the set and the job that runs it, the scope's
+ * effects run the parent's select updates as the parent's own effects do,
+ * and a select in the branch registers with the parent, which a scope in a
+ * scope reaches through its own.
+ *
+ * @param {ComponentInternalInstance} instance
+ */
+function share_select_updates(instance) {
+	const parent = /** @type {Record<string, unknown> | null} */ (
+		/** @type {unknown} */ (instance.parent)
+	);
+	if (!parent) return;
+	for (const key of ['selectUpdates', 'selectUpdateJob']) {
+		Object.defineProperty(instance, key, {
+			get: () => parent[key],
+			set: (/** @type {unknown} */ value) => {
+				parent[key] = value;
+			},
+			configurable: true,
+		});
+	}
 }
 
 /**
