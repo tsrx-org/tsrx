@@ -543,14 +543,20 @@ function suspense_pending(instance) {
  * Whether the nodes of `content`, which a boundary's first render returned,
  * are already in a parent: hydration placed them, adopting the server's or
  * making them in their place. A client-only render leaves them out of any
- * parent until the boundary inserts them; a document fragment doesn't count.
+ * parent until the boundary inserts them; a document fragment other than a
+ * shadow root doesn't count.
  *
  * @param {unknown} content
  * @returns {boolean}
  */
 function placed_by_hydration(content) {
-	const node = first_node(/** @type {VaporBlock | undefined} */ (content));
-	return !!node && node.parentNode?.nodeType !== Node.DOCUMENT_FRAGMENT_NODE;
+	const parent = first_node(/** @type {VaporBlock | undefined} */ (content))?.parentNode;
+	if (!parent) return false;
+	// A shadow root, which hydration can fill, is a document fragment too.
+	return (
+		parent.nodeType !== Node.DOCUMENT_FRAGMENT_NODE ||
+		/** @type {{ host?: unknown }} */ (parent).host != null
+	);
 }
 
 /**
@@ -600,13 +606,17 @@ function render_with_mounted_hooks(render) {
 	try {
 		return render();
 	} finally {
-		if (owner?.isMounted) {
-			const added = [...(owner.bm?.slice(before_mount) ?? []), ...(owner.m?.slice(mounted) ?? [])];
-			if (added.length > 0) {
-				queuePostFlushCb(
-					/** @type {import('vue').SchedulerJob[]} */ (/** @type {unknown} */ (added)),
-				);
-			}
+		if (
+			owner?.isMounted &&
+			((owner.bm?.length ?? 0) > before_mount || (owner.m?.length ?? 0) > mounted)
+		) {
+			const before_mount_hooks = owner.bm?.slice(before_mount) ?? [];
+			// The mounted hooks are read once the before-mount ones have run,
+			// which can register more.
+			queuePostFlushCb(() => {
+				for (const hook of before_mount_hooks) hook();
+				for (const hook of owner.m?.slice(mounted) ?? []) hook();
+			});
 		}
 	}
 }
