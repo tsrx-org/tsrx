@@ -75,6 +75,8 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * a swap still waiting from before then no longer applies
  * @property {number} waits counts the swaps that waited: only the latest one
  * still applies, as the latest error would have shown
+ * @property {(() => boolean) | null} waiting whether the latest swap that
+ * waited still applies and hasn't shown yet
  * @property {unknown} rendered the blocks the boundary renders into
  * @property {HeldError | null} held the error the boundary holds until its
  * `Suspense` stops waiting (`capture_when_settled`)
@@ -1570,6 +1572,7 @@ function create_boundary_state() {
 		shown_order: 0,
 		epoch: 0,
 		waits: 0,
+		waiting: null,
 		rendered: undefined,
 		held: null,
 		wake: null,
@@ -1649,7 +1652,8 @@ function initialize_boundary_state(instance) {
 		if (goes_past(captured_error, source, info, instance, state, from_fallback)) return;
 		// A held error routed as it comes (`route_held`): it goes here later.
 		if (routing && routing.source === source && Object.is(routing.error, captured_error)) {
-			// A swap that doesn't wait shows the `@catch` now, as before.
+			// A swap that doesn't wait shows the `@catch` now, as before, and so
+			// does one that replaces a swap still waiting.
 			routing.target =
 				swap(captured_error, source, ++error_order, true) === DEFERRED ? instance : TAKEN;
 			return false;
@@ -1671,6 +1675,7 @@ function initialize_boundary_state(instance) {
 	 */
 	const swap = (captured_error, source, order, defer = false) => {
 		const show = () => {
+			state.waiting = null;
 			state.caught = { error: captured_error };
 			state.version.value++;
 		};
@@ -1713,8 +1718,11 @@ function initialize_boundary_state(instance) {
 			awaited.add(pending);
 			first.push(pending.asyncDep);
 		}
-		if (defer && first.length > 0) return DEFERRED;
 		state.shown_order = Math.max(state.shown_order, order);
+		// Held instead of waiting (`route_held`), ordered as the swap would
+		// have been. With one already waiting, which would remove the `@try`
+		// that holds it, it replaces that one, as before.
+		if (defer && first.length > 0 && !state.waiting?.()) return DEFERRED;
 		if (first.length === 0) {
 			state.epoch++;
 			show();
@@ -1728,6 +1736,7 @@ function initialize_boundary_state(instance) {
 				state.waits === ticket &&
 				!state.unmounting &&
 				!(/** @type {{ isUnmounted?: boolean }} */ (instance).isUnmounted);
+			state.waiting = current;
 			/** @param {Promise<unknown>[]} setups */
 			const wait = (setups) => {
 				const suspense = /** @type {{ suspense?: SuspenseState | null }} */ (instance).suspense;
@@ -1881,7 +1890,13 @@ function deliver_held(instance, held) {
 	}
 	// As Vue's `handleError` ends, past the hooks it went past as it came.
 	if (handler) {
-		callWithErrorHandling(handler, null, ErrorCodes.APP_ERROR_HANDLER, [error, source, info]);
+		try {
+			callWithErrorHandling(handler, null, ErrorCodes.APP_ERROR_HANDLER, [error, source, info]);
+		} catch (thrown) {
+			// What the handler threw out of Vue's handling: Vue's scheduler
+			// handed it on from the job the error came from, as it does here.
+			handleError(thrown, instance, ErrorCodes.COMPONENT_UPDATE);
+		}
 	} else if (held.throws && /#runtime-/.test(String(info))) {
 		// In production, with `throwUnhandledErrorInProduction`.
 		throw error;
@@ -1963,9 +1978,15 @@ function take_own_errors(instance, state, capture) {
 			// `@catch` shows the first, as it would with nothing pending, where
 			// the later ones never come.
 			if (state.held || passes_to_twin(instance)) return;
-			// Thrown while the boundary itself renders: that render shows the
-			// `@catch` at once, as it does with a `@try` around it.
-			if (find_render_frame(instance, instance)) return capture(captured_error, instance, info);
+			// Thrown while the boundary itself renders: the hooks around it see
+			// it as it goes on, and a `@try` around adds it to that render, as
+			// before. With none, that render shows the `@catch` at once.
+			if (find_render_frame(instance, instance)) {
+				if (route_held(instance, captured_error, info, hook) === null) {
+					capture(captured_error, instance, info);
+				}
+				return false;
+			}
 			// While a boundary further out renders around it, the error goes on,
 			// as before: the boundary's hook that takes it adds it to that render.
 			if (find_render_frame(instance, null)) return;

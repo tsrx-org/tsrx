@@ -3135,8 +3135,10 @@ describe('tsrx-vue a held @try error, delivered where it went before', () => {
 			window.removeEventListener('error', listener);
 			process.off('uncaughtException', on_uncaught);
 		}
-		expect(seen).toEqual(['B', 'A']);
-		expect(thrown.map((error) => (error as Error).message)).toEqual(['handler failed']);
+		// What the handler throws goes on to Vue's handling, as from the job
+		// the error came from.
+		expect(seen).toEqual(['B', 'A', 'handler failed']);
+		expect(thrown).toEqual([]);
 		app.unmount();
 	});
 
@@ -3405,7 +3407,8 @@ describe('tsrx-vue a held @try error, delivered where it went before', () => {
 		const { app, handled } = mount(Root);
 		app.config.errorHandler = (error) => {
 			handled.push((error as Error).message);
-			if ((error as Error).message === 'A') throw new Error('handler failure');
+			// For its own error too, which Vue then throws.
+			throw new Error('handler failure: ' + (error as Error).message);
 		};
 		const thrown: unknown[] = [];
 		const on_uncaught = (error: unknown) => thrown.push((error as Error).message);
@@ -3425,11 +3428,233 @@ describe('tsrx-vue a held @try error, delivered where it went before', () => {
 			warned.mockRestore();
 		}
 		expect(html()).toBe('<section><u>ready</u><b>inner X</b></section>');
-		expect(handled).toEqual(['A']);
+		expect(handled).toEqual(['A', 'handler failure: A']);
 		expect(mounted).toEqual(['child']);
-		expect(thrown).toEqual(['handler failure']);
+		expect(thrown).toEqual(['handler failure: handler failure: A']);
 		app.unmount();
 	});
+
+	// The @try around it swaps for its error once the loading component has
+	// loaded, as for the earlier error it waits to show, which it replaces.
+	it('replaces a swap the @try around it still waits to show, rather than holding its error', async () => {
+		const x = ref(false);
+		const y = ref(false);
+		const shown: string[] = [];
+		let finish: (value: unknown) => void = () => {};
+		const Load = vapor.defineVaporComponent(() => new Promise((resolve) => (finish = resolve)));
+		const Thrower = defineComponent({
+			setup() {
+				watch(x, () => {
+					throw new Error('X');
+				});
+				return () => h('u', 'thrower');
+			},
+		});
+		const Inner = defineComponent({
+			setup: () => () =>
+				boundary(() => {
+					watch(y, () => {
+						throw new Error('Y');
+					});
+					return text('p', 'body');
+				}, caught('inner')),
+		});
+		const Root = {
+			setup: () => () =>
+				h(Suspense, null, {
+					default: () =>
+						boundary(
+							() => [
+								vapor.createComponent(Load),
+								vapor.createComponent(Thrower),
+								vapor.createComponent(Inner),
+							],
+							(error: unknown) => {
+								shown.push((error as Error).message);
+								return text('b', 'outer ' + (error as Error).message);
+							},
+							true,
+						),
+					fallback: () => h('i', 'loading'),
+				}),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		x.value = true;
+		await flush();
+		y.value = true;
+		await flush();
+		finish(text('u', 'ready'));
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		expect(html()).toBe('<b>outer Y</b>');
+		expect(shown).toEqual(['Y']);
+		expect(handled).toEqual([]);
+		app.unmount();
+	});
+
+	// Each holds its own, ordered as the @try around would have taken them:
+	// one that goes first, which that @try's swap for the later one replaced,
+	// goes nowhere.
+	it('drops the earlier of two held errors for the @try around them, when its @try goes first', async () => {
+		const w = ref(false);
+		const y = ref(false);
+		const first_shown = ref(true);
+		const shown: string[] = [];
+		let finish: (value: unknown) => void = () => {};
+		const Load = vapor.defineVaporComponent(() => new Promise((resolve) => (finish = resolve)));
+		const own_try = (flag: { value: boolean }, message: string) =>
+			boundary(() => {
+				watch(flag, () => {
+					throw new Error(message);
+				});
+				return text('p', message + ' body');
+			}, caught('inner'));
+		const First = defineComponent({
+			setup: () => () => (first_shown.value ? own_try(w, 'W') : null),
+		});
+		const Second = defineComponent({ setup: () => () => own_try(y, 'Y') });
+		const Root = {
+			setup: () => () =>
+				h(Suspense, null, {
+					default: () =>
+						boundary(
+							() => [
+								vapor.createComponent(Load),
+								vapor.createComponent(First),
+								vapor.createComponent(Second),
+							],
+							(error: unknown) => {
+								shown.push((error as Error).message);
+								return text('b', 'outer ' + (error as Error).message);
+							},
+							true,
+						),
+					fallback: () => h('i', 'loading'),
+				}),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		w.value = true;
+		await flush();
+		y.value = true;
+		await flush();
+		first_shown.value = false;
+		await flush();
+		await flush();
+		finish(text('u', 'ready'));
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		expect(shown).toEqual([]);
+		expect(html()).toBe('<u>ready</u><b>inner Y</b>');
+		expect(handled).toEqual([]);
+		app.unmount();
+	});
+
+	// As from the job the error came from, Vue hands what the handler throws to
+	// the hooks and the handler.
+	it('hands on what the app handler throws for its held error, as before', async () => {
+		const bad = ref(false);
+		const shown = ref(true);
+		const seen: string[] = [];
+		const Root = {
+			setup() {
+				onErrorCaptured((error) => {
+					seen.push((error as Error).message);
+				});
+				return () =>
+					pending(
+						shown.value
+							? boundary(() => {
+									watch(bad, () => {
+										throw new Error('A');
+									});
+									return text('p', 'body');
+								}, caught('inner'))
+							: null,
+					);
+			},
+		};
+		const { app, handled } = mount(Root);
+		app.config.errorHandler = (error) => {
+			handled.push((error as Error).message);
+			if ((error as Error).message === 'A') throw new Error('F');
+		};
+		const thrown: unknown[] = [];
+		const on_uncaught = (error: unknown) => thrown.push(error);
+		process.on('uncaughtException', on_uncaught);
+		const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			await flush();
+			bad.value = true;
+			await flush();
+			shown.value = false;
+			await flush();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		} finally {
+			process.off('uncaughtException', on_uncaught);
+			warned.mockRestore();
+		}
+		expect(handled).toEqual(['A', 'F']);
+		expect(seen).toEqual(['A', 'F']);
+		expect(thrown).toEqual([]);
+		app.unmount();
+	});
+
+	// Thrown as it renders, by an immediate watcher: the hooks on the way see
+	// it, and the @try shows its @catch, as before with a @try around.
+	it.each([
+		['with a @try around', true],
+		['with none', false],
+	])(
+		'has the hooks see an error it throws as it renders while pending, %s',
+		async (_name, outer) => {
+			const seen: string[] = [];
+			let finish: (value: unknown) => void = () => {};
+			const Load = defineComponent({
+				async setup() {
+					await new Promise((resolve) => (finish = resolve));
+					return () => h('u', 'ready');
+				},
+			});
+			const Relay = defineComponent({
+				setup() {
+					onErrorCaptured((error) => {
+						seen.push((error as Error).message);
+					});
+					return () =>
+						pending(
+							boundary(() => {
+								watch(
+									() => 1,
+									() => {
+										throw new Error('now');
+									},
+									{ immediate: true },
+								);
+								return text('p', 'body');
+							}, caught('inner')),
+							Load,
+						);
+				},
+			});
+			const Root = outer
+				? { setup: () => () => boundary(() => vapor.createComponent(Relay), caught('outer')) }
+				: Relay;
+			const { app, handled } = mount(Root);
+			await flush();
+			finish(undefined);
+			await flush();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			await flush();
+			expect(seen).toEqual(['now']);
+			expect(html()).toBe('<section><u>ready</u><b>inner now</b></section>');
+			expect(handled).toEqual([]);
+			app.unmount();
+		},
+	);
 
 	// With no app handler, Vue threw it in development as it came: it still
 	// throws it, as it goes on.
