@@ -64,13 +64,13 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * @property {(() => void) | null} replay queues the hooks the fallback's code
  * registered as it rendered after the boundary mounted
  * (`render_with_mounted_hooks`), once its nodes are in
- * @property {HeldSwap | null} held_in while the fallback waits to render in
- * place of hydrated content, how the boundary rendering around it, which
- * dropped its content too, takes what the fallback throws as it renders
- * (`hold_in_enclosing`)
- * @property {HeldSwap[] | null} held while the fallback waits to render in
- * place of hydrated content, the boundaries in that content whose fallback
- * waits too, which render theirs first (`catch_once_mounted`)
+ * @property {DeferredSwap | null} swap_note while the fallback waits to
+ * render in place of hydrated content, how the boundary rendering around it,
+ * which dropped its content too, takes what the fallback throws as it renders
+ * (`note_deferred_swap`)
+ * @property {DeferredSwap[] | null} inner_swaps while the fallback waits to
+ * render in place of hydrated content, the boundaries in that content whose
+ * fallback waits too, which render theirs first (`catch_once_mounted`)
  * @property {boolean} caught_since whether an error came after the content's
  * render while the fallback waits: it replaces the one the content threw, as
  * it does once the fallback shows
@@ -112,23 +112,6 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * @typedef {object} RenderFrame
  * @property {unknown} instance the instance current while the boundary renders
  * @property {unknown[]} errors what its content threw, first one first
- * @property {HeldSwap[]} [deferred] the boundaries in its content whose
- * fallback waits to render in place of hydrated content
- */
-
-/**
- * A boundary whose fallback waits to render in place of hydrated content
- * (`mounts_fallback`), inside the content of a boundary that was rendering
- * around it.
- *
- * @typedef {object} HeldSwap
- * @property {ComponentInternalInstance} instance the inner boundary
- * @property {BoundaryState} state its state
- * @property {unknown} owner the instance current while the boundary around it
- * rendered (`RenderFrame.instance`)
- * @property {number} at how many errors the content of the boundary around it
- * had thrown before: where what the fallback throws as it renders comes
- * @property {unknown[]} errors what the fallback threw as it rendered
  */
 
 /** @type {WeakMap<ComponentInternalInstance, BoundaryState>} */
@@ -601,7 +584,7 @@ function placed_by_hydration(content) {
  * they mounted, such as a watcher, runs first, and its error goes where it
  * goes then.
  *
- * Boundaries in the content whose fallback waits too (`held`) render theirs
+ * Boundaries in the content whose fallback waits too (`inner_swaps`) render theirs
  * first, as they did as the content rendered, so their fallback's code runs
  * and what it throws as it renders comes in its place among the errors the
  * content threw: the first of those is the one this boundary shows.
@@ -614,17 +597,17 @@ function catch_once_mounted(instance, state) {
 	let rounds = 0;
 	const show = () => {
 		if (state.epoch !== at || state.unmounting || (instance && is_gone(instance, state))) return;
-		const held = state.held;
+		const inner = state.inner_swaps;
 		// Each of them renders its fallback in a flush of its own; one nested
 		// deeper waits for its own first. Bounded, should one never render it,
 		// as in a `KeepAlive`'s storage.
-		if (held?.some(waiting_swap) && rounds++ < HELD_ROUNDS) {
+		if (inner?.some(swap_pending) && rounds++ < INNER_SWAP_ROUNDS) {
 			nextTick(show);
 			return;
 		}
-		state.held = null;
-		if (held && !state.caught_since) {
-			const first = held.find((swap) => swap.at === 0 && swap.errors.length > 0);
+		state.inner_swaps = null;
+		if (inner && !state.caught_since) {
+			const first = inner.find((swap) => swap.at === 0 && swap.errors.length > 0);
 			if (first) state.caught = { error: first.errors[0] };
 		}
 		state.version.value++;
@@ -637,16 +620,37 @@ function catch_once_mounted(instance, state) {
 	else later();
 }
 
-/** How many flushes a swap waits for the held swaps inside it (`catch_once_mounted`). */
-const HELD_ROUNDS = 8;
+/**
+ * A boundary whose fallback waits to render in place of hydrated content
+ * (`mounts_fallback`), inside the content of a boundary that was rendering
+ * around it (`note_deferred_swap`).
+ *
+ * @typedef {object} DeferredSwap
+ * @property {ComponentInternalInstance} instance the inner boundary
+ * @property {BoundaryState} state its state
+ * @property {RenderFrame} frame the render frame of the boundary around it
+ * @property {number} at how many errors that boundary's content had thrown
+ * before: where what the fallback throws as it renders comes
+ * @property {unknown[]} errors what the fallback threw as it rendered
+ */
+
+/**
+ * For each render frame, the swaps noted in it (`note_deferred_swap`).
+ *
+ * @type {WeakMap<RenderFrame, DeferredSwap[]>}
+ */
+const frame_swaps = new WeakMap();
+
+/** How many flushes a swap waits for the swaps inside it (`catch_once_mounted`). */
+const INNER_SWAP_ROUNDS = 8;
 
 /**
  * Whether the boundary of `swap` still has to render its fallback.
  *
- * @param {HeldSwap} swap
+ * @param {DeferredSwap} swap
  * @returns {boolean}
  */
-function waiting_swap(swap) {
+function swap_pending(swap) {
 	return swap.state.mounts_fallback && !is_gone(swap.instance, swap.state);
 }
 
@@ -654,34 +658,48 @@ function waiting_swap(swap) {
  * Notes, for the boundary rendering around `instance` whose fallback now
  * waits to render in place of hydrated content (`mounts_fallback`), where the
  * errors its fallback throws as it renders come: the boundary around it took
- * them there, after what its content had thrown so far. Should that boundary
- * drop its content too, it holds its own swap until this one has rendered its
- * fallback (`catch_once_mounted`); otherwise the note goes (`release_held`).
+ * them in its render frame, after what its content had thrown so far. Should
+ * that boundary drop its content too, it holds its own swap until this one
+ * has rendered its fallback (`catch_once_mounted`); otherwise the note goes
+ * (`release_deferred_swaps`).
  *
  * @param {ComponentInternalInstance} instance
  * @param {BoundaryState} state
  */
-function hold_in_enclosing(instance, state) {
+function note_deferred_swap(instance, state) {
 	const frame = find_render_frame(instance, null);
 	if (!frame) return;
-	/** @type {HeldSwap} */
-	const swap = { instance, state, owner: frame.instance, at: frame.errors.length, errors: [] };
-	(frame.deferred ??= []).push(swap);
-	state.held_in = swap;
+	/** @type {DeferredSwap} */
+	const swap = { instance, state, frame, at: frame.errors.length, errors: [] };
+	const swaps = frame_swaps.get(frame);
+	if (swaps) swaps.push(swap);
+	else frame_swaps.set(frame, [swap]);
+	state.swap_note = swap;
 }
 
 /**
- * Lets go of the swaps noted in `frame` (`hold_in_enclosing`), as its boundary
- * doesn't wait for them: each renders its fallback on its own, and what that
- * throws goes where it goes then.
+ * Takes the swaps noted in `frame` (`note_deferred_swap`).
+ *
+ * @param {RenderFrame} frame
+ * @returns {DeferredSwap[] | null}
+ */
+function take_deferred_swaps(frame) {
+	const swaps = frame_swaps.get(frame) ?? null;
+	frame_swaps.delete(frame);
+	return swaps;
+}
+
+/**
+ * Lets go of the swaps noted in `frame`, as its boundary doesn't wait for
+ * them: each renders its fallback on its own, and what that throws goes
+ * where it goes then.
  *
  * @param {RenderFrame} frame
  */
-function release_held(frame) {
-	for (const swap of frame.deferred ?? []) {
-		if (swap.state.held_in === swap) swap.state.held_in = null;
+function release_deferred_swaps(frame) {
+	for (const swap of take_deferred_swaps(frame) ?? []) {
+		if (swap.state.swap_note === swap) swap.state.swap_note = null;
 	}
-	frame.deferred = undefined;
 }
 
 /**
@@ -1214,15 +1232,16 @@ export function TsrxErrorBoundary(props, ctx) {
 				if (state.caught) {
 					if (!state.mounts_fallback) return render_fallback(state, props);
 					state.mounts_fallback = false;
-					const held = state.held_in;
-					state.held_in = null;
-					if (!held) return render_with_mounted_hooks(state, () => render_fallback(state, props));
+					const note = state.swap_note;
+					state.swap_note = null;
+					if (!note) return render_with_mounted_hooks(state, () => render_fallback(state, props));
 					// The boundary around this one dropped its content too, and
 					// waits for this render: what the fallback throws as it renders
-					// goes to it, among what its content threw, as it did when the
-					// fallback rendered as the content did.
-					/** @type {RenderFrame} */
-					const frame = { instance: held.owner, errors: [] };
+					// goes to that content's render frame again, and from there to
+					// its place among what the content threw, as when the fallback
+					// rendered as the content did.
+					const frame = note.frame;
+					const before = frame.errors.length;
 					rendering.push(frame);
 					try {
 						return render_with_mounted_hooks(state, () => render_fallback(state, props));
@@ -1232,7 +1251,7 @@ export function TsrxErrorBoundary(props, ctx) {
 						return null;
 					} finally {
 						rendering.pop();
-						held.errors.push(...frame.errors);
+						note.errors.push(...frame.errors.splice(before));
 					}
 				}
 				// The content renders again, after a reset: what the fallback created
@@ -1242,7 +1261,7 @@ export function TsrxErrorBoundary(props, ctx) {
 				state.shows_content = true;
 				// No fallback waits to render in place of hydrated content now.
 				state.mounts_fallback = false;
-				state.held_in = null;
+				state.swap_note = null;
 				// A reset can come as this render removes the fallback, from what
 				// that tears down: this render shows the content, not the fallback.
 				state.removes_for_catch = false;
@@ -1270,7 +1289,7 @@ export function TsrxErrorBoundary(props, ctx) {
 					rendering.pop();
 				}
 				if (frame.errors.length === 0) {
-					release_held(frame);
+					release_deferred_swaps(frame);
 					noted();
 					return content;
 				}
@@ -1288,7 +1307,7 @@ export function TsrxErrorBoundary(props, ctx) {
 					// still waits for. A first render that throws has mounted nothing,
 					// and shows this `@catch`, as before; a component in an element of
 					// what it dropped can still hold the `Suspense` until it settles.
-					release_held(frame);
+					release_deferred_swaps(frame);
 					handleError(frame.errors[0], instance, ErrorCodes.RENDER_FUNCTION);
 					return /** @type {unknown[] | undefined} */ (state.rendered)?.[0] ?? null;
 				}
@@ -1321,14 +1340,13 @@ export function TsrxErrorBoundary(props, ctx) {
 					if (state.fallback_from === null) state.fallback_from = take_uid();
 					// Boundaries in the content whose fallback waits too render
 					// theirs first, and the content stays until then.
-					state.held = frame.deferred ?? null;
-					frame.deferred = undefined;
+					state.inner_swaps = take_deferred_swaps(frame);
 					state.caught_since = false;
-					hold_in_enclosing(instance, state);
+					note_deferred_swap(instance, state);
 					catch_once_mounted(instance, state);
 					return content;
 				}
-				release_held(frame);
+				release_deferred_swaps(frame);
 				return render_fallback(state, props);
 			}),
 		instance,
@@ -1408,7 +1426,7 @@ function drop_content(instance, state, scope, from, setups, noted) {
 		// Hydrated content whose boundaries inside still have to render their
 		// fallback before this one's swaps in (`catch_once_mounted`): stopping it
 		// would unmount them first. The swap's render stops it.
-		if (state.mounts_fallback && state.held?.some(waiting_swap)) return;
+		if (state.mounts_fallback && state.inner_swaps?.some(swap_pending)) return;
 		let waiting = false;
 		prune_setups(setups);
 		for (const component of setups) {
@@ -1721,8 +1739,8 @@ function create_boundary_state() {
 		renders_fallback: false,
 		mounts_fallback: false,
 		replay: null,
-		held_in: null,
-		held: null,
+		swap_note: null,
+		inner_swaps: null,
 		caught_since: false,
 		fallback_rendered: null,
 		unmounting: false,
@@ -1851,7 +1869,7 @@ function initialize_boundary_state(instance) {
 			first.push(pending.asyncDep);
 		}
 		if (first.length === 0) {
-			if (state.mounts_fallback && state.held) {
+			if (state.mounts_fallback && state.inner_swaps) {
 				// The fallback waits to swap in for the boundaries inside the
 				// content (`catch_once_mounted`): this error replaces the one it
 				// will show, as it would once the fallback showed.
