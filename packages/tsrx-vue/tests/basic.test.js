@@ -7254,6 +7254,275 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		);
 	});
 
+	it("resolves a scope branch's custom directives with its component", () => {
+		const { code } = compile(
+			`import { Wrap, register } from './wrap';
+			export function App(props: { on: boolean; name: string }) @{
+				<Wrap>
+					<div>
+						@if (props.on) {
+							register();
+							const label = 'x';
+							<section title={label}>
+								@if (props.on) {
+									const inner = 'y';
+									<p title={inner}>
+										<i v-paint={inner} v-my-dir:arg_mod v-on={{}} />
+									</p>
+								}
+								<b v-show={props.on} />
+							</section>
+						}
+						{props.name}
+					</div>
+				</Wrap>
+			}`,
+			'App.tsrx',
+		);
+
+		// The component keeps the instance current where its JSX starts (slot
+		// content included); the scope's content resolves with it after its
+		// own statements, as the binding vue-jsx-vapor applies in place of
+		// resolving the directive in the scope.
+		expect(flat(code)).toContain(
+			flat(`export const App = defineVaporComponent(function App(props: { on: boolean; name: string }) {
+				const _$_owner = _$_scope_owner();
+				return <Wrap>`),
+		);
+		// Only the scope whose own JSX uses them, where that JSX renders: the
+		// outer one, which may show while the inner one doesn't, resolves
+		// nothing.
+		expect(flat(code)).toContain(
+			flat(`register();
+				const label = 'x';
+				return <section title={label}>`),
+		);
+		expect(flat(code)).toContain(
+			flat(`let vPaint, vMyDir;
+				const inner = 'y';
+				return (
+					vPaint = _$_owner_directive(_$_owner, 'paint'),
+					vMyDir = _$_owner_directive(_$_owner, 'my-dir'),
+					<p title={inner}>`),
+		);
+		expect(code).not.toContain("'show'");
+		expect(code).not.toContain("'on'");
+		expect(flat(code)).toContain(
+			flat(`scope_owner as _$_scope_owner,
+				owner_directive as _$_owner_directive`),
+		);
+	});
+
+	it("resolves each of a scope's directives before its own first use", () => {
+		const { code } = compile(
+			`import { Caller, register } from './caller';
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const a = <b v-first />;
+						register();
+						const b = <i v-second />;
+						<section>
+							{a}
+							{b}
+						</section>
+					}
+					<Caller
+						render={() => (
+							<p>
+								@if (props.on) {
+									const x = 'r';
+									<i v-third title={x} />
+								}
+								{'t'}
+							</p>
+						)}
+					/>
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(flat(code)).toContain(
+			flat(`let vFirst, vSecond;
+				const a = (vFirst = _$_owner_directive(_$_owner, 'first'), <b v-first />);
+				register();
+				const b = (vSecond = _$_owner_directive(_$_owner, 'second'), <i v-second />);`),
+		);
+		// A render prop renders when its caller calls it: its scope resolves
+		// with what is current then, as its JSX does without the scope.
+		expect(flat(code)).toContain(
+			flat(`render={() => {
+				const _$_owner_1 = _$_scope_owner();
+				return <p>`),
+		);
+		expect(code).toContain("vThird = _$_owner_directive(_$_owner_1, 'third'),");
+	});
+
+	it('resolves a scoped directive only when and where its JSX renders', () => {
+		const { code } = compile(
+			`import { register } from './register';
+			export function App(props: { on: boolean; shown: boolean }) @{
+				<div>
+					@if (props.on) {
+						const late = (register(), <i v-late />);
+						const maybe = props.shown && <u v-maybe />;
+						<section>
+							{late}
+							{maybe}
+						</section>
+					}
+					@if (props.on) {
+						const x = ((n = <i v-param />) => n)();
+						class View {
+							node = <b v-member />;
+						}
+						<p>
+							{x}
+							{new View().node}
+							<s v-param />
+							<s v-member />
+						</p>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// After what comes before it in the expression, and only if it renders.
+		expect(flat(code)).toContain(
+			flat(
+				`const late = (register(), (vLate = _$_owner_directive(_$_owner, 'late'), <i v-late />));`,
+			),
+		);
+		expect(flat(code)).toContain(
+			flat(
+				`const maybe = props.shown && (vMaybe = _$_owner_directive(_$_owner, 'maybe'), <u v-maybe />);`,
+			),
+		);
+		// A parameter's default and a class member can't see the binding at the
+		// right moment: those directives resolve as before.
+		expect(code).not.toContain("'param'");
+		expect(code).not.toContain("'member'");
+	});
+
+	it('resolves a scoped directive in an attribute where that attribute renders', () => {
+		const { code } = compile(
+			`import { Read, Caller, register } from './read';
+			const PAINT = () => {};
+			function make(n = <div>
+				@if (true) {
+					const x = 1;
+					<i v-param title={String(x)} />
+				}
+				{'t'}
+			</div>) {
+				return n;
+			}
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						const x = 1;
+						const iter = (function* () {
+							yield <q v-gen />;
+						})();
+						<section title={String(x)}>
+							<Read item={(register(), <i v-late />)} />
+							<Caller render={() => iter.next().value} />
+							<b v-PAINT />
+						</section>
+					}
+					{make()}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(flat(code)).toContain(
+			flat(
+				`<Read item={(register(), (vLate = _$_owner_directive(_$_owner, 'late'), <i v-late />))} />`,
+			),
+		);
+		// A scope in a parameter's default can't see an owner kept in the
+		// body; a generator's body runs when something advances it; \`PAINT\`
+		// is what vue-jsx-vapor applies for \`v-PAINT\`.
+		expect(code).not.toContain("'param'");
+		expect(code).not.toContain("'gen'");
+		expect(code).not.toContain("'PAINT'");
+	});
+
+	it("leaves a scope in a component's slot expression to that component, not a Fragment's", () => {
+		const { code } = compile(
+			`import { Fragment } from 'vue';
+			import { Holder } from './holder';
+			export function App(props: { on: boolean }) @{
+				<div>
+					<Holder>
+						{<div>
+							@if (props.on) {
+								const inner = 1;
+								<b v-held title={String(inner)} />
+							}
+							{'tail'}
+						</div>}
+					</Holder>
+					@if (props.on) {
+						const n = 1;
+						<Fragment>{<i v-frag title={String(n)} />}</Fragment>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// Holder renders the expression in its slot, so the scope there resolves
+		// with Holder, as without the scope; a Fragment renders its children in
+		// place.
+		expect(code).not.toContain("'held'");
+		expect(code).toContain("vFrag = _$_owner_directive(_$_owner, 'frag'),");
+	});
+
+	it('leaves a directive whose binding would reach something else', () => {
+		const { code } = compile(
+			`import { Wrap } from './wrap';
+			const vPaint = { mounted() {} };
+			export function App(props: { on: boolean; name: string }) @{
+				<div>
+					@if (props.on) {
+						const label = 'x';
+						function Child() @{
+							<u v-mark />
+						}
+						const Pick = props.on ? () => <s v-pick /> : () => null;
+						<section title={label}>
+							<i v-paint v-foo-bar v-mark v-a--b v-pick v-held v-slot-held v-xY />
+							<Child />
+							<Wrap render={() => <q v-held />} />
+							<Wrap><p>{props.on && <em v-slot-held />}</p></Wrap>
+						</section>
+					}
+					@if (props.on) {
+						const other = 'y';
+						<b v-fooBar title={other} />
+					}
+					{props.name}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		// Left alone: \`v-paint\` (an authored \`vPaint\`), and \`v-mark\`, \`v-pick\`
+		// and \`v-held\`, which a function that renders apart uses too, and
+		// \`v-slot-held\`, which an expression in \`Wrap\`'s slot uses too, and
+		// \`v-xY\`, which vue-jsx-vapor applies as \`xY\` without resolving it.
+		// \`v-a--b\` is \`vAB\`. \`v-foo-bar\` and \`v-fooBar\` share \`vFooBar\` but
+		// sit in different scopes, so each resolves its own.
+		expect(code).toContain("vAB = _$_owner_directive(_$_owner, 'a--b'),");
+		expect(code).toContain("vFooBar = _$_owner_directive(_$_owner, 'foo-bar'),");
+		expect(code).toContain("vFooBar = _$_owner_directive(_$_owner, 'fooBar'),");
+		expect(code.match(/_\$_owner_directive\(_/g)).toHaveLength(3);
+	});
+
 	it('keeps the shared lowering for a dynamic tag branch that resolves against its component', () => {
 		const { code } = compile(
 			`export function App(props: { on: boolean; tag: string; name: string }) @{
