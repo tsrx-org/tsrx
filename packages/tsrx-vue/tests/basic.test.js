@@ -7875,6 +7875,8 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 								<b>{'beside a boundary'}</b>
 								<i />
 							</>
+						} @else {
+							<u />
 						}
 						@try {
 							<i>{'body'}</i>
@@ -7899,6 +7901,11 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 								<b>{'alone'}</b>
 								<i />
 							</>
+						} @else {
+							<>
+								<u>{'other'}</u>
+								<i />
+							</>
 						}
 					</div>
 					<div>
@@ -7907,8 +7914,20 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 								<b>{'beside an element'}</b>
 								<i />
 							</>
+						} @else {
+							<>{'text'}</>
 						}
 						{props.name}
+						<hr />
+					</div>
+					<div>
+						@if (props.on) {
+							const label = 'statements';
+							<>
+								<b>{label}</b>
+								<i />
+							</>
+						}
 						<hr />
 					</div>
 				</>
@@ -7924,9 +7943,169 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		// the component rendering them, and so do `inject` and `provide`,
 		// under any local name. When one branch can't take `v-if`, the other
 		// stays in the choice too. Alone, or beside an element or a `@try`'s
-		// boundary, the `@if` is a `createIf` of its own, which already keeps
-		// its branch.
+		// boundary, an `@if` / `@else` pair is a `createIf` of its own, which
+		// keeps its branch and hydrates, and a branch with setup statements
+		// keeps its IIFE, which runs them again when what they read changes.
 		expect(code).not.toContain('__TsrxFragmentScope');
+	});
+
+	it('renders a branch of several nodes through TsrxFragmentScope where its @if has no @else or an @else if, alone or beside an element', () => {
+		const { code } = compile(
+			`export function App(props: { on: boolean; away: boolean; other: boolean; name: string }) @{
+				<>
+					<div>
+						@if (props.on) {
+							<>
+								<b>{'alone'}</b>
+								<i />
+							</>
+						}
+					</div>
+					<p>
+						@if (props.on) {
+							<>
+								<b>{'beside an element'}</b>
+								<i />
+							</>
+						}
+						{props.name}
+						<hr />
+					</p>
+					<section>
+						@if (props.on) {
+							<>
+								<b>{'beside a boundary'}</b>
+								<i />
+							</>
+						}
+						@try {
+							<i>{'body'}</i>
+						} @catch (error) {
+							<b>{'caught'}</b>
+						}
+					</section>
+					<article>
+						@if (props.on) {
+							<>
+								<b>{'chain'}</b>
+								<i />
+							</>
+						} @else if (props.away) {
+							<>away</>
+						} @else {
+							<u>{'off'}</u>
+						}
+					</article>
+					<aside>
+						@if (props.on) {
+							<>text only</>
+						}
+						{props.other ? <em>{'yes'}</em> : null}
+					</aside>
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// Without `@else`, the `createIf`'s empty branch doesn't take the
+		// `<!---->` the server rendered for a false condition, and an
+		// `@else if` chain's inner `createIf` doesn't take the fragment the
+		// server renders around a later branch.
+		expect(flat(code)).toContain(
+			flat(
+				`<div><__TsrxFragmentScope v-if={props.on} __content={_$_scope_content(() => <><b>{'alone'}</b><i /></>)} /></div>`,
+			),
+		);
+		expect(flat(code)).toContain(
+			flat(
+				`<p><__TsrxFragmentScope v-if={props.on} __content={_$_scope_content(() => <><b>{'beside an element'}</b><i /></>)} />{props.name}<hr /></p>`,
+			),
+		);
+		expect(flat(code)).toContain(
+			flat(
+				`<section><__TsrxFragmentScope v-if={props.on} __content={_$_scope_content(() => <><b>{'beside a boundary'}</b><i /></>)} />`,
+			),
+		);
+		expect(flat(code)).toContain(
+			flat(
+				`<article><__TsrxFragmentScope v-if={props.on} __content={_$_scope_content(() => <><b>{'chain'}</b><i /></>)} /><__TsrxFragmentScope v-else-if={props.away} __content={_$_scope_content(() => <>away</>)} /><u v-else>{'off'}</u></article>`,
+			),
+		);
+		// Where the expression children don't merge, a choice left beside the
+		// `v-if` is a `createIf` either way.
+		expect(flat(code)).toContain(
+			flat(
+				`<aside><__TsrxFragmentScope v-if={props.on} __content={_$_scope_content(() => <>text only</>)} />{props.other ? <em>{'yes'}</em> : null}</aside>`,
+			),
+		);
+	});
+
+	it('keeps the createIf of an @if alone whose fragment branch may render differently in a scope', () => {
+		const { code } = compile(
+			`import { inject } from 'vue';
+			function useThing() {
+				return inject('key', 'none');
+			}
+			function choose() {
+				return 'Local';
+			}
+			const Picked = choose();
+			function Local() @{
+				<b>{'local'}</b>
+			}
+			export function App(props: { on: boolean }) @{
+				<>
+					<div>
+						@if (props.on) {
+							<>
+								<b>{useThing()}</b>
+								<i />
+							</>
+						}
+					</div>
+					<p>
+						@if (props.on) {
+							<>
+								<Picked />
+								<i />
+							</>
+						}
+					</p>
+					<section>
+						@if (props.on) {
+							<>
+								<Missing />
+								<i />
+							</>
+						}
+					</section>
+					<article>
+						@if (props.on) {
+							<>
+								<Local />
+								<button onClick={() => useThing()}>{String(props.on)}</button>
+							</>
+						}
+					</article>
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// On the client the `createIf` renders these as the component does; in
+		// a scope a call as the branch renders (a composable calling `inject`)
+		// or a component tag that isn't a component's binding (a string
+		// resolved by name) would resolve against the scope.
+		expect(flat(code)).toContain(
+			flat(`<div>{props.on ? <><b>{useThing()}</b><i /></> : null}</div>`),
+		);
+		expect(flat(code)).toContain(flat(`<p>{props.on ? <><Picked /><i /></> : null}</p>`));
+		expect(flat(code)).toContain(
+			flat(`<section>{props.on ? <><Missing /><i /></> : null}</section>`),
+		);
+		// An event handler doesn't run as the branch renders, and `String()`
+		// reads nothing of the instance.
+		expect(flat(code)).toContain(flat(`<article><__TsrxFragmentScope v-if={props.on}`));
 	});
 
 	it('keeps the shared lowering for a fragment branch in a module that hooks onErrorCaptured', () => {
@@ -8160,5 +8339,53 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		// parameter, doesn't take it out of its scope.
 		expect(flat(code)).toContain(flat(`<div><__TsrxFragmentScope v-if={props.on}`));
 		expect(flat(code)).toContain(flat(`<p><__TsrxFragmentScope v-if={props.on}`));
+	});
+
+	it('scopes a fragment branch beside a choice whose branches are plain elements', () => {
+		const { code } = compile(
+			`export function App(props: { on: boolean; other: boolean; name: string }) @{
+				<>
+					<div>
+						@if (props.on) {
+							<>
+								<b>{'several'}</b>
+								<i />
+							</>
+						}
+						{props.other ? <em>{'yes'}</em> : <strong>{'no'}</strong>}
+						{props.name}
+					</div>
+					<p>
+						@if (props.on) {
+							<>
+								<b>{'several'}</b>
+								<i />
+							</>
+						}
+						{(0, props.other ? 'Y' : 'N')}
+					</p>
+					<section>
+						@if (props.on) {
+							<>
+								<b>{'several'}</b>
+								<i />
+							</>
+						}
+						{props.other ? 'yes' : 'no'}
+						{props.name}
+					</section>
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// A choice whose branches are all plain elements hydrates as the
+		// `createIf` it becomes beside the `v-if`. A sequence ending in a
+		// choice counts as a choice, as before, so the element doesn't merge
+		// and the `@if` alone converts.
+		expect(flat(code)).toContain(flat(`<div><__TsrxFragmentScope v-if={props.on}`));
+		expect(flat(code)).toContain(flat(`<p><__TsrxFragmentScope v-if={props.on}`));
+		// A text branch throws `insertBefore` as a `createIf`.
+		expect(flat(code)).toContain(flat(`<section>{props.on ? <><b>{'several'}</b><i /></> : null}`));
 	});
 });

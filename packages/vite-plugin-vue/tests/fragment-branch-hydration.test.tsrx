@@ -62,6 +62,51 @@ function Statements({ state }: { state: State }) @{
 	</div>
 }
 
+// Where the expression children don't merge, the `@if` is a `createIf`
+// of its own, whose empty branch, or an `@else if` chain's later branch,
+// doesn't take what the server rendered for it.
+function Alone({ state }: { state: State }) @{
+	<div>
+		@if (state.on) {
+			<>
+				<BranchCounter label="on" />
+				<b>{'x'}</b>
+			</>
+		}
+		<em>{'e'}</em>
+	</div>
+}
+
+function Chain({ state }: { state: State }) @{
+	<div>
+		@if (state.on) {
+			<>
+				<BranchCounter label="on" />
+				<b>{'x'}</b>
+			</>
+		} @else if (state.away) {
+			<>away</>
+		} @else {
+			<i>{'off'}</i>
+		}
+	</div>
+}
+
+// Beside the `v-if`, a choice whose branches are plain elements is a
+// `createIf` that hydrates.
+function TwoArm({ state }: { state: State }) @{
+	<div>
+		@if (state.on) {
+			<>
+				<BranchCounter label="on" />
+				<b>{'x'}</b>
+			</>
+		}
+		{state.away ? <em>{'yes'}</em> : <strong>{'no'}</strong>}
+		{state.name}
+	</div>
+}
+
 // The issue's shape, with a branch of several nodes and with text between the
 // `@if` and the expression child: the condition and the expression child read
 // one ref.
@@ -120,10 +165,25 @@ function StatementsHost() @{
 	<Statements state={state.value} />
 }
 
+function AloneHost() @{
+	<Alone state={state.value} />
+}
+
+function ChainHost() @{
+	<Chain state={state.value} />
+}
+
+function TwoArmHost() @{
+	<TwoArm state={state.value} />
+}
+
 const hosts = {
 	Several: SeveralHost,
 	ElseSeveral: ElseSeveralHost,
 	Statements: StatementsHost,
+	Alone: AloneHost,
+	Chain: ChainHost,
+	TwoArm: TwoArmHost,
 } as const;
 
 type Shape = keyof typeof hosts;
@@ -133,6 +193,9 @@ const shown: Record<Shape, Record<StateName, string>> = {
 	Several: { on: 'on:0xAnn', away: 'Ann', off: 'Ann' },
 	ElseSeveral: { on: 'Annon:0', away: 'Annaway', off: 'Annoff' },
 	Statements: { on: 'on:0xAnn', away: 'away:0Ann', off: 'Ann' },
+	Alone: { on: 'on:0xe', away: 'e', off: 'e' },
+	Chain: { on: 'on:0x', away: 'away', off: 'off' },
+	TwoArm: { on: 'on:0xnoAnn', away: 'yesAnn', off: 'noAnn' },
 };
 
 const counter = (label: string) => `<button class="counter">${label}:0</button>`;
@@ -153,18 +216,35 @@ const server_markup: Record<Shape, Record<StateName, string>> = {
 		away: `<div><!----><!--[--><section class="tag" title="away">${counter('away')}</section><!--]-->Ann</div>`,
 		off: '<div><!----><!---->Ann</div>',
 	},
+	Alone: {
+		on: `<div><!--[-->${counter('on')}<b>x</b><!--]--><em>e</em></div>`,
+		away: '<div><!----><em>e</em></div>',
+		off: '<div><!----><em>e</em></div>',
+	},
+	Chain: {
+		on: `<div><!--[-->${counter('on')}<b>x</b><!--]--></div>`,
+		away: '<div><!--[-->away<!--]--></div>',
+		off: '<div><i>off</i></div>',
+	},
+	TwoArm: {
+		on: `<div><!--[-->${counter('on')}<b>x</b><!--]--><strong>no</strong>Ann</div>`,
+		away: '<div><!----><em>yes</em>Ann</div>',
+		off: '<div><!----><strong>no</strong>Ann</div>',
+	},
 };
 
 const cases = (Object.keys(hosts) as Shape[]).flatMap((shape) =>
 	(Object.keys(states) as StateName[]).map((start) => [shape, start] as const),
 );
 
-describe('tsrx-vue hydrating an @if branch of several nodes or text beside an expression child (#1402)', () => {
+describe("tsrx-vue hydrating an element's @if branch of several nodes or text (#1402)", () => {
 	it.each(cases)('hydrates %s rendered %s, keeps its state, then follows', async (shape, start) => {
 		state.value = { ...states[start] };
 		tag.value = 'section';
 		container.innerHTML = server_markup[shape][start];
-		const server_nodes = Array.from(container.querySelectorAll('b, i, section, button'));
+		const server_nodes = Array.from(
+			container.querySelectorAll('b, i, em, strong, section, button'),
+		);
 		const errors: unknown[] = [];
 		const warnings: string[] = [];
 		const app = createVaporSSRApp(hosts[shape]);
@@ -179,7 +259,9 @@ describe('tsrx-vue hydrating an @if branch of several nodes or text beside an ex
 			await flush();
 			expect(errors).toEqual([]);
 			expect(warnings).toEqual([]);
-			const hydrated_nodes = Array.from(container.querySelectorAll('b, i, section, button'));
+			const hydrated_nodes = Array.from(
+				container.querySelectorAll('b, i, em, strong, section, button'),
+			);
 			expect(hydrated_nodes.length).toBe(server_nodes.length);
 			hydrated_nodes.forEach((node, index) => expect(node).toBe(server_nodes[index]));
 			expect(container.textContent).toBe(shown[shape][start]);
