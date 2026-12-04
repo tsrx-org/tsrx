@@ -57,47 +57,69 @@ function create_scope() {
 }
 
 /**
- * Has a scope's effects apply its parent's `<select>` models again too.
- * Vapor applies a select's `v-model` again after the effects of the
- * instance it registered on run (`selectUpdates`, a set of updates), so the
- * selection follows options whose value changes. A scope's effects are the
- * scope's own, so an option in a branch, of a select in the component
+ * Has a scope that renders options apply its parent's `<select>` models
+ * again too. Vapor applies a select's `v-model` again after the effects of
+ * the instance it registered on run (`selectUpdates`, a set of updates), so
+ * the selection follows options whose value changes. A scope's effects are
+ * the scope's own, so an option in a branch, of a select in the component
  * around it, changed its value without the select following. The scope's
  * set holds what a select in the branch registers, as before, and lists its
- * parent's after them (`ParentSelectUpdates`), which a scope in a scope
- * reaches through its own. The parent's effects still apply only the
- * parent's.
+ * parent's after them while the scope renders an `<option>` or `<optgroup>`
+ * (`ParentSelectUpdates`); a scope in such a scope reaches the component
+ * through it. The parent's effects still apply only the parent's, and a
+ * scope that renders no option applies only its own, as before.
  *
  * @param {ComponentInternalInstance} instance
  */
 function share_select_updates(instance) {
-	const parent = /** @type {SelectInstance | null} */ (/** @type {unknown} */ (instance.parent));
-	if (!parent) return;
 	/** @type {SelectInstance} */ (/** @type {unknown} */ (instance)).selectUpdates =
-		new ParentSelectUpdates(parent);
+		new ParentSelectUpdates(/** @type {SelectInstance} */ (/** @type {unknown} */ (instance)));
 }
 
-/** @typedef {{ selectUpdates?: Set<() => void> }} SelectInstance */
+/** @typedef {{ selectUpdates?: Set<() => void>, parent?: SelectInstance | null, block?: unknown }} SelectInstance */
 
 /**
- * A scope's select updates: its own, then its parent's. Its size and every
- * way to read it (`for … of`, `values`, `keys`, `entries`, `forEach`) list
- * both; `add` and `delete`, which a select in the branch and its disposal
- * call, change its own.
+ * Whether `block`, what a scope rendered, starts with an `<option>` or an
+ * `<optgroup>`, directly, in a fragment, or in a scope that does.
+ *
+ * @param {unknown} block
+ * @returns {boolean}
+ */
+function renders_options(block) {
+	if (Array.isArray(block)) return block.some(renders_options);
+	if (!block || typeof block !== 'object') return false;
+	const node = /** @type {{ nodeType?: number, tagName?: string }} */ (block);
+	if (node.nodeType === 1) return node.tagName === 'OPTION' || node.tagName === 'OPTGROUP';
+	const part = /** @type {SelectInstance & { nodes?: unknown }} */ (block);
+	if (part.selectUpdates instanceof ParentSelectUpdates) return renders_options(part.block);
+	return 'nodes' in part && renders_options(part.nodes);
+}
+
+/**
+ * A scope's select updates: its own, then, while it renders options, its
+ * parent's. Its size and every way to read it (`for … of`, `values`,
+ * `keys`, `entries`, `forEach`) list both; `add` and `delete`, which a
+ * select in the branch and its disposal call, change its own.
  */
 class ParentSelectUpdates extends Set {
-	/** @param {SelectInstance} parent */
-	constructor(parent) {
+	/** @param {SelectInstance} instance */
+	constructor(instance) {
 		super();
-		this.parent = parent;
+		this.instance = instance;
+	}
+
+	/** @returns {Set<() => void> | undefined} */
+	parent_updates() {
+		const parent = this.instance.parent?.selectUpdates;
+		return parent && renders_options(this.instance.block) ? parent : undefined;
 	}
 
 	get size() {
-		return super.size + (this.parent.selectUpdates?.size ?? 0);
+		return super.size + (this.parent_updates()?.size ?? 0);
 	}
 
 	values() {
-		const parent = this.parent.selectUpdates;
+		const parent = this.parent_updates();
 		const all = parent ? [...super.values(), ...parent] : [...super.values()];
 		return /** @type {SetIterator<() => void>} */ (/** @type {unknown} */ (all.values()));
 	}

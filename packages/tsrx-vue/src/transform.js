@@ -3938,6 +3938,28 @@ const BUILT_IN_DIRECTIVES = new Set([
 	'v-memo',
 ]);
 
+/**
+ * Whether `node` has an `<option>` or `<optgroup>` element.
+ *
+ * @param {AST.Node} node
+ * @returns {boolean}
+ */
+function renders_options(node) {
+	let found = false;
+	walk(node, null, {
+		JSXOpeningElement(opening, { next }) {
+			const name = /** @type {ESTreeJSX.JSXOpeningElement} */ (/** @type {unknown} */ (opening))
+				.name;
+			if (name.type === 'JSXIdentifier' && (name.name === 'option' || name.name === 'optgroup')) {
+				found = true;
+				return;
+			}
+			next();
+		},
+	});
+	return found;
+}
+
 /** Calls whose result is a ref object, which works from any instance. */
 const REF_FACTORIES = new Set(['ref', 'shallowRef', 'useTemplateRef']);
 
@@ -3962,6 +3984,9 @@ const REF_FACTORIES = new Set(['ref', 'shallowRef', 'useTemplateRef']);
  */
 function resolves_in_owner(node, fragment = false) {
 	let found = false;
+	// A branch that renders options keeps main's answer for its tags: a
+	// select a VDOM component owns doesn't follow options a scope renders.
+	const options = fragment && renders_options(node);
 	walk(node, null, {
 		JSXOpeningElement(opening, { next }) {
 			const name = /** @type {ESTreeJSX.JSXOpeningElement} */ (/** @type {unknown} */ (opening))
@@ -3969,7 +3994,7 @@ function resolves_in_owner(node, fragment = false) {
 			if (
 				fragment &&
 				name.type === 'JSXIdentifier' &&
-				(name.name === 'component' || holds_string(name))
+				(name.name === 'component' || holds_string(name, !options))
 			) {
 				found = true;
 				return;
@@ -3994,57 +4019,144 @@ function resolves_in_owner(node, fragment = false) {
 }
 
 /**
- * Whether a component tag's name may hold a string: a binding of that name
- * that the tag may read (`reads_string`) starts as one (`string_valued`) or
- * is assigned again. The scope analysis doesn't record a tag as a
- * reference, so this goes by name, as before, but only through the scopes
- * around the tag: a binding in another function or block can't be what it
- * reads. Every scope around it counts, not only the innermost one that
- * declares the name: the analysis puts a function's parameters and body in
- * one scope, where a parameter's default can't see the body.
+ * Whether a component tag's name may hold a string: a binding of that name,
+ * in any scope of the module, starts as one (`string_valued`) or is assigned
+ * again. The scope analysis doesn't record a tag as a reference, so this
+ * goes by name. With `known`, a tag whose every binding it may read is known
+ * not to hold a string (`known_not_string`) holds none, whatever a binding
+ * of that name elsewhere in the module holds.
  *
  * @param {ESTreeJSX.JSXIdentifier} name
+ * @param {boolean} [known]
  * @returns {boolean}
  */
-function holds_string(name) {
-	return (
-		/^[A-Z]/.test(name.name) &&
-		reads_string(
+function holds_string(name, known = false) {
+	if (!/^[A-Z]/.test(name.name)) return false;
+	if (
+		known &&
+		known_not_string(
 			/** @type {{ name: string, start?: unknown }} */ (/** @type {unknown} */ (name)),
 			new Set(),
 		)
-	);
+	) {
+		return false;
+	}
+	return named_string(name.name, new Set());
 }
 
 /**
- * Whether a binding named as `node` (a tag's name or an identifier) in a
- * scope whose node contains `node` may hold a string: it is assigned again,
- * which may give it one, or it starts as one (`string_valued`). Without the
- * scope analysis's positions, for a node the transform made, any binding of
- * that name in the module counts.
+ * Whether the bindings named as `node` (a tag's name or an identifier) that
+ * it may read are known not to hold a string, and there is one: each binding
+ * of that name declared in a scope whose node contains `node`, and every one
+ * in a TypeScript namespace or `declare` block, whose members merged
+ * declarations see from elsewhere, is never written and holds a component
+ * as a value (`known_component`). A binding in another function or block
+ * can't be what `node` reads. Without a position, nothing is known.
  *
  * @param {{ name: string, start?: unknown }} node
  * @param {Set<Binding>} seen bindings already followed, against cycles
  * @returns {boolean}
  */
-function reads_string(node, seen) {
-	if (!owner_resolver) return false;
+function known_not_string(node, seen) {
 	const position = node.start;
-	const declarations = declarations_named(node.name);
-	for (let index = 0; index < declarations.length; index++) {
-		const binding = declarations[index].binding;
+	if (typeof position !== 'number' || !owner_resolver) return false;
+	let found = false;
+	for (const { node: around, binding } of declarations_named(node.name)) {
 		if (
-			seen.has(binding) ||
-			(typeof position === 'number' && !contains(declarations[index].node, position))
+			around.type !== 'TSModuleDeclaration' &&
+			/** @type {{ type: string }} */ (around).type !== 'TSModuleBlock' &&
+			!contains(around, position)
 		) {
 			continue;
 		}
-		seen.add(binding);
-		// A binding that is assigned again may get a string there.
-		if (binding.reassigned) return true;
-		if (binding.initial && string_valued(/** @type {AST.Node} */ (binding.initial), seen)) {
+		if (!known_component(binding, seen)) return false;
+		found = true;
+	}
+	return found;
+}
+
+/**
+ * Whether `binding` holds a component as a value and never anything else:
+ * nothing writes it (`written`), and it is a function or class declaration,
+ * or a `const` / `let` / `var` (not destructured) that starts as a function
+ * or class expression, a call of Vue's component factory
+ * (`is_component_factory`), or a name known not to hold a string.
+ *
+ * @param {Binding} binding
+ * @param {Set<Binding>} seen
+ * @returns {boolean}
+ */
+function known_component(binding, seen) {
+	if (seen.has(binding)) return true;
+	// Past this many aliases, unknown: main's check (`named_string`) runs
+	// after this one, and this one shouldn't take the stack it needs.
+	if (seen.size >= 256) return false;
+	seen.add(binding);
+	if (binding.reassigned || binding.references.some(written)) return false;
+	if (binding.declaration_kind === 'function') return true;
+	const initial = /** @type {AST.Node | null} */ (binding.initial);
+	if (!initial) return false;
+	if (initial.type === 'FunctionDeclaration' || initial.type === 'ClassDeclaration') return true;
+	if (!['const', 'let', 'var'].includes(String(binding.declaration_kind))) return false;
+	const declarator = binding.references.find(({ node }) => node === binding.node)?.path.at(-1);
+	if (declarator?.type !== 'VariableDeclarator' || declarator.id !== binding.node) return false;
+	const value = unwrap_expression(initial);
+	switch (value.type) {
+		case 'ArrowFunctionExpression':
+		case 'FunctionExpression':
+		case 'ClassExpression':
 			return true;
+		case 'CallExpression':
+			return is_component_factory(/** @type {AST.CallExpression} */ (value));
+		case 'Identifier':
+			return known_not_string(/** @type {AST.Identifier} */ (value), seen);
+		default:
+			return false;
+	}
+}
+
+/** Wrappers an assignment target can sit in that still write the binding. */
+const WRITE_WRAPPERS = new Set([
+	'TSNonNullExpression',
+	'TSAsExpression',
+	'TSSatisfiesExpression',
+	'TSTypeAssertion',
+	'ParenthesizedExpression',
+	'ArrayPattern',
+	'ObjectPattern',
+	'RestElement',
+]);
+
+/**
+ * Whether a reference writes its binding: the target, through wrappers and
+ * destructuring patterns, of an assignment or a `for … of` / `for … in`
+ * head, or the argument of `++` / `--`. The analysis marks some of these as
+ * reassignments, not those behind `!`, `as` or parentheses, nor a loop head.
+ *
+ * @param {{ node: AST.Identifier, path: AST.Node[] }} reference
+ * @returns {boolean}
+ */
+function written({ node, path }) {
+	/** @type {AST.Node} */
+	let child = node;
+	for (let index = path.length - 1; index >= 0; index--) {
+		const parent = path[index];
+		if (
+			parent.type === 'AssignmentExpression' ||
+			parent.type === 'ForOfStatement' ||
+			parent.type === 'ForInStatement'
+		) {
+			return parent.left === child;
 		}
+		if (parent.type === 'UpdateExpression') return true;
+		if (
+			!WRITE_WRAPPERS.has(parent.type) &&
+			!(parent.type === 'AssignmentPattern' && parent.left === child) &&
+			!(parent.type === 'Property' && parent.value === child)
+		) {
+			return false;
+		}
+		child = parent;
 	}
 	return false;
 }
@@ -4087,12 +4199,34 @@ function contains(node, position) {
 }
 
 /**
+ * Whether a binding named `name`, in any scope of the module, starts as a
+ * string (`string_valued`) or is assigned again.
+ *
+ * @param {string} name
+ * @param {Set<string>} seen names already followed, against cycles
+ * @returns {boolean}
+ */
+function named_string(name, seen) {
+	if (!owner_resolver || seen.has(name)) return false;
+	seen.add(name);
+	for (const scope of owner_resolver.analysis.scopes.values()) {
+		const binding = scope.declarations.get(name);
+		// A binding that is assigned again may get a string there.
+		if (binding?.reassigned) return true;
+		if (binding?.initial && string_valued(/** @type {AST.Node} */ (binding.initial), seen)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
  * Whether `node` may evaluate to a string: a string or template literal, a
  * concatenation, `String(…)`, a choice or a logical expression with such a
- * side, or a name that may hold one (`reads_string`).
+ * side, or a name whose binding starts as one.
  *
  * @param {AST.Node} node
- * @param {Set<Binding>} seen
+ * @param {Set<string>} seen
  * @returns {boolean}
  */
 function string_valued(node, seen) {
@@ -4111,7 +4245,7 @@ function string_valued(node, seen) {
 		case 'LogicalExpression':
 			return string_valued(value.left, seen) || string_valued(value.right, seen);
 		case 'Identifier':
-			return reads_string(value, seen);
+			return named_string(value.name, seen);
 		default:
 			return false;
 	}

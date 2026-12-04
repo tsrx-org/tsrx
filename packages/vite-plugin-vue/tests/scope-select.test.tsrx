@@ -97,21 +97,33 @@ function Peek() @{
 	<i />
 }
 
-// A select of the component, and a scope beside it.
+// A select of the component whose options render in a scope.
 function Reader() @{
 	<main>
 		<select v-model={selected.value}>
-			<option value="B">{'b'}</option>
-		</select>
-		<div>
 			{''}
 			@if (on.value) {
 				<>
+					<option value="B">{'b'}</option>
 					<Peek />
-					<b />
 				</>
 			}
-		</div>
+		</select>
+	</main>
+}
+
+// A select of the component whose options share a value, beside a branch
+// with setup statements that renders no option.
+function ParentDuplicates() @{
+	<main class="parent-duplicates">
+		<select v-model={selected.value}>
+			<option value="B">{'first'}</option>
+			<option value="B">{'second'}</option>
+		</select>
+		@if (on.value) {
+			const label = 'count';
+			<b>{label + count.value}</b>
+		}
 	</main>
 }
 
@@ -228,6 +240,21 @@ describe('tsrx-vue a select whose options render in a scope', () => {
 		let calls = 0;
 		updates.forEach(() => calls++);
 		expect(calls).toBe(1);
+		app.unmount();
+	});
+
+	it("keeps the choice made in its component's select when a branch without options updates", async () => {
+		const app = createVaporApp(ParentDuplicates);
+		app.mount(container);
+		await flush();
+		const select = container.querySelector('select') as HTMLSelectElement;
+		select.selectedIndex = 1;
+		select.dispatchEvent(new Event('change'));
+		await flush();
+		count.value++;
+		await flush();
+		expect(container.querySelector('b')?.textContent).toBe('count1');
+		expect(select.selectedIndex).toBe(1);
 		app.unmount();
 	});
 });

@@ -7970,7 +7970,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			const Shadowed = 'Registered';
 			let ReadOnly: any = Child;
 			let Reassigned: any = Child;
-			let ByNonNull: any = Child;
+			let ByNonNull: any = null;
 			export function swap(list: unknown[]) {
 				Reassigned = 'Registered';
 				ByNonNull! = 'section';
@@ -8044,6 +8044,74 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(flat(code)).toContain(flat(`<nav><__TsrxFragmentScope v-if={props.on}`));
 		// The tag's own binding, assigned again, may hold a string.
 		expect(flat(code)).toContain(flat(`<article>{props.on ? <><Reassigned /><i /></> : null}`));
+	});
+
+	it("keeps main's answer for a fragment branch's tag whose bindings aren't all known components", () => {
+		const { code } = compile(
+			`function Registered() @{
+				<b>{'registered'}</b>
+			}
+			function Child() @{
+				<b>{'child'}</b>
+			}
+			function unrelated() {
+				const Child = 'unused';
+				return Child;
+			}
+			namespace N {
+				export const Tag = 'Registered';
+			}
+			namespace N {
+				export function Merged() @{
+					<div>
+						@if (true) {
+							<>
+								<Tag />
+								<i />
+							</>
+						}
+						{''}
+					</div>
+				}
+			}
+			function draw(Tag: any, name: string) {
+				return <p>
+					@if (name) {
+						<>
+							<Tag />
+							<i />
+						</>
+					}
+					{name}
+				</p>;
+			}
+			export function App(props: { name: string; value: string }) @{
+				const Tag = 'Registered';
+				<>
+					{draw(Tag, props.name)}
+					<select>
+						{''}
+						@if (props.name) {
+							<>
+								<option value={props.value}>{'first'}</option>
+								<Child />
+							</>
+						}
+					</select>
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// A namespace's member is seen from the other declarations it merges
+		// with, a parameter may hold a caller's string, and a branch with
+		// options keeps main's lowering (a select a VDOM component owns
+		// doesn't follow options a scope renders): main's check decides, and
+		// each of these has a string of that name in the module.
+		expect(flat(code)).toContain(flat(`<div>{true ? <><Tag /><i /></> : null}`));
+		expect(flat(code)).toContain(flat(`<p>{name ? <><Tag /><i /></> : null}`));
+		expect(flat(code)).toContain(flat(`{props.name ? <><option value={props.value}>`));
+		expect(code).not.toContain('TsrxFragmentScope v-if');
 	});
 
 	it("counts a string in any scope around a fragment branch's component tag, as on main", () => {
