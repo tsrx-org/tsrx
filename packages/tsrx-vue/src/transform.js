@@ -4047,11 +4047,13 @@ function holds_string(name, known = false) {
 /**
  * Whether the bindings named as `node` (a tag's name or an identifier) that
  * it may read are known not to hold a string, and there is one: each binding
- * of that name declared in a scope whose node contains `node`, and every one
- * in a TypeScript namespace or `declare` block, whose members merged
- * declarations see from elsewhere, is never written and holds a component
- * as a value (`known_component`). A binding in another function or block
- * can't be what `node` reads. Without a position, nothing is known.
+ * of that name declared in a scope whose node contains `node` is never
+ * written and holds a component as a value (`known_component`). A binding in
+ * another function or block can't be what `node` reads. Nothing is known
+ * without a position, where the module calls `eval`, which can write any
+ * binding, where a TypeScript namespace declares the name (merged
+ * declarations see it, and `N.Tag = …` writes it), or inside an `enum`,
+ * whose members its initializers see; the analysis has no scope for either.
  *
  * @param {{ name: string, start?: unknown }} node
  * @param {Set<Binding>} seen bindings already followed, against cycles
@@ -4059,16 +4061,16 @@ function holds_string(name, known = false) {
  */
 function known_not_string(node, seen) {
 	const position = node.start;
-	if (typeof position !== 'number' || !owner_resolver) return false;
+	if (typeof position !== 'number' || !owner_resolver || unscoped_code(position)) return false;
 	let found = false;
 	for (const { node: around, binding } of declarations_named(node.name)) {
 		if (
-			around.type !== 'TSModuleDeclaration' &&
-			/** @type {{ type: string }} */ (around).type !== 'TSModuleBlock' &&
-			!contains(around, position)
+			around.type === 'TSModuleDeclaration' ||
+			/** @type {{ type: string }} */ (around).type === 'TSModuleBlock'
 		) {
-			continue;
+			return false;
 		}
+		if (!contains(around, position)) continue;
 		if (!known_component(binding, seen)) return false;
 		found = true;
 	}
@@ -4076,11 +4078,46 @@ function known_not_string(node, seen) {
 }
 
 /**
+ * Whether the module calls `eval`, or `position` is inside an `enum`
+ * (`known_not_string`); kept for the transform.
+ *
+ * @param {number} position
+ * @returns {boolean}
+ */
+function unscoped_code(position) {
+	const resolver = /** @type {OwnerResolver} */ (owner_resolver);
+	let enums = resolver.enums;
+	if (!enums) {
+		enums = resolver.enums = [];
+		if (resolver.analysis.scope.references.has('eval')) {
+			enums.push({ start: -Infinity, end: Infinity });
+		}
+		for (const node of resolver.analysis.scopes.keys()) {
+			if (node.type !== 'Program') continue;
+			walk(/** @type {AST.Node} */ (node), null, {
+				/** @param {AST.Node} declaration */
+				TSEnumDeclaration(declaration) {
+					const { start, end } = /** @type {{ start?: unknown, end?: unknown }} */ (
+						/** @type {unknown} */ (declaration)
+					);
+					if (typeof start === 'number' && typeof end === 'number') {
+						/** @type {Array<{ start: number, end: number }>} */ (enums).push({ start, end });
+					}
+				},
+			});
+		}
+	}
+	return enums.some(({ start, end }) => start <= position && position < end);
+}
+
+/**
  * Whether `binding` holds a component as a value and never anything else:
- * nothing writes it (`written`), and it is a function or class declaration,
- * or a `const` / `let` / `var` (not destructured) that starts as a function
- * or class expression, a call of Vue's component factory
- * (`is_component_factory`), or a name known not to hold a string.
+ * nothing writes it (`written`), it isn't declared in a class's `static`
+ * block (which the analysis puts in the scope around the class), and it is
+ * a function or class declaration, or a `const` / `let` / `var` (not
+ * destructured) that starts as a function or class expression, a call of
+ * Vue's component factory on an options object or a function
+ * (`makes_component`), or a name known not to hold a string.
  *
  * @param {Binding} binding
  * @param {Set<Binding>} seen
@@ -4093,12 +4130,16 @@ function known_component(binding, seen) {
 	if (seen.size >= 256) return false;
 	seen.add(binding);
 	if (binding.reassigned || binding.references.some(written)) return false;
+	const path = binding.references.find(({ node }) => node === binding.node)?.path ?? [];
+	if (path.some((node) => /** @type {{ type: string }} */ (node).type === 'StaticBlock')) {
+		return false;
+	}
 	if (binding.declaration_kind === 'function') return true;
 	const initial = /** @type {AST.Node | null} */ (binding.initial);
 	if (!initial) return false;
 	if (initial.type === 'FunctionDeclaration' || initial.type === 'ClassDeclaration') return true;
 	if (!['const', 'let', 'var'].includes(String(binding.declaration_kind))) return false;
-	const declarator = binding.references.find(({ node }) => node === binding.node)?.path.at(-1);
+	const declarator = path.at(-1);
 	if (declarator?.type !== 'VariableDeclarator' || declarator.id !== binding.node) return false;
 	const value = unwrap_expression(initial);
 	switch (value.type) {
@@ -4107,12 +4148,34 @@ function known_component(binding, seen) {
 		case 'ClassExpression':
 			return true;
 		case 'CallExpression':
-			return is_component_factory(/** @type {AST.CallExpression} */ (value));
+			return makes_component(/** @type {AST.CallExpression} */ (value));
 		case 'Identifier':
 			return known_not_string(/** @type {AST.Identifier} */ (value), seen);
 		default:
 			return false;
 	}
+}
+
+/**
+ * Whether `call` is `defineComponent` or `defineVaporComponent` imported
+ * from Vue or vue-jsx-vapor, called on an options object or a function: it
+ * returns another argument unchanged, which may be a string.
+ *
+ * @param {AST.CallExpression} call
+ * @returns {boolean}
+ */
+function makes_component(call) {
+	const callee = /** @type {AST.Node} */ (call.callee);
+	if (callee.type !== 'Identifier') return false;
+	const binding = resolve_reference(/** @type {AST.Identifier} */ (callee));
+	const name = binding && owner_import(binding);
+	const argument = /** @type {AST.Node | undefined} */ (call.arguments[0]);
+	return (
+		(name === 'defineComponent' || name === 'defineVaporComponent') &&
+		(argument?.type === 'ObjectExpression' ||
+			argument?.type === 'ArrowFunctionExpression' ||
+			argument?.type === 'FunctionExpression')
+	);
 }
 
 /** Wrappers an assignment target can sit in that still write the binding. */
@@ -4439,6 +4502,7 @@ function is_owner_source(source) {
  *   references?: Map<string, Binding | null>,
  *   tainted?: Set<Binding>,
  *   declarations?: Map<string, Array<{ node: AST.Node, binding: Binding }>>,
+ *   enums?: Array<{ start: number, end: number }>,
  * }} OwnerResolver
  */
 

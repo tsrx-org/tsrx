@@ -40,9 +40,11 @@ function create_scope() {
 	function TsrxScope(props, ctx) {
 		const instance = own_instance(ctx);
 		if (!instance) return props.__content();
-		share_select_updates(instance);
+		const updates = share_select_updates(instance);
 		try {
-			return props.__content();
+			const block = props.__content();
+			if (renders_options(block)) updates.render_options();
+			return block;
 		} catch (error) {
 			handleError(error, instance, ErrorCodes.SETUP_FUNCTION);
 			return document.createTextNode('');
@@ -63,24 +65,30 @@ function create_scope() {
  * the selection follows options whose value changes. A scope's effects are
  * the scope's own, so an option in a branch, of a select in the component
  * around it, changed its value without the select following. The scope's
- * set holds what a select in the branch registers, as before, and lists its
- * parent's after them while the scope renders an `<option>` or `<optgroup>`
- * (`ParentSelectUpdates`); a scope in such a scope reaches the component
- * through it. The parent's effects still apply only the parent's, and a
- * scope that renders no option applies only its own, as before.
+ * set holds what a select in the branch registers, as before, and, once the
+ * scope renders an `<option>` or `<optgroup>`, lists its parent's after them
+ * (`ParentSelectUpdates`); a scope that renders one marks the scopes it is
+ * in too, so the component's updates are reached through them. The
+ * parent's effects still apply only the parent's, and a scope that renders
+ * no option applies only its own, as before.
  *
  * @param {ComponentInternalInstance} instance
+ * @returns {ParentSelectUpdates}
  */
 function share_select_updates(instance) {
-	/** @type {SelectInstance} */ (/** @type {unknown} */ (instance)).selectUpdates =
-		new ParentSelectUpdates(/** @type {SelectInstance} */ (/** @type {unknown} */ (instance)));
+	const updates = new ParentSelectUpdates(
+		/** @type {SelectInstance} */ (/** @type {unknown} */ (instance)),
+	);
+	/** @type {SelectInstance} */ (/** @type {unknown} */ (instance)).selectUpdates = updates;
+	return updates;
 }
 
-/** @typedef {{ selectUpdates?: Set<() => void>, parent?: SelectInstance | null, block?: unknown }} SelectInstance */
+/** @typedef {{ selectUpdates?: Set<() => void>, parent?: SelectInstance | null }} SelectInstance */
 
 /**
- * Whether `block`, what a scope rendered, starts with an `<option>` or an
- * `<optgroup>`, directly, in a fragment, or in a scope that does.
+ * Whether `block`, what a scope rendered, has an `<option>` or an
+ * `<optgroup>` at its top: directly, in a fragment, or in a scope that has
+ * one. Read once, as the scope sets up.
  *
  * @param {unknown} block
  * @returns {boolean}
@@ -91,12 +99,12 @@ function renders_options(block) {
 	const node = /** @type {{ nodeType?: number, tagName?: string }} */ (block);
 	if (node.nodeType === 1) return node.tagName === 'OPTION' || node.tagName === 'OPTGROUP';
 	const part = /** @type {SelectInstance & { nodes?: unknown }} */ (block);
-	if (part.selectUpdates instanceof ParentSelectUpdates) return renders_options(part.block);
+	if (part.selectUpdates instanceof ParentSelectUpdates) return part.selectUpdates.options;
 	return 'nodes' in part && renders_options(part.nodes);
 }
 
 /**
- * A scope's select updates: its own, then, while it renders options, its
+ * A scope's select updates: its own, then, once it renders options, its
  * parent's. Its size and every way to read it (`for … of`, `values`,
  * `keys`, `entries`, `forEach`) list both; `add` and `delete`, which a
  * select in the branch and its disposal call, change its own.
@@ -106,12 +114,19 @@ class ParentSelectUpdates extends Set {
 	constructor(instance) {
 		super();
 		this.instance = instance;
+		this.options = false;
+	}
+
+	/** Lists the parent's updates from now on, and has the scopes around do so. */
+	render_options() {
+		this.options = true;
+		const parent = this.instance.parent?.selectUpdates;
+		if (parent instanceof ParentSelectUpdates && !parent.options) parent.render_options();
 	}
 
 	/** @returns {Set<() => void> | undefined} */
 	parent_updates() {
-		const parent = this.instance.parent?.selectUpdates;
-		return parent && renders_options(this.instance.block) ? parent : undefined;
+		return this.options ? this.instance.parent?.selectUpdates : undefined;
 	}
 
 	get size() {

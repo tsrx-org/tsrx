@@ -8114,6 +8114,82 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(code).not.toContain('TsrxFragmentScope v-if');
 	});
 
+	it.each([
+		[
+			'a namespace member written through the namespace',
+			`namespace N {
+				export let Tag: any = () => null;
+				export function App() @{
+					<div>@if (true) { <><Tag /><i /></> }{''}</div>
+				}
+			}
+			function choose() {
+				const Tag = 'Registered';
+				N.Tag = Tag;
+			}`,
+		],
+		[
+			"a class's static block",
+			`function getName() {
+				const Tag = 'Registered';
+				return Tag;
+			}
+			const Tag = getName();
+			class Other {
+				static {
+					function Tag() {}
+				}
+			}
+			export function App() @{
+				<div>@if (true) { <><Tag /><i /></> }{''}</div>
+			}`,
+		],
+		[
+			'a module that calls eval',
+			`function Tag() {}
+			function getName() {
+				const Tag = 'Registered';
+				return Tag;
+			}
+			eval('Tag = getName()');
+			export function App() @{
+				<div>@if (true) { <><Tag /><i /></> }{''}</div>
+			}`,
+		],
+		[
+			"a component factory's argument that isn't options or a function",
+			`import { defineComponent } from 'vue';
+			function getName() {
+				const Tag = 'Registered';
+				return Tag;
+			}
+			const Tag = defineComponent(getName() as any);
+			export function App() @{
+				<div>@if (true) { <><Tag /><i /></> }{''}</div>
+			}`,
+		],
+		[
+			"an enum's member",
+			`function Tag() {}
+			function elsewhere() {
+				const Tag = 'Registered';
+				return Tag;
+			}
+			enum E {
+				Tag = 'Registered',
+				View = (function View() @{
+					<div>@if (true) { <><Tag /><i /></> }{''}</div>
+				}) as any,
+			}`,
+		],
+	])("keeps main's answer for a fragment branch's tag beside %s", (_, source) => {
+		const { code } = compile(source, 'App.tsrx');
+
+		// Each has a string of the tag's name in the module, which main's
+		// check counts; what the tag reads isn't known for sure.
+		expect(code).not.toContain('TsrxFragmentScope v-if');
+	});
+
 	it("counts a string in any scope around a fragment branch's component tag, as on main", () => {
 		const { code } = compile(
 			`function Registered() @{
