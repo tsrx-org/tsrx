@@ -10,6 +10,7 @@ import {
 	onMounted,
 	ref,
 	Suspense,
+	Teleport,
 	Transition,
 	vaporInteropPlugin,
 	watch,
@@ -624,6 +625,186 @@ describe('tsrx-vue a @try that holds its own error while its Suspense is pending
 			app.unmount();
 		});
 	}
+
+	// A KeepAlive inside the kept branch puts the page away, and its
+	// deactivation is dropped with the round the Suspense goes back from. The
+	// @try's own nodes stay in the document, in the Teleport's target.
+	it('shows nothing on a page a KeepAlive put away, with its @try in a Teleport, when the Suspense goes back', async () => {
+		const key = ref('old');
+		const page = ref(true);
+		const bad = ref(false);
+		const target = document.createElement('aside');
+		document.body.append(target);
+		const New = defineComponent({
+			async setup() {
+				await new Promise(() => {});
+				return () => h('u', 'new');
+			},
+		});
+		const Page = {
+			setup: () => () =>
+				h(Teleport, { to: target }, [
+					boundary(() => {
+						throws(bad, 'E');
+						return text('p', 'body');
+					}, caught('inner')),
+				]),
+		};
+		const Other = { render: () => h('u', 'other') };
+		const Old = {
+			setup: () => () => h(KeepAlive, null, { default: () => (page.value ? h(Page) : h(Other)) }),
+		};
+		const Root = {
+			setup: () => () =>
+				h(
+					Suspense,
+					{ timeout: -1 },
+					{
+						default: () => (key.value === 'old' ? h(Old, { key: 'old' }) : h(New, { key: 'new' })),
+						fallback: () => h('i', 'wait'),
+					},
+				),
+		};
+		const { app, handled } = mount(Root);
+		try {
+			await flush();
+			key.value = 'new';
+			await flush();
+			bad.value = true;
+			await flush();
+			page.value = false;
+			await flush();
+			key.value = 'old';
+			await flush();
+			await wait(120);
+			expect(target.innerHTML.replace(/<!--[^]*?-->/g, '')).toBe('<p>body</p>');
+			expect(catches).toEqual([]);
+			expect(handled).toEqual(['E']);
+		} finally {
+			app.unmount();
+			target.remove();
+		}
+	});
+
+	// The Suspense goes back to the branch it kept, which drops the effects;
+	// the check waits for the app's container to be in the document.
+	it('shows its error once the app it is in is back in the document', async () => {
+		const key = ref('old');
+		const bad = ref(false);
+		const New = defineComponent({
+			async setup() {
+				await new Promise(() => {});
+				return () => h('u', 'new');
+			},
+		});
+		const Old = defineComponent({
+			setup: () => () =>
+				boundary(() => {
+					throws(bad, 'E');
+					return text('p', 'body');
+				}, caught('inner')),
+		});
+		const Root = {
+			setup: () => () =>
+				h(
+					Suspense,
+					{ timeout: -1 },
+					{
+						default: () => (key.value === 'old' ? h(Old, { key: 'old' }) : h(New, { key: 'new' })),
+						fallback: () => h('i', 'wait'),
+					},
+				),
+		};
+		const { app, handled } = mount(Root);
+		try {
+			await flush();
+			key.value = 'new';
+			await flush();
+			bad.value = true;
+			await flush();
+			container.remove();
+			key.value = 'old';
+			await flush();
+			await wait(100);
+			expect(catches).toEqual([]);
+			document.body.append(container);
+			await wait(120);
+			expect(html()).toBe('<b>inner E</b>');
+			expect(catches).toEqual(['inner E']);
+			expect(handled).toEqual(['E']);
+		} finally {
+			document.body.append(container);
+			app.unmount();
+		}
+	});
+
+	// The settle check finds a new round of its own Suspense, which a mounted
+	// hook started, and goes on checking.
+	it('shows its error once a round its settle started ends', async () => {
+		const bad = ref(false);
+		const key = ref('old');
+		let finish_y: () => void = () => {};
+		const Y = defineComponent({
+			async setup() {
+				await new Promise<void>((resolve) => (finish_y = resolve));
+				return () => h('u', 'y');
+			},
+		});
+		const New = defineComponent({
+			async setup() {
+				await new Promise(() => {});
+				return () => h('u', 'new');
+			},
+		});
+		const Old = {
+			setup() {
+				Vue.onMounted(() => {
+					key.value = 'new';
+				});
+				return () =>
+					h('section', [
+						h(Load),
+						boundary(() => {
+							throws(bad, 'E');
+							return text('p', 'body');
+						}, caught('inner')),
+					]);
+			},
+		};
+		const Inner = {
+			setup: () => () =>
+				h(
+					Suspense,
+					{ timeout: -1 },
+					{
+						default: () => (key.value === 'old' ? h(Old, { key: 'old' }) : h(New, { key: 'new' })),
+						fallback: () => h('i', 'wait'),
+					},
+				),
+		};
+		const Root = {
+			setup: () => () =>
+				h(Suspense, null, {
+					default: () => h('main', [h(Y), h(Inner)]),
+					fallback: () => h('i', 'outer wait'),
+				}),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		bad.value = true;
+		await flush();
+		finish();
+		await wait(120);
+		finish_y();
+		await wait(100);
+		expect(catches).toEqual([]);
+		key.value = 'old';
+		await wait(120);
+		expect(html()).toBe('<main><u>y</u><section><u>ready</u><b>inner E</b></section></main>');
+		expect(catches).toEqual(['inner E']);
+		expect(handled).toEqual(['E']);
+		app.unmount();
+	});
 
 	// The reset's render hasn't run yet: the old body's watcher still throws.
 	it('shows an error that comes right after a reset, in place of the one held before it', async () => {

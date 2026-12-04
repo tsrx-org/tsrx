@@ -1662,15 +1662,36 @@ function applies(state, held) {
 }
 
 /**
- * Whether the boundary with `state` has its nodes in a document: not in the
- * hidden container of a pending `Suspense`, or in a `KeepAlive`'s storage,
- * where Vue moves a component before the effects that mark it deactivated.
+ * Where the boundary `instance` is: `'page'` when its nodes, and the root
+ * nodes of the components around it, are in a document; `'away'` when a
+ * `KeepAlive` that is in one has put away the component it sits in, which
+ * Vue moves at once, before the effects that mark it deactivated (and those
+ * can be dropped with a round of the `Suspense` they wait in), and which a
+ * `Teleport` can leave the boundary's own nodes outside of; `'elsewhere'`
+ * otherwise, as in the hidden branch of a pending `Suspense`, or in an app
+ * whose container isn't in a document.
  *
+ * @param {ComponentInternalInstance} instance
  * @param {BoundaryState} state
- * @returns {boolean}
+ * @returns {'page' | 'away' | 'elsewhere'}
  */
-function on_page(state) {
-	return !!first_node(/** @type {VaporBlock | undefined} */ (state.rendered))?.isConnected;
+function placement(instance, state) {
+	let below = !!first_node(/** @type {VaporBlock | undefined} */ (state.rendered))?.isConnected;
+	let all = below;
+	/** @type {InstanceLink | null | undefined} */
+	let current = /** @type {InstanceLink} */ (/** @type {unknown} */ (instance)).parent;
+	for (; current; current = current.parent) {
+		const link = /** @type {{ type?: { __isKeepAlive?: boolean }, subTree?: { el?: unknown } }} */ (
+			current
+		);
+		const node = vapor.isVaporComponent(current) ? first_node(current.block) : link.subTree?.el;
+		if (!(node instanceof Node)) continue;
+		const here = node.isConnected;
+		if (here && !below && link.type?.__isKeepAlive) return 'away';
+		if (!here) all = false;
+		below = here;
+	}
+	return all ? 'page' : 'elsewhere';
 }
 
 /**
@@ -1715,12 +1736,11 @@ function deactivated(instance) {
  * `ROUND_RECHECK_MS`, as a waiting swap does, and as it goes or resets
  * (`wake`). The check after the `effects` waits for the flush to end, so it
  * sees what the rest of them did, such as a `KeepAlive` inside the
- * `Suspense` putting the boundary away or a mounted hook removing it. One
- * that polls shows the error only on the page: a `Suspense` that settled
- * while its effects wait has its branch elsewhere still, and the check then
- * waits for them. One check waits per boundary; it ends, removing what it
- * added to the `effects`, once it has shown the error or there is none to
- * show.
+ * `Suspense` putting the boundary away or a mounted hook removing it. It
+ * shows the error only on the page (`placement`): a `Suspense` that settled
+ * while its effects wait has its branch elsewhere still, and the check
+ * waits on. One check waits per boundary; it ends, removing what it added to
+ * the `effects`, once it has shown the error or there is none to show.
  *
  * @param {ComponentInternalInstance} instance
  * @param {BoundaryState} state
@@ -1743,17 +1763,17 @@ function hold_until_settled(instance, state, suspense, error, source, info, capt
 		if (done) return;
 		const shown = state.held;
 		const current = !!shown && !shown.taken && applies(state, shown) && !is_gone(instance, state);
-		const away = deactivated(instance);
 		const waiting = !!suspense.pendingBranch && !suspense.isUnmounted;
-		if (current && !away && waiting) {
+		const where = current ? placement(instance, state) : 'elsewhere';
+		const away = where === 'away' || deactivated(instance);
+		// Settled, but not on the page yet: a pending `Suspense` around it, or
+		// an `out-in` transition, holds back the `Suspense`'s effects, and with
+		// them `settled` and a `KeepAlive`'s deactivation; or the app's
+		// container isn't in a document.
+		if (current && !away && (waiting || where === 'elsewhere')) {
 			if (poll) setTimeout(() => check(true), ROUND_RECHECK_MS);
 			return;
 		}
-		// Settled, but not on the page yet: a pending `Suspense` around it, or
-		// an `out-in` transition, holds back the `Suspense`'s effects, and
-		// with them `settled` and a `KeepAlive`'s deactivation. The check
-		// waits for them, or for `wake`, and stops polling.
-		if (current && !away && poll && !on_page(state)) return;
 		done = true;
 		state.held = null;
 		state.wake = null;
@@ -1767,7 +1787,7 @@ function hold_until_settled(instance, state, suspense, error, source, info, capt
 		}
 		// Once its `Suspense` has settled; one that went away while the
 		// boundary stays, as in a `KeepAlive`, left it nowhere to show it.
-		if (current && !away && !waiting && !suspense.isUnmounted) {
+		if (current && !away && !waiting && !suspense.isUnmounted && where === 'page') {
 			capture(
 				/** @type {HeldError} */ (shown).error,
 				instance,
