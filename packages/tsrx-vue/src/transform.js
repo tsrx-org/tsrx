@@ -4018,9 +4018,10 @@ function holds_string(name) {
 
 /**
  * Whether a binding named as `node` (a tag's name or an identifier) in a
- * scope whose node contains `node` may hold a string
- * (`binding_holds_string`). Without the scope analysis's positions, for a
- * node the transform made, any binding of that name in the module counts.
+ * scope whose node contains `node` may hold a string: it is assigned again,
+ * which may give it one, or it starts as one (`string_valued`). Without the
+ * scope analysis's positions, for a node the transform made, any binding of
+ * that name in the module counts.
  *
  * @param {{ name: string, start?: unknown }} node
  * @param {Set<Binding>} seen bindings already followed, against cycles
@@ -4029,11 +4030,19 @@ function holds_string(name) {
 function reads_string(node, seen) {
 	if (!owner_resolver) return false;
 	const position = node.start;
-	for (const declaration of declarations_named(node.name)) {
+	const declarations = declarations_named(node.name);
+	for (let index = 0; index < declarations.length; index++) {
+		const binding = declarations[index].binding;
 		if (
-			(typeof position !== 'number' || contains(declaration.node, position)) &&
-			binding_holds_string(declaration.binding, seen)
+			seen.has(binding) ||
+			(typeof position === 'number' && !contains(declarations[index].node, position))
 		) {
+			continue;
+		}
+		seen.add(binding);
+		// A binding that is assigned again may get a string there.
+		if (binding.reassigned) return true;
+		if (binding.initial && string_valued(/** @type {AST.Node} */ (binding.initial), seen)) {
 			return true;
 		}
 	}
@@ -4074,23 +4083,6 @@ function contains(node, position) {
 	);
 	return (
 		typeof start === 'number' && typeof end === 'number' && start <= position && position < end
-	);
-}
-
-/**
- * Whether `binding` may hold a string: it is assigned again, which may give
- * it one, or it starts as one (`string_valued`).
- *
- * @param {Binding} binding
- * @param {Set<Binding>} seen
- * @returns {boolean}
- */
-function binding_holds_string(binding, seen) {
-	if (seen.has(binding)) return false;
-	seen.add(binding);
-	return (
-		binding.reassigned ||
-		(!!binding.initial && string_valued(/** @type {AST.Node} */ (binding.initial), seen))
 	);
 }
 
