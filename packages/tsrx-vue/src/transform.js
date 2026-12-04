@@ -3749,11 +3749,13 @@ const COMPONENT_FACTORIES = new Set([
  * calls a function (`String()` aside), which could read the current
  * instance (a composable calling `inject` or `provide`, a function that
  * returns a component's name), and each component tag reads a binding that
- * holds a component: a function, class or import, or a `const` made by a
- * function expression or a component factory. A name vue-jsx-vapor resolves
+ * holds a component (`holds_component`). A name vue-jsx-vapor resolves
  * as a string, by name against the current instance, would find what the
  * scope registers, which is nothing. Functions in the branch that it doesn't
- * call as it renders (an event handler, a render prop) don't count.
+ * call as it renders (an event handler, a render prop) don't count; an
+ * async IIFE does, since its body runs at once up to its first `await`. Not
+ * seen: a getter, or a `toString` that `String()` calls, that reads the
+ * current instance.
  *
  * @param {AST.Node} node
  * @returns {boolean}
@@ -3777,7 +3779,11 @@ function renders_alike_in_scope(node) {
 					callee.name === 'String' &&
 					resolve_reference(callee) === null
 				) &&
-				!(callee.type === 'ArrowFunctionExpression' || callee.type === 'FunctionExpression')
+				!(
+					(callee.type === 'ArrowFunctionExpression' || callee.type === 'FunctionExpression') &&
+					!callee.async &&
+					!callee.generator
+				)
 			) {
 				alike = false;
 				return;
@@ -3833,33 +3839,67 @@ function is_called_here(fn, path) {
 }
 
 /**
- * Whether `binding`, which a component tag reads, holds a component: a
- * function, class or import (an import namespace, for a member tag), or a
- * `const` made by a function expression or a component factory, never
- * assigned again.
+ * Whether `binding`, which a component tag reads, holds a component: an
+ * import from a component module or a package (`imports_component`; an
+ * import namespace, for a member tag), or a binding that starts as a
+ * component (a function or class, a function or class expression, a call of
+ * an imported component factory, another such name), and that no write may
+ * give a string (`writes_string`).
  *
  * @param {Binding} binding
  * @param {boolean} member Whether the tag reads a member of it (`<ns.Button>`).
+ * @param {Set<Binding>} [following] bindings whose check is under way, against cycles
  * @returns {boolean}
  */
-function holds_component(binding, member) {
-	if (binding.reassigned || binding.references.some(written)) return false;
-	if (binding.declaration_kind === 'import') return true;
-	if (member) return false;
-	if (binding.declaration_kind === 'function') return true;
-	const initial = binding.initial && unwrap_expression(/** @type {AST.Node} */ (binding.initial));
-	if (!initial || binding.declaration_kind !== 'const') {
-		return (
-			binding.initial?.type === 'ClassDeclaration' ||
-			binding.initial?.type === 'FunctionDeclaration'
-		);
+function holds_component(binding, member, following = new Set()) {
+	if (following.has(binding)) return false;
+	following.add(binding);
+	try {
+		const writes = binding.references.filter(written);
+		if (binding.reassigned && !writes.length) return false;
+		if (writes.some((reference) => writes_string(reference, following))) return false;
+		if (binding.declaration_kind === 'import') return imports_component(binding);
+		return !member && is_component_binding(binding, following);
+	} finally {
+		following.delete(binding);
 	}
+}
+
+/**
+ * Whether an import binding comes from where a component would: a package,
+ * or a module whose extension is a component file's (`.tsrx`, `.vue`,
+ * `.tsx`, `.jsx`). A string a plain module exports (`./names`) would
+ * resolve by name.
+ *
+ * @param {Binding} binding
+ * @returns {boolean}
+ */
+function imports_component(binding) {
+	const source = /** @type {{ source?: { value?: unknown } } | null} */ (
+		/** @type {unknown} */ (binding.initial)
+	)?.source?.value;
 	return (
-		initial.type === 'ArrowFunctionExpression' ||
-		initial.type === 'FunctionExpression' ||
-		initial.type === 'ClassExpression' ||
-		(initial.type === 'CallExpression' &&
-			COMPONENT_FACTORIES.has(String(callee_name(/** @type {AST.Expression} */ (initial.callee)))))
+		typeof source === 'string' &&
+		(!/^[./]/.test(source) || /\.(tsrx|vue|tsx|jsx)(\?.*)?$/.test(source))
+	);
+}
+
+/**
+ * Whether `binding` starts as a component: a function or class declaration,
+ * or a `const` / `let` / `var` whose initializer is a component as a value.
+ *
+ * @param {Binding} binding
+ * @param {Set<Binding>} following
+ * @returns {boolean}
+ */
+function is_component_binding(binding, following) {
+	if (binding.declaration_kind === 'function') return true;
+	const initial = /** @type {AST.Node | null} */ (binding.initial);
+	if (!initial) return false;
+	if (initial.type === 'ClassDeclaration' || initial.type === 'FunctionDeclaration') return true;
+	return (
+		['const', 'let', 'var'].includes(String(binding.declaration_kind)) &&
+		is_component_value(initial, following)
 	);
 }
 
@@ -4234,10 +4274,10 @@ function tag_binding(name) {
 
 /**
  * Whether `binding` may hold a string: it starts as one (`string_valued`),
- * or is assigned again, which may give it one. The scope analysis marks a
- * plain or destructuring assignment (`reassigned`); a write through `!`,
- * `as` or `satisfies` (`Tag! = …`) and a `for (Tag of …)` / `for (Tag in …)`
- * head count too (`written`).
+ * or a write may give it one (`writes_string`): an assignment, also through
+ * `!`, `as` or `satisfies` (`Tag! = …`) or a destructuring pattern, or a
+ * `for (Tag of …)` / `for (Tag in …)` head. A reassignment the references
+ * don't show counts too.
  *
  * @param {Binding} binding
  * @param {Set<Binding | string>} seen bindings and names already followed, against cycles
@@ -4246,8 +4286,99 @@ function tag_binding(name) {
 function binding_holds_string(binding, seen) {
 	if (seen.has(binding)) return false;
 	seen.add(binding);
-	if (binding.reassigned || binding.references.some(written)) return true;
+	const writes = binding.references.filter(written);
+	if (binding.reassigned && !writes.length) return true;
+	if (writes.some((reference) => writes_string(reference))) return true;
 	return !!binding.initial && string_valued(/** @type {AST.Node} */ (binding.initial), seen);
+}
+
+/**
+ * Whether a write (`written`) may give its binding a string: an assignment
+ * of a value that isn't a component (`is_component_value`), a compound
+ * assignment other than `||=`, `&&=` and `??=` of one, a destructuring
+ * pattern, a `for … in` head, or a `for … of` head over anything but an
+ * array of components.
+ *
+ * @param {{ node: AST.Identifier, path: AST.Node[] }} reference
+ * @param {Set<Binding>} [following] bindings whose component check is under way, against cycles
+ * @returns {boolean}
+ */
+function writes_string({ node, path }, following = new Set()) {
+	/** @type {AST.Node} */
+	let child = node;
+	for (let index = path.length - 1; index >= 0; index--) {
+		const parent = path[index];
+		if (parent.type === 'AssignmentExpression') {
+			return (
+				child !== node ||
+				!['=', '||=', '&&=', '??='].includes(parent.operator) ||
+				!is_component_value(/** @type {AST.Node} */ (parent.right), following)
+			);
+		}
+		if (parent.type === 'ForInStatement') return true;
+		if (parent.type === 'ForOfStatement') {
+			const right = unwrap_expression(/** @type {AST.Node} */ (parent.right));
+			return (
+				child !== node ||
+				right.type !== 'ArrayExpression' ||
+				!right.elements.every(
+					(element) =>
+						!!element &&
+						element.type !== 'SpreadElement' &&
+						is_component_value(/** @type {AST.Node} */ (element), following),
+				)
+			);
+		}
+		if (
+			parent.type === 'TSNonNullExpression' ||
+			parent.type === 'TSAsExpression' ||
+			parent.type === 'TSSatisfiesExpression' ||
+			parent.type === 'TSTypeAssertion' ||
+			/** @type {{ type: string }} */ (parent).type === 'ParenthesizedExpression'
+		) {
+			continue;
+		}
+		// A destructuring pattern: what it gives the binding is unknown.
+		child = parent;
+	}
+	return true;
+}
+
+/**
+ * Whether `node` is a component as a value: a function or class expression,
+ * a call of an imported component factory (`defineVaporComponent(…)`), or a
+ * name whose binding holds one (`holds_component`).
+ *
+ * @param {AST.Node} node
+ * @param {Set<Binding>} following
+ * @returns {boolean}
+ */
+function is_component_value(node, following) {
+	const value = unwrap_expression(node);
+	if (
+		value.type === 'ArrowFunctionExpression' ||
+		value.type === 'FunctionExpression' ||
+		value.type === 'ClassExpression'
+	) {
+		return true;
+	}
+	if (value.type === 'CallExpression') return calls_component_factory(value);
+	if (value.type !== 'Identifier') return false;
+	const binding = resolve_reference(value);
+	return !!binding && holds_component(binding, false, following);
+}
+
+/**
+ * Whether `call` calls a component factory imported under its own name
+ * (`COMPONENT_FACTORIES`).
+ *
+ * @param {AST.CallExpression} call
+ * @returns {boolean}
+ */
+function calls_component_factory(call) {
+	const callee = /** @type {AST.Node} */ (call.callee);
+	if (callee.type !== 'Identifier' || !COMPONENT_FACTORIES.has(callee.name)) return false;
+	return resolve_reference(callee)?.declaration_kind === 'import';
 }
 
 /** Wrappers an assignment target can sit in that still write the binding. */
@@ -5908,7 +6039,8 @@ function render_element_ifs_as_directives(program, transform_context) {
 				// `setNodes` call it stayed silent: keep the element as main lowers
 				// it. One whose branches are all plain elements hydrates
 				// (`hydrates_as_choice`). Elsewhere every choice is a `createIf`
-				// already.
+				// already, or, behind a sequence, a `setNodes` value of its own,
+				// which the `v-if` leaves as it was.
 				if (
 					fragments &&
 					merges &&

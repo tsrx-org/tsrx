@@ -8043,6 +8043,9 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 	it('keeps the createIf of an @if alone whose fragment branch may render differently in a scope', () => {
 		const { code } = compile(
 			`import { inject } from 'vue';
+			import Plain from './names';
+			const tools = { defineComponent: () => 'Local' };
+			const Made = tools.defineComponent();
 			function useThing() {
 				return inject('key', 'none');
 			}
@@ -8087,6 +8090,22 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 							</>
 						}
 					</article>
+					<aside>
+						@if (props.on) {
+							<>
+								<Plain />
+								<Made />
+							</>
+						}
+					</aside>
+					<nav>
+						@if (props.on) {
+							<>
+								<b title={(async () => useThing())() as any} />
+								<i />
+							</>
+						}
+					</nav>
 				</>
 			}`,
 			'App.tsrx',
@@ -8103,9 +8122,51 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(flat(code)).toContain(
 			flat(`<section>{props.on ? <><Missing /><i /></> : null}</section>`),
 		);
+		// A plain module's import, a method that happens to be named like a
+		// component factory, and an async IIFE, whose body runs at once.
+		expect(flat(code)).toContain(flat(`<aside>{props.on ? <><Plain /><Made /></> : null}</aside>`));
+		expect(flat(code)).toContain(flat(`<nav>{props.on`));
 		// An event handler doesn't run as the branch renders, and `String()`
 		// reads nothing of the instance.
 		expect(flat(code)).toContain(flat(`<article><__TsrxFragmentScope v-if={props.on}`));
+	});
+
+	it("scopes an @if alone whose fragment branch's tags only ever hold components", () => {
+		const { code } = compile(
+			`import { defineComponent } from 'vue';
+			import Card from './Card.tsrx';
+			import { Button } from 'some-ui';
+			function Child() @{
+				<b>{'child'}</b>
+			}
+			function Other() @{
+				<i>{'other'}</i>
+			}
+			const Alias = Child;
+			const Made = defineComponent({});
+			let Swapped: any = Child;
+			export function swap() {
+				for (Swapped of [Child, Other]) {
+				}
+				Swapped = Other;
+			}
+			export function App(props: { on: boolean }) @{
+				<div>
+					@if (props.on) {
+						<>
+							<Alias />
+							<Made />
+							<Swapped />
+							<Card />
+							<Button />
+						</>
+					}
+				</div>
+			}`,
+			'App.tsrx',
+		);
+
+		expect(flat(code)).toContain(flat(`<div><__TsrxFragmentScope v-if={props.on}`));
 	});
 
 	it('keeps the shared lowering for a fragment branch in a module that hooks onErrorCaptured', () => {
@@ -8145,7 +8206,9 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			let ByForOf: any = Child;
 			let ByAssertion: any = Child;
 			let ReadOnly: any = Child;
+			let ToComponent: any = null;
 			export function swap(list: unknown[]) {
+				ToComponent = Child;
 				ByNonNull! = 'Registered';
 				for (ByForOf of ['Registered']) {
 				}
@@ -8178,7 +8241,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 						@if (props.on) {
 							<>
 								<ReadOnly />
-								<i />
+								<ToComponent />
 							</>
 						}
 						{props.name}
@@ -8217,7 +8280,8 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 
 		// A same-named string in another function, or in an outer scope the
 		// component shadows, isn't what the tag reads; reading a binding in a
-		// destructuring default doesn't assign it.
+		// destructuring default doesn't assign it, and assigning a component
+		// gives it no string.
 		expect(flat(code)).toContain(flat(`<div><__TsrxFragmentScope v-if={props.on}`));
 		expect(flat(code)).toContain(flat(`<p><__TsrxFragmentScope v-if={props.on}`));
 		expect(flat(code)).toContain(flat(`<section><__TsrxFragmentScope v-if={props.on}`));
