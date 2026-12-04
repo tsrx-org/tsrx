@@ -982,10 +982,12 @@ let re_rendering = null;
 
 /**
  * A held error being routed as it comes (`route_held`), from `source`, the
- * boundary that holds it as Vue's error hooks see it, and the boundary whose
- * error hook takes it, or null.
+ * boundary that holds it as Vue's error hooks see it, the hook it is handed
+ * to now, and the boundary whose error hook takes it, or null. The same
+ * error thrown again while a hook runs goes through Vue's handling on its
+ * own (`hook` is then that hook).
  *
- * @type {{ error: unknown, source: unknown, target: unknown } | null}
+ * @type {{ error: unknown, source: unknown, hook: unknown, target: unknown } | null}
  */
 let routing = null;
 
@@ -1038,7 +1040,8 @@ let error_order = 0;
 function route_held(instance, error, info, own) {
 	const source = /** @type {{ proxy?: unknown }} */ (instance).proxy || instance;
 	const outer = routing;
-	const route = (routing = { error, source, target: null });
+	/** @type {NonNullable<typeof routing>} */
+	const route = (routing = { error, source, hook: null, target: null });
 	try {
 		/** @type {(InstanceLink & { ec?: Function[] | null }) | null | undefined} */
 		let current = /** @type {InstanceLink} */ (/** @type {unknown} */ (instance)).parent;
@@ -1048,6 +1051,7 @@ function route_held(instance, error, info, own) {
 			const hooks = current.ec;
 			if (!hooks) continue;
 			for (let i = from; i < hooks.length; i++) {
+				route.hook = hooks[i];
 				if (hooks[i](error, source, info) === false) return route.target ?? STOPPED;
 			}
 		}
@@ -1651,7 +1655,7 @@ function initialize_boundary_state(instance) {
 		// code throws before this hook runs (`take_own_errors`).
 		if (goes_past(captured_error, source, info, instance, state, from_fallback)) return;
 		// A held error routed as it comes (`route_held`): it goes here later.
-		if (routing && routing.source === source && Object.is(routing.error, captured_error)) {
+		if (routing && routing.hook === own_hook) {
 			// A swap that doesn't wait shows the `@catch` now, as before, and so
 			// does one that replaces a swap still waiting.
 			routing.target =
@@ -1769,6 +1773,8 @@ function initialize_boundary_state(instance) {
 	};
 	state.deliver = swap;
 	onErrorCaptured(capture);
+	// What Vue calls: its wrapper of `capture`.
+	const own_hook = /** @type {{ ec: Function[] }} */ (/** @type {unknown} */ (instance)).ec.at(-1);
 	take_own_errors(instance, state, capture);
 
 	return state;
@@ -1893,16 +1899,26 @@ function deliver_held(instance, held) {
 		try {
 			callWithErrorHandling(handler, null, ErrorCodes.APP_ERROR_HANDLER, [error, source, info]);
 		} catch (thrown) {
-			// What the handler threw out of Vue's handling: Vue's scheduler
-			// handed it on from the job the error came from, as it does here.
+			// What the handler threw out of Vue's handling went on from where
+			// the error came: from a watcher's job (Vue's `WatchErrorCodes`, 2
+			// to 4), Vue's scheduler handed it to Vue's handling again; from
+			// anything else, it escaped.
+			const type = Number(error_type(info));
+			if (!(type >= 2 && type <= 4)) throw thrown;
 			handleError(thrown, instance, ErrorCodes.COMPONENT_UPDATE);
 		}
 	} else if (held.throws && /#runtime-/.test(String(info))) {
 		// In production, with `throwUnhandledErrorInProduction`.
 		throw error;
 	} else {
-		// Thrown in development, logged in production.
-		handleError(error, null, /** @type {ErrorCodes} */ (error_type(info)), true);
+		// Thrown in development, logged in production. Vue's warning names
+		// the component, and goes to `app.config.warnHandler`.
+		vapor.pushWarningContext?.(instance);
+		try {
+			handleError(error, null, /** @type {ErrorCodes} */ (error_type(info)), true);
+		} finally {
+			vapor.popWarningContext?.();
+		}
 	}
 }
 

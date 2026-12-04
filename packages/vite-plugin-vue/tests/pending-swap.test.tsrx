@@ -3656,6 +3656,152 @@ describe('tsrx-vue a held @try error, delivered where it went before', () => {
 		},
 	);
 
+	// A hook on the way has the @try's own code throw the same error object
+	// again: that goes through Vue's handling on its own, as before, and the
+	// @try around it takes both.
+	it('lets the same error, thrown again as a hook sees it, go on to the @try around it', async () => {
+		const first = ref(false);
+		const again = ref(false);
+		const error = new Error('E');
+		let armed = true;
+		let finish: (value: unknown) => void = () => {};
+		const Load = vapor.defineVaporComponent(() => new Promise((resolve) => (finish = resolve)));
+		const Relay = defineComponent({
+			setup() {
+				onErrorCaptured(() => {
+					if (armed) {
+						armed = false;
+						again.value = true;
+					}
+				});
+				return () =>
+					boundary(() => {
+						watch(
+							first,
+							() => {
+								throw error;
+							},
+							{ flush: 'sync' },
+						);
+						watch(
+							again,
+							() => {
+								throw error;
+							},
+							{ flush: 'sync' },
+						);
+						return text('p', 'body');
+					}, caught('inner'));
+			},
+		});
+		const Root = {
+			setup: () => () =>
+				h(Suspense, null, {
+					default: () =>
+						boundary(
+							() => [vapor.createComponent(Load), vapor.createComponent(Relay)],
+							caught('outer'),
+							true,
+						),
+					fallback: () => h('i', 'loading'),
+				}),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		first.value = true;
+		await flush();
+		finish(text('u', 'ready'));
+		await flush();
+		await new Promise((resolve) => setTimeout(resolve, 70));
+		await flush();
+		expect(html()).toBe('<b>outer E</b>');
+		expect(handled).toEqual([]);
+		app.unmount();
+	});
+
+	// From a render effect, what the handler throws escaped Vue's handling, as
+	// Vue's scheduler doesn't hand it on: it still does.
+	it('throws on what the app handler throws for a held render error', async () => {
+		const broken = ref(false);
+		const shown = ref(true);
+		const seen: string[] = [];
+		const Root = {
+			setup() {
+				onErrorCaptured((error) => {
+					seen.push((error as Error).message);
+				});
+				return () =>
+					pending(shown.value ? boundary(own(broken, new Error('A')), caught('inner')) : null);
+			},
+		};
+		const { app, handled } = mount(Root);
+		app.config.errorHandler = (error) => {
+			handled.push((error as Error).message);
+			if ((error as Error).message === 'A') throw new Error('F');
+		};
+		const thrown: string[] = [];
+		const on_uncaught = (error: unknown) => thrown.push((error as Error).message);
+		process.on('uncaughtException', on_uncaught);
+		process.on('unhandledRejection', on_uncaught);
+		const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			await flush();
+			broken.value = true;
+			await flush();
+			shown.value = false;
+			await flush();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		} finally {
+			process.off('uncaughtException', on_uncaught);
+			process.off('unhandledRejection', on_uncaught);
+			warned.mockRestore();
+		}
+		expect(handled).toEqual(['A']);
+		expect(seen).toEqual(['A']);
+		expect(thrown).toEqual(['F']);
+		app.unmount();
+	});
+
+	// Vue's warning for an error nothing handles names the component and goes
+	// to the app's warn handler.
+	it('warns through the app warn handler as it throws its held error with no app handler', async () => {
+		const bad = ref(false);
+		const shown = ref(true);
+		const Root = {
+			setup: () => () =>
+				pending(
+					shown.value
+						? boundary(() => {
+								watch(bad, () => {
+									throw new Error('A');
+								});
+								return text('p', 'body');
+							}, caught('inner'))
+						: null,
+				),
+		};
+		const app = createApp(Root as never).use(vaporInteropPlugin);
+		const warnings: string[] = [];
+		app.config.warnHandler = (message) => warnings.push(message);
+		const thrown: unknown[] = [];
+		const on_uncaught = (error: unknown) => thrown.push(error);
+		process.on('uncaughtException', on_uncaught);
+		try {
+			app.mount(container);
+			await flush();
+			bad.value = true;
+			await flush();
+			shown.value = false;
+			await flush();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		} finally {
+			process.off('uncaughtException', on_uncaught);
+		}
+		expect(warnings).toEqual(['Unhandled error during execution of watcher callback']);
+		expect(thrown.map((error) => (error as Error).message)).toEqual(['A']);
+		app.unmount();
+	});
+
 	// With no app handler, Vue threw it in development as it came: it still
 	// throws it, as it goes on.
 	it('throws its held error on with no app handler, if it goes away first', async () => {
