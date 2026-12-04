@@ -3938,6 +3938,28 @@ const BUILT_IN_DIRECTIVES = new Set([
 	'v-memo',
 ]);
 
+/**
+ * Whether `node` has an `<option>` or `<optgroup>` element.
+ *
+ * @param {AST.Node} node
+ * @returns {boolean}
+ */
+function renders_options(node) {
+	let found = false;
+	walk(node, null, {
+		JSXOpeningElement(opening, { next }) {
+			const name = /** @type {ESTreeJSX.JSXOpeningElement} */ (/** @type {unknown} */ (opening))
+				.name;
+			if (name.type === 'JSXIdentifier' && (name.name === 'option' || name.name === 'optgroup')) {
+				found = true;
+				return;
+			}
+			next();
+		},
+	});
+	return found;
+}
+
 /** Calls whose result is a ref object, which works from any instance. */
 const REF_FACTORIES = new Set(['ref', 'shallowRef', 'useTemplateRef']);
 
@@ -3962,6 +3984,9 @@ const REF_FACTORIES = new Set(['ref', 'shallowRef', 'useTemplateRef']);
  */
 function resolves_in_owner(node, fragment = false) {
 	let found = false;
+	// A branch that renders options keeps main's answer for its tags: a
+	// select a VDOM component owns doesn't follow options a scope renders.
+	const options = fragment && renders_options(node);
 	walk(node, null, {
 		JSXOpeningElement(opening, { next }) {
 			const name = /** @type {ESTreeJSX.JSXOpeningElement} */ (/** @type {unknown} */ (opening))
@@ -3969,7 +3994,7 @@ function resolves_in_owner(node, fragment = false) {
 			if (
 				fragment &&
 				name.type === 'JSXIdentifier' &&
-				(name.name === 'component' || holds_string(name))
+				(name.name === 'component' || holds_string(name, !options))
 			) {
 				found = true;
 				return;
@@ -3995,14 +4020,311 @@ function resolves_in_owner(node, fragment = false) {
 
 /**
  * Whether a component tag's name may hold a string: a binding of that name,
- * in any scope of the module, starts as one (`string_valued`). The scope
- * analysis doesn't record a tag as a reference, so this goes by name.
+ * in any scope of the module, starts as one (`string_valued`) or is assigned
+ * again. The scope analysis doesn't record a tag as a reference, so this
+ * goes by name. With `known`, a tag whose every binding it may read is known
+ * not to hold a string (`known_not_string`) holds none, whatever a binding
+ * of that name elsewhere in the module holds.
  *
  * @param {ESTreeJSX.JSXIdentifier} name
+ * @param {boolean} [known]
  * @returns {boolean}
  */
-function holds_string(name) {
-	return /^[A-Z]/.test(name.name) && named_string(name.name, new Set());
+function holds_string(name, known = false) {
+	if (!/^[A-Z]/.test(name.name)) return false;
+	if (
+		known &&
+		known_not_string(
+			/** @type {{ name: string, start?: unknown }} */ (/** @type {unknown} */ (name)),
+			new Set(),
+		)
+	) {
+		return false;
+	}
+	return named_string(name.name, new Set());
+}
+
+/**
+ * Whether the bindings named as `node` (a tag's name or an identifier) that
+ * it may read are known not to hold a string, and there is one: each binding
+ * of that name declared in a scope whose node contains `node` is never
+ * written and holds a component as a value (`known_component`). A binding in
+ * another function or block can't be what `node` reads. Nothing is known
+ * without a position, where the module calls `eval`, which can write any
+ * binding, where a TypeScript namespace declares the name (merged
+ * declarations see it, and `N.Tag = …` writes it), or inside an `enum`,
+ * whose members its initializers see; the analysis has no scope for either.
+ *
+ * @param {{ name: string, start?: unknown }} node
+ * @param {Set<Binding>} seen bindings already followed, against cycles
+ * @returns {boolean}
+ */
+function known_not_string(node, seen) {
+	const position = node.start;
+	if (typeof position !== 'number' || !owner_resolver || unscoped_code(position)) return false;
+	let found = false;
+	for (const { node: around, binding } of declarations_named(node.name)) {
+		if (
+			around.type === 'TSModuleDeclaration' ||
+			/** @type {{ type: string }} */ (around).type === 'TSModuleBlock'
+		) {
+			return false;
+		}
+		if (!contains(around, position)) continue;
+		if (!known_component(binding, seen)) return false;
+		found = true;
+	}
+	return found;
+}
+
+/**
+ * Whether the module calls `eval`, or `position` is inside an `enum`
+ * (`known_not_string`); kept for the transform.
+ *
+ * @param {number} position
+ * @returns {boolean}
+ */
+function unscoped_code(position) {
+	const resolver = /** @type {OwnerResolver} */ (owner_resolver);
+	let enums = resolver.enums;
+	if (!enums) {
+		enums = resolver.enums = [];
+		if (resolver.analysis.scope.references.has('eval')) {
+			enums.push({ start: -Infinity, end: Infinity });
+		}
+		for (const node of resolver.analysis.scopes.keys()) {
+			if (node.type !== 'Program') continue;
+			walk(/** @type {AST.Node} */ (node), null, {
+				/** @param {AST.Node} declaration */
+				TSEnumDeclaration(declaration) {
+					const { start, end } = /** @type {{ start?: unknown, end?: unknown }} */ (
+						/** @type {unknown} */ (declaration)
+					);
+					if (typeof start === 'number' && typeof end === 'number') {
+						/** @type {Array<{ start: number, end: number }>} */ (enums).push({ start, end });
+					}
+				},
+			});
+		}
+	}
+	return enums.some(({ start, end }) => start <= position && position < end);
+}
+
+/**
+ * Whether `binding` holds a component as a value and never anything else:
+ * nothing writes it (`written`), it isn't declared in a class's `static`
+ * block (which the analysis puts in the scope around the class), and it is
+ * a function or class declaration, or a `const` / `let` / `var` (not
+ * destructured) that starts as a function or class expression, a call of
+ * Vue's component factory on an options object or a function
+ * (`makes_component`), or a name known not to hold a string.
+ *
+ * @param {Binding} binding
+ * @param {Set<Binding>} seen
+ * @returns {boolean}
+ */
+function known_component(binding, seen) {
+	if (seen.has(binding)) return true;
+	// Past this many aliases, unknown: main's check (`named_string`) runs
+	// after this one, and this one shouldn't take the stack it needs.
+	if (seen.size >= 256) return false;
+	seen.add(binding);
+	if (
+		binding.reassigned ||
+		binding.references.some(
+			(reference) => written(reference) || (reference.node !== binding.node && declares(reference)),
+		)
+	) {
+		return false;
+	}
+	const path = binding.references.find(({ node }) => node === binding.node)?.path ?? [];
+	if (
+		path.some(
+			(node) =>
+				/** @type {{ type: string }} */ (node).type === 'StaticBlock' ||
+				/** @type {{ declare?: unknown }} */ (node).declare === true,
+		)
+	) {
+		return false;
+	}
+	const initial = /** @type {AST.Node | null} */ (binding.initial);
+	// An ambient (`declare`) declaration has no value of its own at runtime.
+	if (/** @type {{ declare?: unknown } | null} */ (initial)?.declare === true) return false;
+	if (binding.declaration_kind === 'function') return true;
+	if (!initial) return false;
+	if (initial.type === 'FunctionDeclaration' || initial.type === 'ClassDeclaration') return true;
+	if (!['const', 'let', 'var'].includes(String(binding.declaration_kind))) return false;
+	const declarator = path.at(-1);
+	if (declarator?.type !== 'VariableDeclarator' || declarator.id !== binding.node) return false;
+	const value = unwrap_expression(initial);
+	switch (value.type) {
+		case 'ArrowFunctionExpression':
+		case 'FunctionExpression':
+		case 'ClassExpression':
+			return true;
+		case 'CallExpression':
+			return makes_component(/** @type {AST.CallExpression} */ (value));
+		case 'Identifier':
+			return known_not_string(/** @type {AST.Identifier} */ (value), seen);
+		default:
+			return false;
+	}
+}
+
+/**
+ * Whether `call` is `defineComponent` or `defineVaporComponent` imported
+ * from Vue or vue-jsx-vapor, called on an options object or a function: it
+ * returns another argument unchanged, which may be a string.
+ *
+ * @param {AST.CallExpression} call
+ * @returns {boolean}
+ */
+function makes_component(call) {
+	const callee = /** @type {AST.Node} */ (call.callee);
+	if (callee.type !== 'Identifier') return false;
+	const binding = resolve_reference(/** @type {AST.Identifier} */ (callee));
+	const name = binding && owner_import(binding);
+	const argument = /** @type {AST.Node | undefined} */ (call.arguments[0]);
+	return (
+		(name === 'defineComponent' || name === 'defineVaporComponent') &&
+		(argument?.type === 'ObjectExpression' ||
+			argument?.type === 'ArrowFunctionExpression' ||
+			argument?.type === 'FunctionExpression')
+	);
+}
+
+/**
+ * Whether a reference is a declaration of its name: a `var` declared again
+ * in one scope, or a parameter a `var` declares again, which the analysis
+ * records as one binding, the last, so its initializer, which may never
+ * run, isn't the only value.
+ *
+ * @param {{ node: AST.Identifier, path: AST.Node[] }} reference
+ * @returns {boolean}
+ */
+function declares({ node, path }) {
+	/** @type {AST.Node} */
+	let child = node;
+	for (let index = path.length - 1; index >= 0; index--) {
+		const parent = path[index];
+		if (
+			parent.type === 'VariableDeclarator' ||
+			parent.type === 'FunctionDeclaration' ||
+			parent.type === 'ClassDeclaration'
+		) {
+			if (parent.id === child) return true;
+		}
+		if (
+			(parent.type === 'FunctionDeclaration' ||
+				parent.type === 'FunctionExpression' ||
+				parent.type === 'ArrowFunctionExpression') &&
+			/** @type {AST.Node[]} */ (parent.params).includes(child)
+		) {
+			return true;
+		}
+		if (
+			parent.type === 'VariableDeclarator' ||
+			parent.type === 'FunctionDeclaration' ||
+			parent.type === 'ClassDeclaration'
+		) {
+			return false;
+		}
+		if (
+			parent.type !== 'TSParameterProperty' &&
+			parent.type !== 'ArrayPattern' &&
+			parent.type !== 'ObjectPattern' &&
+			parent.type !== 'RestElement' &&
+			!(parent.type === 'AssignmentPattern' && parent.left === child) &&
+			!(parent.type === 'Property' && parent.value === child)
+		) {
+			return false;
+		}
+		child = parent;
+	}
+	return false;
+}
+
+/** Wrappers an assignment target can sit in that still write the binding. */
+const WRITE_WRAPPERS = new Set([
+	'TSNonNullExpression',
+	'TSAsExpression',
+	'TSSatisfiesExpression',
+	'TSTypeAssertion',
+	'ParenthesizedExpression',
+	'ArrayPattern',
+	'ObjectPattern',
+	'RestElement',
+]);
+
+/**
+ * Whether a reference writes its binding: the target, through wrappers and
+ * destructuring patterns, of an assignment or a `for … of` / `for … in`
+ * head, or the argument of `++` / `--`. The analysis marks some of these as
+ * reassignments, not those behind `!`, `as` or parentheses, nor a loop head.
+ *
+ * @param {{ node: AST.Identifier, path: AST.Node[] }} reference
+ * @returns {boolean}
+ */
+function written({ node, path }) {
+	/** @type {AST.Node} */
+	let child = node;
+	for (let index = path.length - 1; index >= 0; index--) {
+		const parent = path[index];
+		if (
+			parent.type === 'AssignmentExpression' ||
+			parent.type === 'ForOfStatement' ||
+			parent.type === 'ForInStatement'
+		) {
+			return parent.left === child;
+		}
+		if (parent.type === 'UpdateExpression') return true;
+		if (
+			!WRITE_WRAPPERS.has(parent.type) &&
+			!(parent.type === 'AssignmentPattern' && parent.left === child) &&
+			!(parent.type === 'Property' && parent.value === child)
+		) {
+			return false;
+		}
+		child = parent;
+	}
+	return false;
+}
+
+/**
+ * Every binding named `name` in the module, with the node of the scope
+ * that declares it; kept for the transform.
+ *
+ * @param {string} name
+ * @returns {Array<{ node: AST.Node, binding: Binding }>}
+ */
+function declarations_named(name) {
+	const resolver = /** @type {OwnerResolver} */ (owner_resolver);
+	let index = resolver.declarations;
+	if (!index) {
+		index = resolver.declarations = new Map();
+		for (const [node, scope] of resolver.analysis.scopes) {
+			for (const [declared, binding] of scope.declarations) {
+				let list = index.get(declared);
+				if (!list) index.set(declared, (list = []));
+				if (!list.some((entry) => entry.binding === binding)) list.push({ node, binding });
+			}
+		}
+	}
+	return index.get(name) ?? [];
+}
+
+/**
+ * @param {AST.Node} node
+ * @param {number} position
+ * @returns {boolean}
+ */
+function contains(node, position) {
+	const { start, end } = /** @type {{ start?: unknown, end?: unknown }} */ (
+		/** @type {unknown} */ (node)
+	);
+	return (
+		typeof start === 'number' && typeof end === 'number' && start <= position && position < end
+	);
 }
 
 /**
@@ -4245,6 +4567,8 @@ function is_owner_source(source) {
  *   analysis: OwnerAnalysis,
  *   references?: Map<string, Binding | null>,
  *   tainted?: Set<Binding>,
+ *   declarations?: Map<string, Array<{ node: AST.Node, binding: Binding }>>,
+ *   enums?: Array<{ start: number, end: number }>,
  * }} OwnerResolver
  */
 

@@ -7952,6 +7952,369 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(code).not.toContain('__TsrxFragmentScope');
 	});
 
+	it("counts only the bindings a fragment branch's component tag may read", () => {
+		const { code } = compile(
+			`function Child() @{
+				<b>{'child'}</b>
+			}
+			function unrelated() {
+				const Child = 'unused';
+				return Child;
+			}
+			export function elsewhere() {
+				let Counter: any = null;
+				Counter = 'unused';
+				return Counter;
+			}
+			const Counter = Child;
+			const Shadowed = 'Registered';
+			let ReadOnly: any = Child;
+			let Reassigned: any = Child;
+			let ByNonNull: any = null;
+			export function swap(list: unknown[]) {
+				Reassigned = 'Registered';
+				ByNonNull! = 'section';
+				const [first = ReadOnly] = list;
+				return first;
+			}
+			export function App(props: { on: boolean; name: string }) @{
+				const Shadowed = Child;
+				<>
+					<div>
+						@if (props.on) {
+							<>
+								<Child />
+								<Counter />
+							</>
+						}
+						{props.name}
+					</div>
+					<p>
+						@if (props.on) {
+							<>
+								<Shadowed />
+								<i />
+							</>
+						}
+						{props.name}
+					</p>
+					<section>
+						@if (props.on) {
+							<>
+								<ReadOnly />
+								<i />
+							</>
+						}
+						{props.name}
+					</section>
+					<nav>
+						@if (props.on) {
+							<>
+								<ByNonNull />
+								<i />
+							</>
+						}
+						{props.name}
+					</nav>
+					<article>
+						@if (props.on) {
+							<>
+								<Reassigned />
+								<i />
+							</>
+						}
+						{props.name}
+					</article>
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// A same-named string, or a same-named binding assigned again, in
+		// another function can't be what the tag reads, and reading a binding
+		// in a destructuring default doesn't assign it.
+		expect(flat(code)).toContain(flat(`<div><__TsrxFragmentScope v-if={props.on}`));
+		expect(flat(code)).toContain(flat(`<section><__TsrxFragmentScope v-if={props.on}`));
+		// One in a scope around the tag still counts, as on main, even where
+		// the component shadows it.
+		expect(flat(code)).toContain(flat(`<p>{props.on ? <><Shadowed /><i /></> : null}`));
+		// A write the analysis doesn't mark as a reassignment (behind `!`, or a
+		// `for … of` head) counts as on main: not at all. Its string may name
+		// an element, which renders in the scope.
+		expect(flat(code)).toContain(flat(`<nav><__TsrxFragmentScope v-if={props.on}`));
+		// The tag's own binding, assigned again, may hold a string.
+		expect(flat(code)).toContain(flat(`<article>{props.on ? <><Reassigned /><i /></> : null}`));
+	});
+
+	it("keeps main's answer for a fragment branch's tag whose bindings aren't all known components", () => {
+		const { code } = compile(
+			`function Registered() @{
+				<b>{'registered'}</b>
+			}
+			function Child() @{
+				<b>{'child'}</b>
+			}
+			function unrelated() {
+				const Child = 'unused';
+				return Child;
+			}
+			namespace N {
+				export const Tag = 'Registered';
+			}
+			namespace N {
+				export function Merged() @{
+					<div>
+						@if (true) {
+							<>
+								<Tag />
+								<i />
+							</>
+						}
+						{''}
+					</div>
+				}
+			}
+			function draw(Tag: any, name: string) {
+				return <p>
+					@if (name) {
+						<>
+							<Tag />
+							<i />
+						</>
+					}
+					{name}
+				</p>;
+			}
+			export function App(props: { name: string; value: string }) @{
+				const Tag = 'Registered';
+				<>
+					{draw(Tag, props.name)}
+					<select>
+						{''}
+						@if (props.name) {
+							<>
+								<option value={props.value}>{'first'}</option>
+								<Child />
+							</>
+						}
+					</select>
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// A namespace's member is seen from the other declarations it merges
+		// with, a parameter may hold a caller's string, and a branch with
+		// options keeps main's lowering (a select a VDOM component owns
+		// doesn't follow options a scope renders): main's check decides, and
+		// each of these has a string of that name in the module.
+		expect(flat(code)).toContain(flat(`<div>{true ? <><Tag /><i /></> : null}`));
+		expect(flat(code)).toContain(flat(`<p>{name ? <><Tag /><i /></> : null}`));
+		expect(flat(code)).toContain(flat(`{props.name ? <><option value={props.value}>`));
+		expect(code).not.toContain('TsrxFragmentScope v-if');
+	});
+
+	it.each([
+		[
+			'a namespace member written through the namespace',
+			`namespace N {
+				export let Tag: any = () => null;
+				export function App() @{
+					<div>@if (true) { <><Tag /><i /></> }{''}</div>
+				}
+			}
+			function choose() {
+				const Tag = 'Registered';
+				N.Tag = Tag;
+			}`,
+		],
+		[
+			"a class's static block",
+			`function getName() {
+				const Tag = 'Registered';
+				return Tag;
+			}
+			const Tag = getName();
+			class Other {
+				static {
+					function Tag() {}
+				}
+			}
+			export function App() @{
+				<div>@if (true) { <><Tag /><i /></> }{''}</div>
+			}`,
+		],
+		[
+			'a module that calls eval',
+			`function Tag() {}
+			function getName() {
+				const Tag = 'Registered';
+				return Tag;
+			}
+			eval('Tag = getName()');
+			export function App() @{
+				<div>@if (true) { <><Tag /><i /></> }{''}</div>
+			}`,
+		],
+		[
+			"a component factory's argument that isn't options or a function",
+			`import { defineComponent } from 'vue';
+			function getName() {
+				const Tag = 'Registered';
+				return Tag;
+			}
+			const Tag = defineComponent(getName() as any);
+			export function App() @{
+				<div>@if (true) { <><Tag /><i /></> }{''}</div>
+			}`,
+		],
+		[
+			"an enum's member",
+			`function Tag() {}
+			function elsewhere() {
+				const Tag = 'Registered';
+				return Tag;
+			}
+			enum E {
+				Tag = 'Registered',
+				View = (function View() @{
+					<div>@if (true) { <><Tag /><i /></> }{''}</div>
+				}) as any,
+			}`,
+		],
+		[
+			'a `var` declared again in one scope',
+			`function elsewhere() {
+				const Tag = 'Registered';
+				return Tag;
+			}
+			function make() {
+				var Tag: any = 'Registered';
+				return function App() @{
+					<div>@if (true) { <><Tag /><i /></> }{''}</div>
+				};
+				var Tag: any = () => null;
+			}
+			export const App = make();`,
+		],
+		[
+			'a parameter a `var` declares again',
+			`function elsewhere() {
+				const Tag = 'Registered';
+				return Tag;
+			}
+			function make(Tag: any) {
+				return function App() @{
+					<div>@if (true) { <><Tag /><i /></> }{''}</div>
+				};
+				var Tag: any = () => null;
+			}
+			export const App = make('Registered');`,
+		],
+		[
+			'an ambient class declaration',
+			`function elsewhere() {
+				const Tag = 'Registered';
+				return Tag;
+			}
+			declare class Tag {}
+			export function App() @{
+				<div>@if (true) { <><Tag /><i /></> }{''}</div>
+			}`,
+		],
+	])("keeps main's answer for a fragment branch's tag beside %s", (_, source) => {
+		const { code } = compile(source, 'App.tsrx');
+
+		// Each has a string of the tag's name in the module, which main's
+		// check counts; what the tag reads isn't known for sure.
+		expect(code).not.toContain('TsrxFragmentScope v-if');
+	});
+
+	it("counts a string in any scope around a fragment branch's component tag, as on main", () => {
+		const { code } = compile(
+			`function Registered() @{
+				<b>{'registered'}</b>
+			}
+			const Tag = 'Registered';
+			const Base = 'Registered';
+			function make(
+				name: string,
+				output = <div>
+					@if (name) {
+						<>
+							<Tag />
+							<i />
+						</>
+					}
+					{name}
+				</div>,
+			) {
+				const Tag = Registered;
+				return output;
+			}
+			function render(Tag: any, name: string) {
+				return <p>
+					@if (name) {
+						<>
+							<Tag />
+							<i />
+						</>
+					}
+					{name}
+				</p>;
+			}
+			function alias(
+				name: string,
+				draw = () => {
+					const Aliased = Base;
+					return <section>
+						@if (name) {
+							<>
+								<Aliased />
+								<i />
+							</>
+						}
+						{name}
+					</section>;
+				},
+			) {
+				const Base = Registered;
+				return draw();
+			}
+			export function App(props: { name: string }) @{
+				<>
+					{make(props.name)}
+					{render(Tag, props.name)}
+					{alias(props.name)}
+					@for (const Tag of [
+						<article>
+							@if (props.name) {
+								<>
+									<Tag />
+									<i />
+								</>
+							}
+							{props.name}
+						</article>,
+					]) {
+						<nav>{Tag}</nav>
+					}
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// A parameter's default can't see what the function's body declares,
+		// a parameter may hold the module's string, and a `@for`'s iterable
+		// reads outside its rows: the analysis's scopes don't tell those
+		// apart, so a string declared in any scope around the tag counts.
+		expect(flat(code)).toContain(flat(`<div>{name ? <><Tag /><i /></> : null}`));
+		expect(flat(code)).toContain(flat(`<p>{name ? <><Tag /><i /></> : null}`));
+		expect(flat(code)).toContain(flat(`<section>{name ? <><Aliased /><i /></> : null}`));
+		expect(flat(code)).toContain(flat(`<article>{props.name ? <><Tag /><i /></> : null}`));
+		expect(code).not.toContain('TsrxFragmentScope v-if');
+	});
+
 	it("keeps main's lowering where scoping a fragment branch would leave another choice a createIf, and scopes a dynamic tag beside a @try as main does", () => {
 		const { code } = compile(
 			`export function App(props: { on: boolean; tag: string; name: string }) @{
