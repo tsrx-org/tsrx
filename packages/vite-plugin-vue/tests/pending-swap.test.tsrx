@@ -8,6 +8,7 @@ import {
 	h,
 	KeepAlive,
 	onBeforeUnmount,
+	onBeforeUpdate,
 	onErrorCaptured,
 	onMounted,
 	onScopeDispose,
@@ -3759,6 +3760,55 @@ describe('tsrx-vue a held @try error, delivered where it went before', () => {
 		expect(handled).toEqual(['A']);
 		expect(seen).toEqual(['A']);
 		expect(thrown).toEqual(['F']);
+		app.unmount();
+	});
+
+	// From a `beforeUpdate` hook, Vue's scheduler handed what the handler threw
+	// to Vue's handling again: it still does.
+	it('hands on what the app handler throws for a held beforeUpdate error', async () => {
+		const bad = ref(false);
+		const count = ref(0);
+		const shown = ref(true);
+		const Root = {
+			setup: () => () =>
+				pending(
+					shown.value
+						? boundary(() => {
+								onBeforeUpdate(() => {
+									if (bad.value) throw new Error('A');
+								});
+								const p = text('p', 'body');
+								vapor.renderEffect(() => {
+									p.textContent = String(count.value);
+								});
+								return p;
+							}, caught('inner'))
+						: null,
+				),
+		};
+		const { app, handled } = mount(Root);
+		app.config.errorHandler = (error) => {
+			handled.push((error as Error).message);
+			if ((error as Error).message === 'A') throw new Error('F');
+		};
+		const thrown: unknown[] = [];
+		const on_uncaught = (error: unknown) => thrown.push(error);
+		process.on('uncaughtException', on_uncaught);
+		const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		try {
+			await flush();
+			bad.value = true;
+			count.value++;
+			await flush();
+			shown.value = false;
+			await flush();
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		} finally {
+			process.off('uncaughtException', on_uncaught);
+			warned.mockRestore();
+		}
+		expect(handled).toEqual(['A', 'F']);
+		expect(thrown).toEqual([]);
 		app.unmount();
 	});
 

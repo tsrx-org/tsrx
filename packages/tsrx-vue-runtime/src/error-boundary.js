@@ -1900,11 +1900,19 @@ function deliver_held(instance, held) {
 			callWithErrorHandling(handler, null, ErrorCodes.APP_ERROR_HANDLER, [error, source, info]);
 		} catch (thrown) {
 			// What the handler threw out of Vue's handling went on from where
-			// the error came: from a watcher's job (Vue's `WatchErrorCodes`, 2
-			// to 4), Vue's scheduler handed it to Vue's handling again; from
-			// anything else, it escaped.
+			// the error came. From a render effect, Vue's scheduler had handled
+			// it, and from an event handler, no job ran: it escaped. From
+			// anything else in a job, such as a watcher or a `beforeUpdate`
+			// hook, the scheduler handed it to Vue's handling again.
 			const type = Number(error_type(info));
-			if (!(type >= 2 && type <= 4)) throw thrown;
+			if (
+				type === ErrorCodes.COMPONENT_UPDATE ||
+				type === ErrorCodes.SCHEDULER ||
+				type === ErrorCodes.NATIVE_EVENT_HANDLER ||
+				type === ErrorCodes.COMPONENT_EVENT_HANDLER
+			) {
+				throw thrown;
+			}
 			handleError(thrown, instance, ErrorCodes.COMPONENT_UPDATE);
 		}
 	} else if (held.throws && /#runtime-/.test(String(info))) {
