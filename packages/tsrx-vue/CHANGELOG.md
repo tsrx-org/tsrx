@@ -1,5 +1,208 @@
 # @tsrx/vue
 
+## 0.7.0
+
+### Minor Changes
+
+- [#1596](https://github.com/tsrx-org/tsrx/pull/1596)
+  [`f2ebda7`](https://github.com/tsrx-org/tsrx/commit/f2ebda7bba853d8a90fb98e70c460255b6016010)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target, an
+  element's `@if` branch that renders several nodes (`<><Counter /><b /></>`),
+  static text (`<>offline</>`), or either of them after setup statements, now
+  renders through `TsrxFragmentScope` when the element has no element child and
+  has an expression child such as `{user.name}`. In such an element, vue-jsx-vapor
+  renders the `@if` and the expression child, with any text or other `@if`s
+  between them, in one `setNodes` call, which evaluates the `@if` as a plain
+  value.
+
+  When every branch of the `@if` renders that way or is one element, the `@if`
+  renders as `v-if` / `v-else-if` / `v-else` elements. The branch then stays
+  mounted while its condition holds, where it used to render again, components and
+  all, whenever anything its condition read changed, even while the condition held
+  ([#1402](https://github.com/tsrx-org/tsrx/issues/1402)). Server-rendered markup
+  now hydrates from each server state and follows, where it used to report
+  `No current hydration node was found` and stop updating. A fragment nested in
+  the branch's fragment (`<><><Counter /><i /></><u /></>`) still reports
+  `Hydration node mismatch` and replaces the server's nodes before it follows. The
+  server markup is the same, except that a branch with setup statements, and a
+  later branch of an `@else if` chain, lose one pair of fragment markers. A
+  dynamic tag branch (`<{tag}>`) with setup statements, right beside an expression
+  child, now scopes too.
+
+  Migration: in a host element with no element child and an expression child that
+  isn't a choice, two kinds of branch with setup statements, which kept the shared
+  lowering until now, run their statements once each time the branch mounts, as
+  [#1547](https://github.com/tsrx-org/tsrx/issues/1547) made them do for a branch
+  whose output is one element: a branch whose output after the statements is a
+  fragment of elements and text, and a dynamic tag branch right beside the
+  expression child. So a value the statements compute keeps the value it had when
+  the branch mounted, where it used to follow what it read. In
+
+  ```tsrx
+  <div>
+    @if (user.online) {
+      const label = 'L:' + user.name;
+      <>
+        <b>{label}</b>
+        <Counter />
+      </>
+    }
+    {user.name}
+  </div>
+  ```
+
+  renaming the user no longer changes `L:Ann` while the branch stays. To follow
+  it, compute it where it's read (`<b>{'L:' + user.name}</b>`) or in a `computed`
+  (`const label = computed(() => 'L:' + user.name);`, then `label.value`).
+  Lifecycle hooks and watchers in those statements now belong to the branch:
+  `onMounted` runs each time it mounts, and `onUnmounted` runs and a `watch` stops
+  when it goes away. The component's own `onBeforeUpdate` and `onUpdated` no
+  longer run for updates inside any branch this change scopes, with or without
+  statements, as for a `TsrxScope` branch; watch the values the branch reads
+  instead. An error thrown in such a branch, in an event handler or an effect
+  there, reaches the `onErrorCaptured` hooks around the component and
+  `app.config.errorHandler` with the scope as the instance it comes from, not the
+  component.
+
+  Not fixed:
+
+  - A branch with an expression child of its own at the top (`<>{user.name}</>`,
+    `<><b /> {count}</>`) keeps the previous lowering, and so does the rest of its
+    `@if`: vue-jsx-vapor renders such a child with `createNodes`, which doesn't
+    take the server's nodes.
+  - An element that would keep another choice beside the converted `@if` (an
+    authored ternary, also behind a type assertion, a dynamic tag `@if` that isn't
+    beside the expression child, an `@if` that a guard below keeps) keeps the
+    previous lowering whole. Such a choice would become a `createIf` whose empty
+    branch throws `insertBefore` on server-off markup and stops the rest of the
+    component hydrating.
+  - Hydration still keeps only the last of the text and expression children beside
+    the converted `@if`. Static text before it is dropped
+    (`Welcome back, {user.name}` hydrates as `Ann`), so is every expression child
+    but the last (`{name}{'/' + name}` hydrates as `/Ann`), and one beside a false
+    `&&` can show twice. That is vue-jsx-vapor's `setNodes`, which does the same
+    on main with no `@if` (`<div>Welcome back, {user.name}</div>`) and in any
+    element with an element child. Before, such an element kept the server's text
+    but stopped updating.
+  - A dynamic tag branch still scopes only right beside an expression child, as
+    before.
+  - Inside a `@try` body, an element of the branch holding a ternary with text
+    branches (`<b>{ok ? 'yes' : 'no'}</b>`) shows the `@catch` content inside that
+    element after hydration, with a `Hydration node mismatch` warning, where it
+    used to show the right text but stop updating. vue-jsx-vapor does the same for
+    such an element with no `@if`.
+
+  These keep the previous lowering, since in a scope they would resolve against
+  the scope instead of the component rendering them: a branch holding a `<slot>`,
+  a `ref` that may be a string, a callback `ref` that may read the refs object (a
+  second or rest parameter, `arguments`), a custom directive, a component tag that
+  may hold a string (a literal, a template, a concatenation, `String()`, a choice,
+  another name for one, or a binding assigned again, matched by name anywhere in
+  the module), or a call to `inject` or `provide` (also imported under another
+  name, or as `Vue.inject`); and every such branch in a module that names
+  `onErrorCaptured` or `errorCaptured`, whose hook would see the branch's errors
+  as a child's. A branch holding a `<component is>` keeps the previous lowering
+  too, so it still renders again on each change; vue-jsx-vapor currently renders
+  that tag as a plain `<component>` element either way. So do a branch outside a
+  host element, and one in an element with an element child (an element, a `@try`,
+  an `@if` that already renders as `v-if` elements) or with no expression child
+  other than choices, where the `@if` is a `createIf` of its own. Not caught, as
+  in a `TsrxScope` branch: a `const` alias of `inject`, a function of your own
+  that calls it, an `onErrorCaptured` re-exported under another name, a component
+  tag that is a destructured or member value holding a string, or a plain
+  parameter holding one, a binding assigned a string through `Tag! = …` or
+  `for (Tag of …)`, and a function of the module named `ref`.
+
+### Patch Changes
+
+- [#1598](https://github.com/tsrx-org/tsrx/pull/1598)
+  [`fa6e496`](https://github.com/tsrx-org/tsrx/commit/fa6e496dab93ede54c58c8bd603122dabb69527d)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target, a
+  dynamic tag (`<{tag}>`) whose value is a string naming an HTML element now
+  renders on the client what the server and a production build render, when the
+  component rendering it is named after that element. vue-jsx-vapor resolves a
+  string tag against the component that renders it, by that component's own name
+  first, so in development `function Button() @{ <{tag}> }` with `tag` `'button'`
+  (or `Section` with `<{'section'}>`, or a component that renders such a tag in
+  its slot content) rendered the component instead: without end, or one nested
+  level for slot content and for a component whose own recursion stops. A minified
+  build has no component names, so there the string already rendered the element.
+  A `ref` on the tag now receives the element in development too.
+
+  The compiler wraps a dynamic tag's value in `element_tag` from the new
+  `@tsrx/vue-runtime/element-tag` module (also `@tsrx/vue/element-tag`). When the
+  string matches the rendering component's own name, it resolves as Vue does for a
+  component without a name: a component registered under that name (the
+  component's own `components`, then the app's) renders that registration;
+  otherwise the string comes back in upper case, which Vue doesn't resolve and an
+  HTML document treats as the same element. Everything else is unchanged: a
+  component value, a string that resolves to a component by registration alone, a
+  string that isn't an HTML element name (`'tree-item'` in `TreeItem`, SVG names),
+  and the server markup.
+
+  Not fixed: a component whose own name is the upper-case name too (`A` with
+  `'a'`, `H1` with `'h1'`), and a custom-element wrapper named after its element
+  (`MyWidget` rendering `<{'my-widget'}>`), still render themselves in
+  development, as before.
+
+  `@tsrx/core`: a platform `dynamicFactory` with `renderBlock: true` can now also
+  take `name`, `source` and `local`; the alias is then
+  `const TsrxDynamic_N = <local>(expr);`.
+
+- [#1595](https://github.com/tsrx-org/tsrx/pull/1595)
+  [`53af001`](https://github.com/tsrx-org/tsrx/commit/53af001415b99dda8aa88561932ed721b72912ea)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target, an
+  `@if` or `@switch` branch that renders through `TsrxScope` (a branch with setup
+  statements) now applies a custom directive its component registered itself, such
+  as `v-paint` with `Object.assign(App, { directives: { paint } })`. vue-jsx-vapor
+  resolves a directive against the instance current where the JSX holding it
+  starts, which in such a branch was the scope: it warned
+  `Failed to resolve directive: paint` and the directive did nothing, on the
+  client and as the branch hydrated.
+
+  The compiler now keeps the instance current where the JSX around the branch
+  starts (`scope_owner`, new in `@tsrx/vue-runtime/scope`), and the branch
+  resolves the directive with it where and when the JSX that uses it renders
+  (`owner_directive`), as the binding vue-jsx-vapor applies in place of resolving
+  it (`vPaint`). So the branch resolves it as the same JSX does without the scope:
+  in inline slot content, the author's directive rather than the slot component's;
+  in a render prop, the calling component's; and also inside a `@try` body or a
+  loop's row.
+
+  A directive keeps resolving in the branch, as before, when the module already
+  has a binding of that name (`vPaint`), when another directive name in the branch
+  maps to the same binding (`v-foo-bar` beside `v-fooBar`), when vue-jsx-vapor
+  applies the name itself (`v-PAINT`, a capital second letter), or when the
+  binding would reach JSX that renders apart: a component or helper declared in
+  the branch, a render prop another component calls, a class member, a parameter's
+  default, or JSX in an expression in a component's children
+  (`<Caller>{<b v-paint />}</Caller>`), which renders in that component's slot.
+
+- [#1594](https://github.com/tsrx-org/tsrx/pull/1594)
+  [`2af2abf`](https://github.com/tsrx-org/tsrx/commit/2af2abf4fe279c874ac5c361f9f7e8682502c93f)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target,
+  `TsrxScope`, `TsrxFragmentScope` and `scope_content` now live in a module of
+  their own, `@tsrx/vue-runtime/scope` (re-exported as `@tsrx/vue/scope`), and
+  compiled output imports them from there. In the boundary runtime, which reads
+  Vue's whole namespace, they pulled that runtime and all of Vue into every app
+  with an `@if` or `@switch` branch that has setup statements, or an `@if` branch
+  that is a dynamic tag beside an expression child. Such an app with no `@try` now
+  builds about 52 KB gzip smaller (a minimal one goes from 103.6 KB to 52 KB). An
+  app with a `@try` and no such branch now leaves the scopes out.
+
+  `@tsrx/vue/error-boundary` and `@tsrx/vue-runtime/error-boundary` still export
+  all three. With `runtimeImports: 'direct'`, compiled output now needs a
+  `@tsrx/vue-runtime` that has the `scope` subpath, this release or later, so a
+  library that compiles in that mode should raise its `@tsrx/vue-runtime` lower
+  bound to this release.
+
+- Updated dependencies
+  [[`fa6e496`](https://github.com/tsrx-org/tsrx/commit/fa6e496dab93ede54c58c8bd603122dabb69527d),
+  [`53af001`](https://github.com/tsrx-org/tsrx/commit/53af001415b99dda8aa88561932ed721b72912ea),
+  [`2af2abf`](https://github.com/tsrx-org/tsrx/commit/2af2abf4fe279c874ac5c361f9f7e8682502c93f)]:
+  - @tsrx/core@0.13.1
+  - @tsrx/vue-runtime@0.3.3
+
 ## 0.6.2
 
 ### Patch Changes

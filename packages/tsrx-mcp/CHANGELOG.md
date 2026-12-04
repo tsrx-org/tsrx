@@ -1,5 +1,14 @@
 # @tsrx/mcp
 
+## 0.1.44
+
+### Patch Changes
+
+- Updated dependencies
+  [[`fa6e496`](https://github.com/tsrx-org/tsrx/commit/fa6e496dab93ede54c58c8bd603122dabb69527d)]:
+  - @tsrx/core@0.13.1
+  - @tsrx/prettier-plugin@0.7.24
+
 ## 0.1.43
 
 ### Patch Changes

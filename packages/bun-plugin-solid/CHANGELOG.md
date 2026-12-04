@@ -1,5 +1,14 @@
 # @tsrx/bun-plugin-solid
 
+## 0.0.101
+
+### Patch Changes
+
+- Updated dependencies
+  [[`fa6e496`](https://github.com/tsrx-org/tsrx/commit/fa6e496dab93ede54c58c8bd603122dabb69527d)]:
+  - @tsrx/core@0.13.1
+  - @tsrx/solid@0.4.19
+
 ## 0.0.100
 
 ### Patch Changes
