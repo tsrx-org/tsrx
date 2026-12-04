@@ -4195,8 +4195,9 @@ function makes_component(call) {
 
 /**
  * Whether a reference is a declaration of its name: a `var` declared again
- * in one scope, which the analysis records as one binding, the last, so
- * its initializer, which may never run, isn't the only value.
+ * in one scope, or a parameter a `var` declares again, which the analysis
+ * records as one binding, the last, so its initializer, which may never
+ * run, isn't the only value.
  *
  * @param {{ node: AST.Identifier, path: AST.Node[] }} reference
  * @returns {boolean}
@@ -4211,9 +4212,25 @@ function declares({ node, path }) {
 			parent.type === 'FunctionDeclaration' ||
 			parent.type === 'ClassDeclaration'
 		) {
-			return parent.id === child;
+			if (parent.id === child) return true;
 		}
 		if (
+			(parent.type === 'FunctionDeclaration' ||
+				parent.type === 'FunctionExpression' ||
+				parent.type === 'ArrowFunctionExpression') &&
+			/** @type {AST.Node[]} */ (parent.params).includes(child)
+		) {
+			return true;
+		}
+		if (
+			parent.type === 'VariableDeclarator' ||
+			parent.type === 'FunctionDeclaration' ||
+			parent.type === 'ClassDeclaration'
+		) {
+			return false;
+		}
+		if (
+			parent.type !== 'TSParameterProperty' &&
 			parent.type !== 'ArrayPattern' &&
 			parent.type !== 'ObjectPattern' &&
 			parent.type !== 'RestElement' &&

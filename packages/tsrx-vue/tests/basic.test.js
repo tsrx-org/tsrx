@@ -8198,6 +8198,20 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 			export const App = make();`,
 		],
 		[
+			'a parameter a `var` declares again',
+			`function elsewhere() {
+				const Tag = 'Registered';
+				return Tag;
+			}
+			function make(Tag: any) {
+				return function App() @{
+					<div>@if (true) { <><Tag /><i /></> }{''}</div>
+				};
+				var Tag: any = () => null;
+			}
+			export const App = make('Registered');`,
+		],
+		[
 			'an ambient class declaration',
 			`function elsewhere() {
 				const Tag = 'Registered';
