@@ -3,12 +3,14 @@
 /** @import { VaporRuntime } from '../types/vapor-runtime' */
 
 import * as Vue from 'vue';
-import { ErrorCodes, getCurrentInstance, handleError, resolveDirective } from 'vue';
+import { createVNode, ErrorCodes, getCurrentInstance, handleError, resolveDirective } from 'vue';
 import { define_vapor_flag, own_instance, renders_on_server } from './vapor-component.js';
 
 // Apart from the boundary runtime (`error-boundary.js`), which reads Vue's
 // whole namespace: an app that renders a scope and no `@try` doesn't bundle
 // that. `error-boundary.js` re-exports these, so imports from there still work.
+
+/** @typedef {{ parent: { provides: object } | null, provides: object }} ProvidingInstance */
 
 /**
  * Renders what `__content` returns, as its setup. Used by the `@tsrx/vue`
@@ -89,8 +91,11 @@ function create_fragment_scope() {
  * Vue renders the scope as a functional component after the content around
  * it has returned, outside any setup, so this runs `content` right away, as
  * the branch's IIFE ran before `TsrxScope`: its statements run in the setup
- * of the component that renders the branch, where `provide` and
- * `onServerPrefetch` work, and a throw reaches the `@catch` around it.
+ * of the component that renders the branch, where `onServerPrefetch` works,
+ * and a throw reaches the `@catch` around it. `provide` and `inject` there
+ * act as in the scope's own setup on the client: the branch's statements see
+ * what that component provides, and what they provide reaches the branch's
+ * output only, not the component's other children.
  * Elsewhere it returns `content`, for `TsrxScope` to run as its setup.
  *
  * @param {() => unknown} content
@@ -98,8 +103,78 @@ function create_fragment_scope() {
  */
 export function scope_content(content) {
 	if (!renders_on_server()) return content;
-	const rendered = content();
-	return () => rendered;
+	const instance = /** @type {ProvidingInstance | null} */ (
+		/** @type {unknown} */ (getCurrentInstance())
+	);
+	if (!instance) {
+		const rendered = content();
+		return () => rendered;
+	}
+	// As the scope's own setup on the client, a child of this component's:
+	// `inject` reads what this component provides, and `provide` writes to a
+	// copy of that, which only the branch's output gets, never this
+	// component's other children. Vue's `inject` reads what the parent
+	// provides, and `provide` writes to the component's own provides once they
+	// differ from the parent's. For the statements' run, the parent shows this
+	// component's provides, and the component holds a copy of them. What
+	// Vue runs for the component while they run, such as an error hook of a
+	// parent that a throw from a watcher calls, provides to the branch too,
+	// as it does from the scope's setup on the client. The server creates the
+	// components of what this returns later. At the root, `inject` reads the
+	// app's provides, which other code can write to, so they stay as they are.
+	const { parent, provides } = instance;
+	const outer = parent?.provides;
+	if (parent) parent.provides = provides;
+	const own = Object.create(provides);
+	instance.provides = own;
+	/** @type {unknown} */
+	let rendered;
+	try {
+		rendered = content();
+	} finally {
+		instance.provides = provides;
+		if (parent) parent.provides = /** @type {object} */ (outer);
+	}
+	if (Reflect.ownKeys(own).length === 0) return () => rendered;
+	// What the statements provided reaches the branch's output through a
+	// component of its own around it.
+	const vnode = createVNode(ScopeProvides, { __provided: own, __rendered: rendered });
+	return () => vnode;
+}
+
+/**
+ * On the server, gives what a branch's statements provided
+ * (`scope_content`) to the branch's output, `__rendered`, which it renders as
+ * is. It reads the provides it inherits as it sets up, after its component
+ * has set up and prefetched, so what that component provides then reaches
+ * the branch's output too. Made by a pure call, as a VDOM component only the
+ * server renders.
+ */
+const ScopeProvides = /* @__PURE__ */ create_scope_provides();
+
+/**
+ * @returns {import('vue').Component}
+ */
+function create_scope_provides() {
+	return {
+		name: 'TsrxScopeProvides',
+		// Not `provided` / `rendered`: `TsrxScope` passes it the attributes that
+		// fall through to the branch, which can have one of those names.
+		props: ['__provided', '__rendered'],
+		/** @param {Record<string, any>} props */
+		setup(props) {
+			const instance = /** @type {ProvidingInstance} */ (
+				/** @type {unknown} */ (getCurrentInstance())
+			);
+			const provides = /** @type {Record<PropertyKey, unknown>} */ (
+				Object.create(instance.provides)
+			);
+			const provided = /** @type {Record<PropertyKey, unknown>} */ (props.__provided);
+			for (const key of Reflect.ownKeys(provided)) provides[key] = provided[key];
+			instance.provides = provides;
+			return () => props.__rendered;
+		},
+	};
 }
 
 /**

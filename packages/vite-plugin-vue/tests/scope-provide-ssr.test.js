@@ -1,0 +1,263 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'vite';
+import { createSSRApp } from 'vue';
+import { renderToString } from 'vue/server-renderer';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { tsrxVue } from '../src/index.js';
+
+// On the client, an `@if` branch or a `@switch` case with setup statements
+// runs them as the setup of its own `TsrxScope`, a child of the component
+// that renders it: what they `provide` reaches the branch's output only, and
+// what they `inject` includes what that component provides. The server runs
+// them right away in that component's setup (`scope_content`); each render
+// here is what a client-only mount of the same component renders.
+const FIXTURES = {
+	'provide.tsrx': `import { inject, onServerPrefetch, provide } from 'vue';
+function Reader(props: { tag: string }) @{
+	const value = inject('key', 'none');
+	<i>{props.tag + ':' + value}</i>
+}
+export function Around() @{
+	<div>
+		<Reader tag="before" />
+		@if (true) {
+			provide('key', 'branch');
+			<section>
+				<Reader tag="in" />
+			</section>
+		}
+		<Reader tag="after" />
+	</div>
+}
+export function Over() @{
+	provide('key', 'own');
+	<div>
+		@if (true) {
+			provide('key', 'branch');
+			<section>
+				<Reader tag="in" />
+			</section>
+		}
+		<Reader tag="after" />
+	</div>
+}
+export function Nested() @{
+	<div>
+		@if (true) {
+			provide('key', 'one');
+			<section>
+				@if (true) {
+					provide('key', 'two');
+					<p>
+						<Reader tag="deep" />
+					</p>
+				}
+				<Reader tag="mid" />
+			</section>
+		}
+		<Reader tag="after" />
+	</div>
+}
+export function Siblings() @{
+	<div>
+		@if (true) {
+			provide('key', 'first');
+			<section>
+				<Reader tag="a" />
+			</section>
+		}
+		@if (true) {
+			const tag = 'b';
+			<section>
+				<Reader tag={tag} />
+			</section>
+		}
+	</div>
+}
+export function Case(props: { mode: string }) @{
+	<div>
+		@switch (props.mode) {
+			@case 'a': {
+				provide('key', 'case');
+				<section>
+					<Reader tag="case" />
+				</section>
+			}
+			@default: {
+				<b>{'d'}</b>
+			}
+		}
+		<Reader tag="after" />
+	</div>
+}
+function Injects() @{
+	provide('key', 'own');
+	<div>
+		@if (true) {
+			const value = inject('key', 'none');
+			<p>{'inject:' + value}</p>
+		}
+	</div>
+}
+// At the root, \`inject\` reads the app's provides: see scope_content.
+export function InjectsHost() @{
+	<Injects />
+}
+function Fetches() @{
+	onServerPrefetch(() => {
+		provide('data', 'fetched');
+	});
+	<div>
+		@if (true) {
+			provide('key', 'branch');
+			<section>
+				<Reader tag="in" />
+				<DataReader />
+			</section>
+		}
+		<DataReader />
+	</div>
+}
+function DataReader() @{
+	const value = inject('data', 'none');
+	<b>{'data:' + value}</b>
+}
+export function FetchesHost() @{
+	<Fetches />
+}
+function provide_and_pick() {
+	provide('key', 'picked');
+	return 1;
+}
+// The element's \`v-if\` and the \`@switch\` in it make the component's whole
+// output one \`TsrxScope\`.
+function RootBranch() @{
+	<div v-if={true} class="root">
+		@switch (provide_and_pick()) {
+			@case 1: {
+				<Reader tag="root" />
+			}
+		}
+	</div>
+}
+export function Attrs() @{
+	<div>
+		<RootBranch rendered="user" provided="user" title="t" />
+	</div>
+}
+export function Warns() @{
+	<div>
+		@if (true) {
+			const value = inject('missing');
+			<p>{'warn:' + String(value)}</p>
+		}
+	</div>
+}`,
+};
+
+/** @type {string} */
+let dir;
+/** @type {import('vite').ViteDevServer} */
+let server;
+
+beforeAll(async () => {
+	dir = mkdtempSync(join(dirname(fileURLToPath(import.meta.url)), '.tmp-scope-provide-ssr-'));
+	for (const [file, source] of Object.entries(FIXTURES)) writeFileSync(join(dir, file), source);
+	server = await createServer({
+		root: dir,
+		configFile: false,
+		cacheDir: join(dir, '.vite'),
+		logLevel: 'silent',
+		plugins: [tsrxVue()],
+		optimizeDeps: { noDiscovery: true, include: [] },
+		server: { middlewareMode: true, hmr: false, watch: null },
+	});
+});
+
+afterAll(async () => {
+	await server?.close();
+	rmSync(dir, { recursive: true, force: true });
+});
+
+/**
+ * @param {string} name
+ * @param {Record<string, unknown>} [props]
+ * @param {string[]} [expected_warnings]
+ */
+async function render(name, props, expected_warnings = []) {
+	const module = await server.ssrLoadModule('/provide.tsrx');
+	const app = createSSRApp(module[name], props);
+	/** @type {string[]} */
+	const warnings = [];
+	app.config.warnHandler = (message) => {
+		warnings.push(message);
+	};
+	/** @type {unknown[]} */
+	const errors = [];
+	app.config.errorHandler = (error) => {
+		errors.push(error);
+	};
+	const html = await renderToString(app);
+	expect(warnings).toEqual(expected_warnings);
+	expect(errors).toEqual([]);
+	return html.replace(/<!--.*?-->/g, '');
+}
+
+describe("[vue] provide and inject in a branch's statements on the server", () => {
+	it("reach the branch's output, not the component's other children", async () => {
+		expect(await render('Around')).toBe(
+			'<div><i>before:none</i><section><i>in:branch</i></section><i>after:none</i></div>',
+		);
+	});
+
+	it('leave what the component itself provides to its other children', async () => {
+		expect(await render('Over')).toBe(
+			'<div><section><i>in:branch</i></section><i>after:own</i></div>',
+		);
+	});
+
+	it("stay in a nested branch's output", async () => {
+		expect(await render('Nested')).toBe(
+			'<div><section><p><i>deep:two</i></p><i>mid:one</i></section><i>after:none</i></div>',
+		);
+	});
+
+	it("don't reach a sibling branch", async () => {
+		expect(await render('Siblings')).toBe(
+			'<div><section><i>a:first</i></section><section><i>b:none</i></section></div>',
+		);
+	});
+
+	it("reach a @switch case's output only", async () => {
+		expect(await render('Case', { mode: 'a' })).toBe(
+			'<div><section><i>case:case</i></section><i>after:none</i></div>',
+		);
+	});
+
+	it('inject what the component provides', async () => {
+		expect(await render('InjectsHost')).toBe('<div><p>inject:own</p></div>');
+	});
+
+	// Vue gives what a component provides in `onServerPrefetch` to its
+	// children, which it creates after that.
+	it("let the branch's output inject what its component provides as it prefetches", async () => {
+		expect(await render('FetchesHost')).toBe(
+			'<div><section><i>in:branch</i><b>data:fetched</b></section><b>data:fetched</b></div>',
+		);
+	});
+
+	it("leave the attributes that fall through to a branch that is a component's whole output", async () => {
+		expect(await render('Attrs')).toBe(
+			'<div><div class="root" rendered="user" provided="user" title="t"><i>root:picked</i></div></div>',
+		);
+	});
+
+	// Vue's warning walks the parents for its component trace.
+	it('warn from the root component as before', async () => {
+		expect(await render('Warns', undefined, ['injection "missing" not found.'])).toBe(
+			'<div><p>warn:undefined</p></div>',
+		);
+	});
+});
