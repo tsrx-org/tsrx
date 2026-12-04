@@ -1662,6 +1662,18 @@ function applies(state, held) {
 }
 
 /**
+ * Whether the boundary with `state` has its nodes in a document: not in the
+ * hidden container of a pending `Suspense`, or in a `KeepAlive`'s storage,
+ * where Vue moves a component before the effects that mark it deactivated.
+ *
+ * @param {BoundaryState} state
+ * @returns {boolean}
+ */
+function on_page(state) {
+	return !!first_node(/** @type {VaporBlock | undefined} */ (state.rendered))?.isConnected;
+}
+
+/**
  * Whether `instance` or a component around it is deactivated: a `KeepAlive`
  * has put it away.
  *
@@ -1697,14 +1709,18 @@ function deactivated(instance) {
  * held before a reset no longer applies: one after it takes its place.
  *
  * A `Suspense` runs its `effects` as it resolves, or moves them to a pending
- * `Suspense` around it; it drops them when a new round replaces the branch
- * it waits for, so the boundary also checks every `ROUND_RECHECK_MS`, as a
- * waiting swap does, and as it goes or resets (`wake`). The check after the
- * `effects` waits for the flush to end, so it sees what the rest of them
- * did, such as a `KeepAlive` inside the `Suspense` putting the boundary away
- * or a mounted hook removing it. One check waits per boundary; it ends,
- * removing what it added to the `effects`, once it has shown the error or
- * there is none to show.
+ * `Suspense` around it, or runs them once an `out-in` transition has ended;
+ * it drops them when a new round replaces the branch it waits for, or goes
+ * back to the branch it was showing, so the boundary also checks every
+ * `ROUND_RECHECK_MS`, as a waiting swap does, and as it goes or resets
+ * (`wake`). The check after the `effects` waits for the flush to end, so it
+ * sees what the rest of them did, such as a `KeepAlive` inside the
+ * `Suspense` putting the boundary away or a mounted hook removing it. One
+ * that polls shows the error only on the page: a `Suspense` that settled
+ * while its effects wait has its branch elsewhere still, and the check then
+ * waits for them. One check waits per boundary; it ends, removing what it
+ * added to the `effects`, once it has shown the error or there is none to
+ * show.
  *
  * @param {ComponentInternalInstance} instance
  * @param {BoundaryState} state
@@ -1728,10 +1744,16 @@ function hold_until_settled(instance, state, suspense, error, source, info, capt
 		const shown = state.held;
 		const current = !!shown && !shown.taken && applies(state, shown) && !is_gone(instance, state);
 		const away = deactivated(instance);
-		if (current && suspense.pendingBranch && !suspense.isUnmounted && !away) {
+		const waiting = !!suspense.pendingBranch && !suspense.isUnmounted;
+		if (current && !away && waiting) {
 			if (poll) setTimeout(() => check(true), ROUND_RECHECK_MS);
 			return;
 		}
+		// Settled, but not on the page yet: a pending `Suspense` around it, or
+		// an `out-in` transition, holds back the `Suspense`'s effects, and
+		// with them `settled` and a `KeepAlive`'s deactivation. The check
+		// waits for them, or for `wake`, and stops polling.
+		if (current && !away && poll && !on_page(state)) return;
 		done = true;
 		state.held = null;
 		state.wake = null;
@@ -1745,7 +1767,7 @@ function hold_until_settled(instance, state, suspense, error, source, info, capt
 		}
 		// Once its `Suspense` has settled; one that went away while the
 		// boundary stays, as in a `KeepAlive`, left it nowhere to show it.
-		if (current && !suspense.pendingBranch && !suspense.isUnmounted && !away) {
+		if (current && !away && !waiting && !suspense.isUnmounted) {
 			capture(
 				/** @type {HeldError} */ (shown).error,
 				instance,

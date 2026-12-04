@@ -10,6 +10,7 @@ import {
 	onMounted,
 	ref,
 	Suspense,
+	Transition,
 	vaporInteropPlugin,
 	watch,
 } from 'vue';
@@ -480,8 +481,8 @@ describe('tsrx-vue a @try that holds its own error while its Suspense is pending
 		});
 	}
 
-	// Without `took`, it showed its @catch inside the pending outer Suspense
-	// once its own settled, before the @try around it swapped it out.
+	// It doesn't show its @catch inside the pending Suspense around its own
+	// once that settles, before the @try around it swaps it out.
 	it('leaves its error to the @try around it whose swap waits for the Suspense around that', async () => {
 		const bad = ref(false);
 		let finish_y: (value: unknown) => void = () => {};
@@ -538,6 +539,91 @@ describe('tsrx-vue a @try that holds its own error while its Suspense is pending
 		expect(handled).toEqual([]);
 		app.unmount();
 	});
+
+	// The Suspense settles while a pending Suspense around it, or an out-in
+	// transition, holds back its effects: its branch, and a KeepAlive's
+	// deactivation, wait with them.
+	for (const [mode, away] of [
+		['nested', true],
+		['nested', false],
+		['transition', true],
+	] as const) {
+		it(`waits for the effects a ${mode === 'nested' ? 'pending Suspense around it' : 'transition'} holds back, then shows ${away ? 'nothing on a page put away' : 'its error'}`, async () => {
+			const bad = ref(false);
+			const page = ref(true);
+			let finish_y: () => void = () => {};
+			let leave: (() => void) | null = null;
+			const Y = defineComponent({
+				async setup() {
+					await new Promise<void>((resolve) => (finish_y = resolve));
+					return () => h('u', 'y');
+				},
+			});
+			const Page = defineComponent({
+				setup: () => () =>
+					boundary(() => {
+						throws(bad, 'A');
+						return text('p', 'body');
+					}, caught('inner')),
+			});
+			const Other = { render: () => h('p', 'other') };
+			const Host = {
+				setup: () => () => h(KeepAlive, null, { default: () => (page.value ? h(Page) : h(Other)) }),
+			};
+			const inner = () =>
+				h(Suspense, null, {
+					default: () => h('section', [h(Load), h(Host)]),
+					fallback: () => h('i', 'wait'),
+				});
+			const Root =
+				mode === 'nested'
+					? {
+							setup: () => () =>
+								h(Suspense, null, {
+									default: () => h('main', [h(Y), h({ setup: () => inner })]),
+									fallback: () => h('i', 'outer wait'),
+								}),
+						}
+					: {
+							setup: () => () =>
+								h(
+									Transition,
+									{
+										mode: 'out-in',
+										css: false,
+										onLeave: (_el: unknown, done: () => void) => {
+											leave = done;
+										},
+									},
+									{ default: inner },
+								),
+						};
+			const { app, handled } = mount(Root);
+			await flush();
+			bad.value = true;
+			await flush();
+			if (away) {
+				page.value = false;
+				await flush();
+			}
+			finish();
+			await wait(120);
+			expect(catches).toEqual([]);
+			if (mode === 'nested') finish_y();
+			else (leave as (() => void) | null)?.();
+			await wait(70);
+			const end = mode === 'nested' ? ['<main><u>y</u>', '</main>'] : ['', ''];
+			expect(html()).toBe(
+				`${end[0]}<section><u>ready</u>${away ? '<p>other</p>' : '<b>inner A</b>'}</section>${end[1]}`,
+			);
+			expect(catches).toEqual(away ? [] : ['inner A']);
+			page.value = true;
+			await wait(70);
+			expect(catches).toEqual(away ? [] : ['inner A']);
+			expect(handled).toEqual(['A']);
+			app.unmount();
+		});
+	}
 
 	// The reset's render hasn't run yet: the old body's watcher still throws.
 	it('shows an error that comes right after a reset, in place of the one held before it', async () => {

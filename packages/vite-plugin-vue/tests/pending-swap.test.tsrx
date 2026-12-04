@@ -2319,8 +2319,9 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 	});
 
 	// Vue moves the effects of a suspensible Suspense that resolves into the
-	// pending one around it.
-	it('lets go of its check in the pending Suspense around the one that resolved', async () => {
+	// pending one around it. The check waits there, as the @try's nodes are
+	// still in that one's hidden branch, until the @try goes.
+	it('lets go of its check in the pending Suspense around the one that resolved, as it goes', async () => {
 		held_broken.value = false;
 		nested_inner.value = true;
 		const handled: string[] = [];
@@ -2337,7 +2338,7 @@ describe('tsrx-vue a @try whose own inline code throws while an outer @pending w
 		await new Promise((resolve) => setTimeout(resolve, 70));
 		await flush();
 		const effects = nested_outer!.suspense!.effects;
-		expect(effects.some((effect) => effect.name === 'settled')).toBe(false);
+		expect(effects.some((effect) => effect.name === 'settled')).toBe(true);
 		nested_inner.value = false;
 		await flush();
 		expect(nested_outer!.suspense!.effects.some((effect) => effect.name === 'settled')).toBe(false);
