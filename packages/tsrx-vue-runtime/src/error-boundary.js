@@ -1695,6 +1695,22 @@ function placement(instance, state) {
 }
 
 /**
+ * Whether `instance` or a component around it is deactivated: a `KeepAlive`
+ * has put it away.
+ *
+ * @param {ComponentInternalInstance} instance
+ * @returns {boolean}
+ */
+function deactivated(instance) {
+	/** @type {(InstanceLink & { isDeactivated?: boolean }) | null | undefined} */
+	let current = /** @type {InstanceLink} */ (/** @type {unknown} */ (instance));
+	for (; current; current = current.parent) {
+		if (current.isDeactivated) return true;
+	}
+	return false;
+}
+
+/**
  * Has the boundary `instance` show `error`, which its own inline code threw
  * while `suspense` waits, once the `Suspense` stops waiting, as it resolves
  * or goes back to the branch it shows. The error goes on as before, to the
@@ -1748,12 +1764,13 @@ function hold_until_settled(instance, state, suspense, error, source, info, capt
 		const shown = state.held;
 		const current = !!shown && !shown.taken && applies(state, shown) && !is_gone(instance, state);
 		const waiting = !!suspense.pendingBranch && !suspense.isUnmounted;
-		const where = current ? placement(instance, state) : 'away';
+		const where = current ? placement(instance, state) : 'elsewhere';
+		const away = where === 'away' || deactivated(instance);
 		// Settled, but not on the page yet: a pending `Suspense` around it, or
 		// an `out-in` transition, holds back the `Suspense`'s effects, and with
 		// them `settled` and a `KeepAlive`'s deactivation; or the app's
 		// container isn't in a document.
-		if (current && where !== 'away' && (waiting || where === 'elsewhere')) {
+		if (current && !away && (waiting || where === 'elsewhere')) {
 			if (poll) setTimeout(() => check(true), ROUND_RECHECK_MS);
 			return;
 		}
@@ -1768,9 +1785,10 @@ function hold_until_settled(instance, state, suspense, error, source, info, capt
 			const index = around.effects?.indexOf(settled) ?? -1;
 			if (index !== -1) around.effects?.splice(index, 1);
 		}
-		// Once its `Suspense` has settled; one that went away while the
-		// boundary stays, as in a `KeepAlive`, left it nowhere to show it.
-		if (current && where === 'page' && !waiting && !suspense.isUnmounted) {
+		// Once its `Suspense` has settled, on the page (`placement`); one that
+		// went away while the boundary stays, as in a `KeepAlive`, left it
+		// nowhere to show it.
+		if (current && !away && !waiting && !suspense.isUnmounted) {
 			capture(
 				/** @type {HeldError} */ (shown).error,
 				instance,

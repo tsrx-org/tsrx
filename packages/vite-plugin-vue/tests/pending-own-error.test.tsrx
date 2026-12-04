@@ -679,6 +679,11 @@ describe('tsrx-vue a @try that holds its own error while its Suspense is pending
 			await wait(120);
 			expect(target.innerHTML.replace(/<!--[^]*?-->/g, '')).toBe('<p>body</p>');
 			expect(catches).toEqual([]);
+			// It dropped it then: the page that comes back shows its body.
+			page.value = true;
+			await wait(120);
+			expect(target.innerHTML.replace(/<!--[^]*?-->/g, '')).toBe('<p>body</p>');
+			expect(catches).toEqual([]);
 			expect(handled).toEqual(['E']);
 		} finally {
 			app.unmount();
@@ -802,6 +807,72 @@ describe('tsrx-vue a @try that holds its own error while its Suspense is pending
 		await wait(120);
 		expect(html()).toBe('<main><u>y</u><section><u>ready</u><b>inner E</b></section></main>');
 		expect(catches).toEqual(['inner E']);
+		expect(handled).toEqual(['E']);
+		app.unmount();
+	});
+
+	// The KeepAlive's leave transition keeps the page in the document after
+	// Vue has marked it deactivated.
+	it('shows nothing on a page a KeepAlive put away while its leave transition holds it in the document', async () => {
+		const bad = ref(false);
+		const page = ref(true);
+		const key = ref('old');
+		const leaves: Array<() => void> = [];
+		const New = defineComponent({
+			async setup() {
+				await new Promise(() => {});
+				return () => h('u', 'new');
+			},
+		});
+		const Old = {
+			render: () =>
+				boundary(() => {
+					throws(bad, 'E');
+					return text('p', 'body');
+				}, caught('inner')),
+		};
+		const Page = defineComponent({
+			setup: () => () =>
+				h('article', [
+					h(
+						Suspense,
+						{ timeout: -1 },
+						{
+							default: () =>
+								key.value === 'old' ? h(Old, { key: 'old' }) : h(New, { key: 'new' }),
+							fallback: () => h('i', 'wait'),
+						},
+					),
+				]),
+		});
+		const Other = { render: () => h('u', 'other') };
+		const Root = {
+			render: () =>
+				h(
+					Transition,
+					{ css: false, onLeave: (_el: unknown, done: () => void) => leaves.push(done) },
+					{
+						default: () => h(KeepAlive, null, { default: () => (page.value ? h(Page) : h(Other)) }),
+					},
+				),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		key.value = 'new';
+		await flush();
+		bad.value = true;
+		await flush();
+		page.value = false;
+		await flush();
+		key.value = 'old';
+		await wait(120);
+		expect(catches).toEqual([]);
+		for (const done of leaves) done();
+		await flush();
+		page.value = true;
+		await wait(80);
+		expect(html()).toContain('<article><p>body</p></article>');
+		expect(catches).toEqual([]);
 		expect(handled).toEqual(['E']);
 		app.unmount();
 	});
