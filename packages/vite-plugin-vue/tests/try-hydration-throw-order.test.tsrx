@@ -542,6 +542,88 @@ function MiddleRendersAfter() @{
 	</div>
 }
 
+function Late() @{
+	onMounted(() => {
+		if (broken.value) throw new Error('late');
+	});
+	<i class="late">{'late'}</i>
+}
+
+// The outer body throws first; a middle @try renders, and a component of its
+// body throws as it mounts, before the inner @catch swaps in.
+function ForwardLate() @{
+	<div>
+		@try {
+			<section>
+				<Second />
+				@try {
+					<div class="mb">
+						<Late />
+						@try {
+							<div class="ib">
+								<Thrower />
+							</div>
+						} @catch (err) {
+							<b>{'inner caught'}</b>
+						}
+					</div>
+				} @catch (err) {
+					<Boom m="middle catch" />
+				}
+			</section>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+		<span class="after">{'after'}</span>
+	</div>
+}
+
+// The @catch's mounted hook registers another.
+function MountedRegistersMounted() @{
+	<div>
+		@try {
+			<div class="body">
+				<Thrower />
+			</div>
+		} @catch (err) {
+			onMounted(() => {
+				events.push('first');
+				onMounted(() => events.push('second'));
+			});
+			<b class="caught">{String(err)}</b>
+		}
+		<span class="after">{'after'}</span>
+	</div>
+}
+
+function CatchRoot() @{
+	onBeforeMount(() => {
+		onActivated(() => events.push('root activated'));
+	});
+	<i class="root">{'root'}</i>
+}
+
+// The @catch's root component registers an activated hook as it mounts, in a
+// KeepAlive's branch.
+function KeptCatchRoot() @{
+	<div>
+		<VaporKeepAlive>
+			@if (shown.value) {
+				@try {
+					<div class="body">
+						<Thrower />
+					</div>
+				} @catch (err) {
+					<CatchRoot />
+				}
+			} @else {
+				<span class="other">{'other'}</span>
+			}
+		</VaporKeepAlive>
+		<span class="after">{'after'}</span>
+	</div>
+}
+
 function boom(message: string): string {
 	if (broken.value) throw new Error(message);
 	return message;
@@ -1001,6 +1083,45 @@ describe('tsrx-vue the @catch of a @try body that throws as it hydrates', () => 
 			);
 			expect(events).toEqual(['inner catch Error: child', 'middle catch Error: catch comp']);
 			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+	it('shows what a middle @catch throws for its own body, before the inner @catch swaps in', async () => {
+		const { app, handled } = await hydrate(
+			ForwardLate,
+			'<div><section><em>kid2</em><div class="mb"><i class="late">late</i><div class="ib"><em>kid</em></div></div></section><span class="after">after</span></div>',
+		);
+		try {
+			expect(strip()).toBe(
+				'<div><b class="caught">Error: middle catch</b><span class="after">after</span></div>',
+			);
+			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it('runs only the mounted hooks the @catch registered as it rendered, as Vue queues them', async () => {
+		const { app } = await hydrate(
+			MountedRegistersMounted,
+			'<div><div class="body"><em>kid</em></div><span class="after">after</span></div>',
+		);
+		try {
+			expect(events).toEqual(['first']);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it("runs the activated hook the @catch's root component registers as it mounts, in a KeepAlive branch", async () => {
+		const { app } = await hydrate(
+			KeptCatchRoot,
+			'<div><div class="body"><em>kid</em></div><span class="after">after</span></div>',
+		);
+		try {
+			expect(strip()).toBe('<div><i class="root">root</i><span class="after">after</span></div>');
+			expect(events).toEqual(['root activated']);
 		} finally {
 			app.unmount();
 		}

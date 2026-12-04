@@ -821,12 +821,9 @@ function render_with_mounted_hooks(state, render) {
 	try {
 		return render();
 	} finally {
-		const activated = (kept?.a ?? []).filter((hook) => !activated_before.has(hook));
 		if (
 			owner?.isMounted &&
-			((owner.bm?.length ?? 0) > before_mount ||
-				(owner.m?.length ?? 0) > mounted ||
-				activated.length > 0)
+			((owner.bm?.length ?? 0) > before_mount || (owner.m?.length ?? 0) > mounted || kept)
 		) {
 			let before_mount_hooks = owner.bm?.slice(before_mount) ?? [];
 			const run_before_mount = () => {
@@ -842,9 +839,15 @@ function render_with_mounted_hooks(state, render) {
 					// unmounts, and so does this.
 					if (owner.isUnmounted || owner.scope?.active === false) return;
 					run_before_mount();
-					// Read once the before-mount ones have run, which can register more.
-					run_hooks(owner, 'm', owner.m?.slice(mounted) ?? []);
-					if (in_active_keep_alive(owner)) for (const hook of activated) hook();
+					// Read once the before-mount ones have run, which can register
+					// more; Vue runs those it has as it queues them, not those they
+					// register in turn.
+					for (const hook of owner.m?.slice(mounted) ?? []) hook();
+					// Those the render added, and what the fallback's components and
+					// before-mount hooks added as they mounted.
+					if (kept && in_active_keep_alive(owner))
+						for (const hook of (kept.a ?? []).filter((added) => !activated_before.has(added)))
+							hook();
 				});
 		}
 	}
@@ -856,10 +859,10 @@ function render_with_mounted_hooks(state, render) {
 
 /**
  * Runs `hooks`, and those they register on `owner` under `key` as they run,
- * as Vue runs a component's live list of them.
+ * as Vue runs a component's live list of before-mount hooks.
  *
  * @param {HookOwner} owner
- * @param {'bm' | 'm'} key
+ * @param {'bm'} key
  * @param {Function[]} hooks
  */
 function run_hooks(owner, key, hooks) {
@@ -1635,8 +1638,9 @@ function drop_content(instance, state, scope, from, setups, noted) {
 		// would unmount them first. The swap's render stops it.
 		if (state.mounts_fallback && state.inner_swaps?.some(swap_pending)) {
 			// What that tears down is a teardown error all the same, as when
-			// this stops it (`torn_down_with_dropped_content`).
-			scope.run(() => onScopeDispose(() => record_dropped(state, from)));
+			// this stops it (`torn_down_with_dropped_content`): noted now, as a
+			// cleanup that throws can end the stop before anything after it.
+			record_dropped(state, from);
 			return;
 		}
 		let waiting = false;
@@ -2087,9 +2091,10 @@ function initialize_boundary_state(instance) {
 		if (first.length === 0) {
 			if (state.mounts_fallback && state.inner_swaps) {
 				// What a boundary inside the content throws on its way out for one
-				// whose swap this waits for comes in that one's place.
+				// whose swap this waits for, once that one has rendered its
+				// fallback, comes in its place.
 				const forwarded = state.inner_swaps.find(
-					(swap) => swap.via && from_inside(source, swap.via),
+					(swap) => swap.via && !swap.state.mounts_fallback && from_inside(source, swap.via),
 				);
 				if (forwarded) {
 					forwarded.errors.push(captured_error);
