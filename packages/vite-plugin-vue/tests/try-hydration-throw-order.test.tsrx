@@ -1,8 +1,11 @@
 import {
 	createVaporSSRApp,
 	onActivated,
+	onBeforeMount,
 	onBeforeUnmount,
+	onBeforeUpdate,
 	onMounted,
+	onUpdated,
 	ref,
 	VaporKeepAlive,
 } from 'vue';
@@ -280,6 +283,176 @@ function OuterMounted() @{
 	</div>
 }
 
+// Both bodies throw, the outer body's first, and the inner @catch's
+// before-mount hook throws.
+function InnerBeforeMount() @{
+	<div>
+		@try {
+			<section>
+				<Second />
+				@try {
+					<div class="ib">
+						<Thrower />
+					</div>
+				} @catch (err) {
+					onBeforeMount(() => {
+						throw new Error('catch bm');
+					});
+					<p>{String(err)}</p>
+				}
+			</section>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+		<span class="after">{'after'}</span>
+	</div>
+}
+
+const tick = ref(0);
+
+function Ticker() @{
+	onMounted(() => {
+		tick.value++;
+	});
+	<s>{'t'}</s>
+}
+
+// Both bodies throw, and the outer body's own statement reads a ref that a
+// component of it changes as it mounts.
+function ReactiveOuter() @{
+	<div>
+		@try {
+			const seen = tick.value;
+			<section data-seen={String(seen)}>
+				<Ticker />
+				@try {
+					<div class="ib">
+						<Thrower />
+					</div>
+				} @catch (err) {
+					events.push('inner catch ' + String(err));
+					<p>
+						<CatchThrower />
+					</p>
+				}
+				<Second />
+			</section>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+		<span class="after">{'after'}</span>
+	</div>
+}
+
+function Boom(props: { m: string }) @{
+	if (broken.value) throw new Error(props.m);
+	<em>{props.m}</em>
+}
+
+// Nested @trys whose bodies all throw; each @catch but the outermost throws
+// again, the innermost its own error.
+function Layer(props: { n: number; top: number }) @{
+	@try {
+		<section class={'l' + props.n}>
+			@if (props.n > 0) {
+				<Layer n={props.n - 1} top={props.top} />
+			}
+			<Boom m={'body ' + props.n} />
+		</section>
+	} @catch (err) {
+		events.push('catch ' + props.n);
+		@if (props.n === 0) {
+			<Boom m="leaf catch" />
+		} @else if (props.n !== props.top) {
+			<Boom m={(err as Error).message} />
+		} @else {
+			<b class="caught">{(err as Error).message}</b>
+		}
+	}
+}
+
+function Deep() @{
+	<div>
+		<Layer n={10} top={10} />
+		<span class="after">{'after'}</span>
+	</div>
+}
+
+function layer_html(n: number): string {
+	return (
+		'<section class="l' +
+		n +
+		'">' +
+		(n > 0 ? layer_html(n - 1) : '<!---->') +
+		'<em>body ' +
+		n +
+		'</em></section>'
+	);
+}
+
+function ActivatedKid() @{
+	onActivated(() => events.push('kid activated'));
+	<i class="kid">{'kid'}</i>
+}
+
+// The body, the @catch and a component in the @catch each register an
+// activated hook, in a KeepAlive's branch.
+function KeptKid() @{
+	<div>
+		<VaporKeepAlive>
+			@if (shown.value) {
+				@try {
+					onActivated(() => events.push('body activated'));
+					<div class="body">
+						<Thrower />
+					</div>
+				} @catch (err) {
+					onActivated(() => events.push('catch activated'));
+					<ActivatedKid />
+				}
+			} @else {
+				<span class="other">{'other'}</span>
+			}
+		</VaporKeepAlive>
+		<span class="after">{'after'}</span>
+	</div>
+}
+
+// The body registers update hooks.
+function UpdateHooks() @{
+	<div>
+		@try {
+			onBeforeUpdate(() => events.push('before update'));
+			onUpdated(() => events.push('updated'));
+			<div class="body">
+				<Thrower />
+			</div>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+		<span class="after">{'after'}</span>
+	</div>
+}
+
+// The @catch's before-mount hook registers more hooks.
+function NestedBeforeMount() @{
+	<div>
+		@try {
+			<div class="body">
+				<Thrower />
+			</div>
+		} @catch (err) {
+			onBeforeMount(() => {
+				events.push('first bm');
+				onBeforeMount(() => events.push('second bm'));
+				onMounted(() => events.push('mounted from bm'));
+			});
+			<b class="caught">{String(err)}</b>
+		}
+		<span class="after">{'after'}</span>
+	</div>
+}
+
 const storage = document.createElement('div');
 
 function existing(): Node {
@@ -325,6 +498,7 @@ describe('tsrx-vue the @catch of a @try body that throws as it hydrates', () => 
 		broken.value = true;
 		late.value = false;
 		shown.value = true;
+		tick.value = 0;
 		events.length = 0;
 	});
 
@@ -486,6 +660,97 @@ describe('tsrx-vue the @catch of a @try body that throws as it hydrates', () => 
 				'<div><b class="caught">Error: second</b><span class="after">after</span></div>',
 			);
 			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+	it("keeps the outer body's first error when an inner @catch's before-mount hook throws after it", async () => {
+		const { app, handled } = await hydrate(
+			InnerBeforeMount,
+			'<div><section><em>kid2</em><div class="ib"><em>kid</em></div></section><span class="after">after</span></div>',
+		);
+		try {
+			expect(strip()).toBe(
+				'<div><b class="caught">Error: second</b><span class="after">after</span></div>',
+			);
+			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it("runs an inner @catch first when the outer body's statement reads a ref a body component changes as it mounts", async () => {
+		const { app, handled } = await hydrate(
+			ReactiveOuter,
+			'<div><section data-seen="0"><s>t</s><div class="ib"><em>kid</em></div><em>kid2</em></section><span class="after">after</span></div>',
+		);
+		try {
+			expect(strip()).toBe(
+				'<div><b class="caught">Error: catch comp</b><span class="after">after</span></div>',
+			);
+			expect(events).toEqual(['inner catch Error: child']);
+			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it('runs every @catch of ten nested @trys whose bodies all throw, innermost first', async () => {
+		const { app, handled } = await hydrate(
+			Deep,
+			'<div>' + layer_html(10) + '<span class="after">after</span></div>',
+		);
+		// Each @catch renders in a flush of its own, innermost first.
+		for (let i = 0; i < 4; i++) await flush();
+		try {
+			expect(strip()).toBe(
+				'<div><b class="caught">leaf catch</b><span class="after">after</span></div>',
+			);
+			expect(events).toEqual(Array.from({ length: 11 }, (_, n) => 'catch ' + n));
+			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it("runs the activated hook of a component in the @catch, and the body's once, in a KeepAlive branch", async () => {
+		const { app } = await hydrate(
+			KeptKid,
+			'<div><div class="body"><em>kid</em></div><span class="after">after</span></div>',
+		);
+		try {
+			expect(strip()).toBe('<div><i class="kid">kid</i><span class="after">after</span></div>');
+			expect([...events].sort()).toEqual(['body activated', 'catch activated', 'kid activated']);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it("doesn't run the body's update hooks as the @catch swaps in", async () => {
+		const { app } = await hydrate(
+			UpdateHooks,
+			'<div><div class="body"><em>kid</em></div><span class="after">after</span></div>',
+		);
+		try {
+			expect(strip()).toBe(
+				'<div><b class="caught">Error: child</b><span class="after">after</span></div>',
+			);
+			expect(events).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it("runs the hooks a @catch's before-mount hook registers", async () => {
+		const { app } = await hydrate(
+			NestedBeforeMount,
+			'<div><div class="body"><em>kid</em></div><span class="after">after</span></div>',
+		);
+		try {
+			expect(strip()).toBe(
+				'<div><b class="caught">Error: child</b><span class="after">after</span></div>',
+			);
+			expect(events).toEqual(['first bm', 'second bm', 'mounted from bm']);
 		} finally {
 			app.unmount();
 		}

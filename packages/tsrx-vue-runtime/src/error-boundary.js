@@ -71,6 +71,12 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * @property {DeferredSwap[] | null} inner_swaps while the fallback waits to
  * render in place of hydrated content, the boundaries in that content whose
  * fallback waits too, which render theirs first (`catch_once_mounted`)
+ * @property {(() => void) | null} before_mount runs the before-mount hooks
+ * the fallback's code registered as it rendered after the boundary mounted,
+ * once (`render_with_mounted_hooks`)
+ * @property {(() => void) | null} end_swap ends what the render that swaps in
+ * the fallback after the boundary mounted set up, once the fallback's nodes
+ * are in (`render_deferred_fallback`)
  * @property {boolean} caught_since whether an error came after the content's
  * render while the fallback waits: it replaces the one the content threw, as
  * it does once the fallback shows
@@ -594,21 +600,42 @@ function placed_by_hydration(content) {
  */
 function catch_once_mounted(instance, state) {
 	const at = state.epoch;
-	let rounds = 0;
+	let idle = 0;
+	let left = Infinity;
 	const show = () => {
 		if (state.epoch !== at || state.unmounting || (instance && is_gone(instance, state))) return;
 		const inner = state.inner_swaps;
 		// Each of them renders its fallback in a flush of its own; one nested
-		// deeper waits for its own first. Bounded, should one never render it,
-		// as in a `KeepAlive`'s storage.
-		if (inner?.some(swap_pending) && rounds++ < INNER_SWAP_ROUNDS) {
-			nextTick(show);
-			return;
+		// deeper waits for its own first. Waits while they get on, and only a
+		// few flushes more should none of them render it, as in a
+		// `KeepAlive`'s storage.
+		const pending = inner ? pending_swaps(inner) : 0;
+		if (pending > 0) {
+			if (pending < left) {
+				left = pending;
+				idle = 0;
+			}
+			if (idle++ < INNER_SWAP_ROUNDS) {
+				nextTick(show);
+				return;
+			}
 		}
 		state.inner_swaps = null;
 		if (inner && !state.caught_since) {
 			const first = inner.find((swap) => swap.at === 0 && swap.errors.length > 0);
 			if (first) state.caught = { error: first.errors[0] };
+		}
+		// Swapping isn't an update of the boundary: Vue runs no update hooks,
+		// such as the content's `onBeforeUpdate`, while it is updating.
+		const owner =
+			/** @type {{ isMounted?: boolean, isUpdating?: boolean, bu?: unknown[] | null, u?: unknown[] | null } | null} */ (
+				/** @type {unknown} */ (instance)
+			);
+		if (owner?.isMounted && !owner.isUpdating && (owner.bu?.length || owner.u?.length)) {
+			owner.isUpdating = true;
+			queuePostFlushCb(() => {
+				owner.isUpdating = false;
+			});
 		}
 		state.version.value++;
 	};
@@ -641,7 +668,10 @@ function catch_once_mounted(instance, state) {
  */
 const frame_swaps = new WeakMap();
 
-/** How many flushes a swap waits for the swaps inside it (`catch_once_mounted`). */
+/**
+ * How many flushes in a row a swap waits for the swaps inside it while none
+ * of them renders its fallback (`catch_once_mounted`).
+ */
 const INNER_SWAP_ROUNDS = 8;
 
 /**
@@ -652,6 +682,22 @@ const INNER_SWAP_ROUNDS = 8;
  */
 function swap_pending(swap) {
 	return swap.state.mounts_fallback && !is_gone(swap.instance, swap.state);
+}
+
+/**
+ * How many of `swaps`, and of the swaps each of them waits for in turn, still
+ * have to render their fallback.
+ *
+ * @param {DeferredSwap[]} swaps
+ * @returns {number}
+ */
+function pending_swaps(swaps) {
+	let count = 0;
+	for (const swap of swaps) {
+		if (!swap_pending(swap)) continue;
+		count += 1 + pending_swaps(swap.state.inner_swaps ?? []);
+	}
+	return count;
 }
 
 /**
@@ -715,40 +761,81 @@ function release_deferred_swaps(frame) {
  * @returns {unknown}
  */
 function render_with_mounted_hooks(state, render) {
-	const owner =
-		/** @type {{ bm?: Function[] | null, m?: Function[] | null, a?: Function[] | null, isMounted?: boolean, isUnmounted?: boolean, isDeactivated?: boolean, shapeFlag?: number, scope?: { active: boolean } } | null} */ (
-			/** @type {unknown} */ (vapor.currentInstance)
-		);
+	const owner = /** @type {HookOwner | null} */ (/** @type {unknown} */ (vapor.currentInstance));
 	const before_mount = owner?.bm?.length ?? 0;
 	const mounted = owner?.m?.length ?? 0;
-	const activated = owner?.a?.length ?? 0;
+	// The cached child of a `KeepAlive` that the boundary is in: Vue runs its
+	// activated hooks as it mounts, and puts those of its descendants first.
+	const kept = keep_alive_root(owner);
+	const activated_before = new Set(kept?.a ?? []);
+	state.before_mount = null;
 	try {
 		return render();
 	} finally {
+		const activated = (kept?.a ?? []).filter((hook) => !activated_before.has(hook));
 		if (
 			owner?.isMounted &&
 			((owner.bm?.length ?? 0) > before_mount ||
 				(owner.m?.length ?? 0) > mounted ||
-				(owner.a?.length ?? 0) > activated)
+				activated.length > 0)
 		) {
-			const before_mount_hooks = owner.bm?.slice(before_mount) ?? [];
+			let before_mount_hooks = owner.bm?.slice(before_mount) ?? [];
+			const run_before_mount = () => {
+				const hooks = before_mount_hooks;
+				before_mount_hooks = [];
+				run_hooks(owner, 'bm', hooks);
+			};
+			state.before_mount = run_before_mount;
 			state.replay = () =>
 				queuePostFlushCb(() => {
 					// Gone by now, as when what the fallback threw made a boundary
 					// further out swap: Vue drops the queued mounted hooks of what it
 					// unmounts, and so does this.
 					if (owner.isUnmounted || owner.scope?.active === false) return;
-					for (const hook of before_mount_hooks) hook();
+					run_before_mount();
 					// Read once the before-mount ones have run, which can register more.
-					for (const hook of owner.m?.slice(mounted) ?? []) hook();
-					// A `KeepAlive`'s cached child runs its activated hooks as it
-					// mounts too (COMPONENT_SHOULD_KEEP_ALIVE), with those its
-					// descendants added to it, which each also keeps.
-					if (in_active_keep_alive(owner))
-						for (const hook of owner.a?.slice(activated) ?? []) hook();
+					run_hooks(owner, 'm', owner.m?.slice(mounted) ?? []);
+					if (in_active_keep_alive(owner)) for (const hook of activated) hook();
 				});
 		}
 	}
+}
+
+/**
+ * @typedef {{ bm?: Function[] | null, m?: Function[] | null, a?: Function[] | null, isMounted?: boolean, isUnmounted?: boolean, scope?: { active: boolean } }} HookOwner
+ */
+
+/**
+ * Runs `hooks`, and those they register on `owner` under `key` as they run,
+ * as Vue runs a component's live list of them.
+ *
+ * @param {HookOwner} owner
+ * @param {'bm' | 'm'} key
+ * @param {Function[]} hooks
+ */
+function run_hooks(owner, key, hooks) {
+	for (let i = 0; i < hooks.length; i++) {
+		const length = owner[key]?.length ?? 0;
+		hooks[i]();
+		const list = owner[key];
+		if (list && list.length > length) hooks.push(...list.slice(length));
+	}
+}
+
+/**
+ * The `KeepAlive`'s cached child that `instance` is or is inside, if any.
+ *
+ * @param {unknown} instance
+ * @returns {{ a?: Function[] | null } | null}
+ */
+function keep_alive_root(instance) {
+	/** @typedef {{ parent?: KeptRoot | null, a?: Function[] | null, shapeFlag?: number, vnode?: { shapeFlag?: number } }} KeptRoot */
+	let current = /** @type {KeptRoot | null | undefined} */ (instance);
+	for (; current; current = current.parent) {
+		// COMPONENT_SHOULD_KEEP_ALIVE, on a Vapor instance or a VDOM one's vnode.
+		if ((current.shapeFlag ?? current.vnode?.shapeFlag ?? 0) & 256) return current;
+	}
+	return null;
 }
 
 /**
@@ -1071,9 +1158,16 @@ function create_boundary_nodes(render, instance) {
 	let scope;
 
 	vapor.renderEffect(() => {
+		const state = instance && boundary_states.get(instance);
+		// The content kept in place of the fallback until the boundaries inside
+		// it have rendered theirs (`catch_once_mounted`): an update of what it
+		// read doesn't remove it before then.
+		if (scope && state?.mounts_fallback && state.inner_swaps?.some(swap_pending)) {
+			void state.version.value;
+			return;
+		}
 		const outer = re_rendering;
 		re_rendering = instance;
-		const state = instance && boundary_states.get(instance);
 		if (state) {
 			state.removes_fallback = scope !== undefined && !state.shows_content;
 			state.removes_for_catch = scope !== undefined && state.caught !== null;
@@ -1085,6 +1179,11 @@ function create_boundary_nodes(render, instance) {
 			nodes[0] = scope.run(() => resolve_value(nodes[0], render(), undefined, instance));
 		} finally {
 			re_rendering = outer;
+			const end_swap = state?.end_swap;
+			if (state && end_swap) {
+				state.end_swap = null;
+				end_swap();
+			}
 			// After the fallback's nodes are in, and its components have queued
 			// their mounted hooks, which run first, as when it mounts with the
 			// boundary.
@@ -1240,6 +1339,18 @@ function render_deferred_fallback(instance, state, props, created) {
 	const outer = swapping;
 	swapping = instance;
 	if (frame) rendering.push(frame);
+	// Until the fallback's nodes are in (`create_boundary_nodes`): a component
+	// at its root mounts as they go in.
+	let ended = false;
+	state.end_swap = () => {
+		if (ended) return;
+		ended = true;
+		swapping = outer;
+		if (frame && note) {
+			rendering.pop();
+			note.errors.push(...frame.errors.splice(before));
+		}
+	};
 	try {
 		return render_with_mounted_hooks(state, () => render_fallback(state, props));
 	} catch (fallback_error) {
@@ -1248,10 +1359,13 @@ function render_deferred_fallback(instance, state, props, created) {
 		for (const remove of created.splice(0)) remove();
 		return null;
 	} finally {
-		swapping = outer;
-		if (frame && note) {
-			rendering.pop();
-			note.errors.push(...frame.errors.splice(before));
+		// The before-mount hooks run before the nodes go in, as the boundary's
+		// ran as it mounted, and what they throw goes to the boundary around
+		// it, after what the fallback threw as it rendered.
+		if (frame) {
+			const run_before_mount = state.before_mount;
+			state.before_mount = null;
+			run_before_mount?.();
 		}
 	}
 }
@@ -1296,6 +1410,7 @@ export function TsrxErrorBoundary(props, ctx) {
 				// No fallback waits to render in place of hydrated content now.
 				state.mounts_fallback = false;
 				state.swap_note = null;
+				state.inner_swaps = null;
 				// A reset can come as this render removes the fallback, from what
 				// that tears down: this render shows the content, not the fallback.
 				state.removes_for_catch = false;
@@ -1775,6 +1890,8 @@ function create_boundary_state() {
 		replay: null,
 		swap_note: null,
 		inner_swaps: null,
+		before_mount: null,
+		end_swap: null,
 		caught_since: false,
 		fallback_rendered: null,
 		unmounting: false,
