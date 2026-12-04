@@ -5,6 +5,7 @@ import {
 	onBeforeUnmount,
 	onBeforeUpdate,
 	onMounted,
+	onUnmounted,
 	onUpdated,
 	ref,
 	VaporKeepAlive,
@@ -453,6 +454,138 @@ function NestedBeforeMount() @{
 	</div>
 }
 
+function Cleanup() @{
+	onUnmounted(() => {
+		if (broken.value) throw new Error('unmount');
+	});
+	<s>{'c'}</s>
+}
+
+// Both bodies throw; a component of the outer body throws as it unmounts.
+function TeardownWhileWaiting() @{
+	<div>
+		@try {
+			<section>
+				<Cleanup />
+				@try {
+					<div class="ib">
+						<Thrower />
+					</div>
+				} @catch (err) {
+					<p>{String(err)}</p>
+				}
+				<Second />
+			</section>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+		<span class="after">{'after'}</span>
+	</div>
+}
+
+// Three nested @trys: the inner and outer bodies throw, the middle one
+// renders, and the inner and middle @catches throw.
+function MiddleRenders() @{
+	<div>
+		@try {
+			<section>
+				@try {
+					<div class="mb">
+						@try {
+							<div class="ib">
+								<Thrower />
+							</div>
+						} @catch (err) {
+							events.push('inner catch ' + String(err));
+							<CatchThrower />
+						}
+					</div>
+				} @catch (err) {
+					events.push('middle catch ' + String(err));
+					<Boom m="middle catch" />
+				}
+				<Second />
+			</section>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+		<span class="after">{'after'}</span>
+	</div>
+}
+
+function boom(message: string): string {
+	if (broken.value) throw new Error(message);
+	return message;
+}
+
+// The outer body renders; the inner @catch registers hooks, then its
+// expression throws.
+function InlineThrowHooks() @{
+	<div>
+		@try {
+			<section>
+				@try {
+					<div class="ib">
+						<Thrower />
+					</div>
+				} @catch (err) {
+					onMounted(() => events.push('catch mounted'));
+					onBeforeUnmount(() => events.push('catch before unmount'));
+					<p>{boom('inline catch')}</p>
+				}
+			</section>
+		} @catch (err) {
+			<b class="caught">{String(err)}</b>
+		}
+		<span class="after">{'after'}</span>
+	</div>
+}
+
+const label = ref('L');
+
+// Both bodies throw; the inner @catch changes a ref the outer body's
+// statement read, then throws.
+function InnerSetsRef() @{
+	<div>
+		@try {
+			const seen = tick.value;
+			<section data-seen={String(seen)}>
+				@try {
+					<div class="ib">
+						<Thrower />
+					</div>
+				} @catch (err) {
+					tick.value = 1;
+					<p>
+						<CatchThrower />
+					</p>
+				}
+				<Second />
+			</section>
+		} @catch (err) {
+			events.push('outer catch ' + String(err));
+			<b class="caught">{String(err)}</b>
+		}
+		<span class="after">{'after'}</span>
+	</div>
+}
+
+// Update hooks only the @catch registers, with an expression of its own.
+function CatchUpdateHooks() @{
+	<div>
+		@try {
+			<div class="body">
+				<Thrower />
+			</div>
+		} @catch (err) {
+			onBeforeUpdate(() => events.push('before update'));
+			onUpdated(() => events.push('updated'));
+			<b class="caught">{label.value}</b>
+		}
+		<span class="after">{'after'}</span>
+	</div>
+}
+
 const storage = document.createElement('div');
 
 function existing(): Node {
@@ -751,6 +884,79 @@ describe('tsrx-vue the @catch of a @try body that throws as it hydrates', () => 
 				'<div><b class="caught">Error: child</b><span class="after">after</span></div>',
 			);
 			expect(events).toEqual(['first bm', 'second bm', 'mounted from bm']);
+		} finally {
+			app.unmount();
+		}
+	});
+	it('sends on what an outer body component throws as it unmounts while the outer @try waits for an inner one', async () => {
+		const { app, handled } = await hydrate(
+			TeardownWhileWaiting,
+			'<div><section><s>c</s><div class="ib"><em>kid</em></div><em>kid2</em></section><span class="after">after</span></div>',
+		);
+		try {
+			expect(strip()).toBe(
+				'<div><b class="caught">Error: second</b><span class="after">after</span></div>',
+			);
+			expect(handled).toEqual(['Error: unmount']);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it('shows what a middle @catch throws for an inner one when the middle body rendered and the outer body throws', async () => {
+		const { app, handled } = await hydrate(
+			MiddleRenders,
+			'<div><section><div class="mb"><div class="ib"><em>kid</em></div></div><em>kid2</em></section><span class="after">after</span></div>',
+		);
+		try {
+			expect(strip()).toBe(
+				'<div><b class="caught">Error: middle catch</b><span class="after">after</span></div>',
+			);
+			expect(events).toEqual(['inner catch Error: child', 'middle catch Error: catch comp']);
+			expect(handled).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it("runs an inner @catch's mounted hook before the outer @try replaces it for what its expression throws", async () => {
+		const { app } = await hydrate(
+			InlineThrowHooks,
+			'<div><section><div class="ib"><em>kid</em></div></section><span class="after">after</span></div>',
+		);
+		try {
+			expect(strip()).toBe(
+				'<div><b class="caught">Error: inline catch</b><span class="after">after</span></div>',
+			);
+			expect(events).toEqual(['catch mounted', 'catch before unmount']);
+		} finally {
+			app.unmount();
+		}
+	});
+
+	it("doesn't run update hooks the @catch registers as it swaps in", async () => {
+		label.value = 'L';
+		const { app } = await hydrate(
+			CatchUpdateHooks,
+			'<div><div class="body"><em>kid</em></div><span class="after">after</span></div>',
+		);
+		try {
+			expect(strip()).toBe('<div><b class="caught">L</b><span class="after">after</span></div>');
+			expect(events).toEqual([]);
+		} finally {
+			app.unmount();
+		}
+	});
+	it('renders the outer @catch only with the error that came first when an inner @catch changes what the outer body read', async () => {
+		const { app } = await hydrate(
+			InnerSetsRef,
+			'<div><section data-seen="0"><div class="ib"><em>kid</em></div><em>kid2</em></section><span class="after">after</span></div>',
+		);
+		try {
+			expect(strip()).toBe(
+				'<div><b class="caught">Error: catch comp</b><span class="after">after</span></div>',
+			);
+			expect(events).toEqual(['outer catch Error: catch comp']);
 		} finally {
 			app.unmount();
 		}

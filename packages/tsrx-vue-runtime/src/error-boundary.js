@@ -626,12 +626,13 @@ function catch_once_mounted(instance, state) {
 			if (first) state.caught = { error: first.errors[0] };
 		}
 		// Swapping isn't an update of the boundary: Vue runs no update hooks,
-		// such as the content's `onBeforeUpdate`, while it is updating.
+		// such as the content's `onBeforeUpdate` or those the fallback
+		// registers as it renders, while it is updating.
 		const owner =
 			/** @type {{ isMounted?: boolean, isUpdating?: boolean, bu?: unknown[] | null, u?: unknown[] | null } | null} */ (
 				/** @type {unknown} */ (instance)
 			);
-		if (owner?.isMounted && !owner.isUpdating && (owner.bu?.length || owner.u?.length)) {
+		if (owner?.isMounted && !owner.isUpdating) {
 			owner.isUpdating = true;
 			queuePostFlushCb(() => {
 				owner.isUpdating = false;
@@ -658,7 +659,11 @@ function catch_once_mounted(instance, state) {
  * @property {RenderFrame} frame the render frame of the boundary around it
  * @property {number} at how many errors that boundary's content had thrown
  * before: where what the fallback throws as it renders comes
- * @property {unknown[]} errors what the fallback threw as it rendered
+ * @property {unknown[]} errors what the fallback threw as it rendered, or,
+ * handed on (`forward_deferred_swaps`), what came out of `via` for it
+ * @property {unknown} [via] handed on from the render frame of this
+ * boundary, whose content rendered: the inner boundary's fallback throws to
+ * it, and what it throws in turn comes at this place
  */
 
 /**
@@ -746,6 +751,50 @@ function release_deferred_swaps(frame) {
 	for (const swap of take_deferred_swaps(frame) ?? []) {
 		if (swap.state.swap_note === swap) swap.state.swap_note = null;
 	}
+}
+
+/**
+ * Hands the swaps noted in `frame`, whose boundary `instance` rendered its
+ * content without an error, to the boundary rendering around it, which can
+ * drop that content and then waits for them as well (`catch_once_mounted`).
+ * What their fallback throws goes to `instance` as it would have; what
+ * `instance` throws on its way out for it comes in their place there.
+ *
+ * @param {RenderFrame} frame
+ * @param {ComponentInternalInstance | null} instance
+ */
+function forward_deferred_swaps(frame, instance) {
+	const swaps = frame_swaps.get(frame);
+	release_deferred_swaps(frame);
+	const outer = swaps && instance ? find_render_frame(instance, null) : undefined;
+	if (!swaps || !instance || !outer) return;
+	const forwarded = frame_swaps.get(outer) ?? [];
+	for (const swap of swaps) {
+		forwarded.push({
+			instance: swap.instance,
+			state: swap.state,
+			frame: outer,
+			at: outer.errors.length,
+			errors: [],
+			via: instance,
+		});
+	}
+	frame_swaps.set(outer, forwarded);
+}
+
+/**
+ * Whether `source`, which an error came from, is `boundary` or inside it.
+ *
+ * @param {unknown} source
+ * @param {unknown} boundary
+ * @returns {boolean}
+ */
+function from_inside(source, boundary) {
+	return (
+		source === boundary ||
+		source === /** @type {{ proxy?: unknown }} */ (boundary).proxy ||
+		chain_to(source, boundary).length > 0
+	);
 }
 
 /**
@@ -1160,9 +1209,10 @@ function create_boundary_nodes(render, instance) {
 	vapor.renderEffect(() => {
 		const state = instance && boundary_states.get(instance);
 		// The content kept in place of the fallback until the boundaries inside
-		// it have rendered theirs (`catch_once_mounted`): an update of what it
-		// read doesn't remove it before then.
-		if (scope && state?.mounts_fallback && state.inner_swaps?.some(swap_pending)) {
+		// it have rendered theirs and the swap has taken what they threw
+		// (`catch_once_mounted`): an update of what it read, also one their
+		// fallback sets off, doesn't remove it before then.
+		if (scope && state?.mounts_fallback && state.inner_swaps) {
 			void state.version.value;
 			return;
 		}
@@ -1354,7 +1404,15 @@ function render_deferred_fallback(instance, state, props, created) {
 	try {
 		return render_with_mounted_hooks(state, () => render_fallback(state, props));
 	} catch (fallback_error) {
-		if (!frame) throw fallback_error;
+		if (!frame) {
+			// Handled here, as Vue's scheduler would, while `swapping` still
+			// marks the swap: a boundary around it swaps once the fallback's
+			// mounted hooks have run. The fallback shows nothing, as when its
+			// first render threw.
+			for (const remove of created.splice(0)) remove();
+			handleError(fallback_error, instance, ErrorCodes.RENDER_FUNCTION);
+			return null;
+		}
 		frame.errors.push(fallback_error);
 		for (const remove of created.splice(0)) remove();
 		return null;
@@ -1438,7 +1496,7 @@ export function TsrxErrorBoundary(props, ctx) {
 					rendering.pop();
 				}
 				if (frame.errors.length === 0) {
-					release_deferred_swaps(frame);
+					forward_deferred_swaps(frame, instance);
 					noted();
 					return content;
 				}
@@ -1575,7 +1633,12 @@ function drop_content(instance, state, scope, from, setups, noted) {
 		// Hydrated content whose boundaries inside still have to render their
 		// fallback before this one's swaps in (`catch_once_mounted`): stopping it
 		// would unmount them first. The swap's render stops it.
-		if (state.mounts_fallback && state.inner_swaps?.some(swap_pending)) return;
+		if (state.mounts_fallback && state.inner_swaps?.some(swap_pending)) {
+			// What that tears down is a teardown error all the same, as when
+			// this stops it (`torn_down_with_dropped_content`).
+			scope.run(() => onScopeDispose(() => record_dropped(state, from)));
+			return;
+		}
 		let waiting = false;
 		prune_setups(setups);
 		for (const component of setups) {
@@ -1978,6 +2041,8 @@ function initialize_boundary_state(instance) {
 		// Thrown outside a render: swap in the fallback.
 		const show = () => {
 			state.caught = { error: captured_error };
+			// It swaps now, waiting for nothing inside (`create_boundary_nodes`).
+			state.inner_swaps = null;
 			state.version.value++;
 		};
 		// Swapping unmounts the content. An async component in it that its
@@ -2021,6 +2086,15 @@ function initialize_boundary_state(instance) {
 		}
 		if (first.length === 0) {
 			if (state.mounts_fallback && state.inner_swaps) {
+				// What a boundary inside the content throws on its way out for one
+				// whose swap this waits for comes in that one's place.
+				const forwarded = state.inner_swaps.find(
+					(swap) => swap.via && from_inside(source, swap.via),
+				);
+				if (forwarded) {
+					forwarded.errors.push(captured_error);
+					return false;
+				}
 				// The fallback waits to swap in for the boundaries inside the
 				// content (`catch_once_mounted`): this error replaces the one it
 				// will show, as it would once the fallback showed.
