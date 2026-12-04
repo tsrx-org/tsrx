@@ -1686,15 +1686,14 @@ function placement(instance, state) {
 	let current = /** @type {InstanceLink} */ (/** @type {unknown} */ (instance)).parent;
 	for (; current; child = current, current = current.parent) {
 		const link =
-			/** @type {{ type?: { __isKeepAlive?: boolean }, subTree?: { el?: unknown, component?: unknown } }} */ (
+			/** @type {{ type?: { __isKeepAlive?: boolean }, subTree?: { el?: unknown, component?: unknown, ssContent?: { component?: unknown } | null } }} */ (
 				current
 			);
 		const vapor_instance = vapor.isVaporComponent(current) ? current : null;
-		// A VDOM `KeepAlive` renders its current child as its root: any other
-		// child it holds is put away, also while a leave transition keeps it
-		// in the document. One whose root is no component, such as a
-		// `Suspense`, holds the one under it as current.
-		const kept = link.subTree?.component;
+		// A VDOM `KeepAlive` renders its current child as its root, or as the
+		// content of the `Suspense` it renders: any other child it holds is
+		// put away, also while a leave transition keeps it in the document.
+		const kept = (link.subTree?.ssContent ?? link.subTree)?.component;
 		if (!vapor_instance && link.type?.__isKeepAlive && kept && kept !== child) return 'away';
 		const node = vapor_instance ? first_node(vapor_instance.block) : link.subTree?.el;
 		if (!(node instanceof Node)) continue;
