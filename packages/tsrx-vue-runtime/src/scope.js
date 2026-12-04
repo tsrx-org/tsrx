@@ -10,7 +10,7 @@ import { define_vapor_flag, own_instance, renders_on_server } from './vapor-comp
 // whole namespace: an app that renders a scope and no `@try` doesn't bundle
 // that. `error-boundary.js` re-exports these, so imports from there still work.
 
-/** @typedef {{ parent: { provides: object } | null, provides: object }} ProvidingInstance */
+/** @typedef {{ provides: object }} ProvidingInstance */
 
 /**
  * Renders what `__content` returns, as its setup. Used by the `@tsrx/vue`
@@ -92,10 +92,9 @@ function create_fragment_scope() {
  * it has returned, outside any setup, so this runs `content` right away, as
  * the branch's IIFE ran before `TsrxScope`: its statements run in the setup
  * of the component that renders the branch, where `onServerPrefetch` works,
- * and a throw reaches the `@catch` around it. `provide` and `inject` there
- * act as in the scope's own setup on the client: the branch's statements see
- * what that component provides, and what they provide reaches the branch's
- * output only, not the component's other children.
+ * and a throw reaches the `@catch` around it. What they `provide` there
+ * reaches the branch's output only, not the component's other children, as
+ * from the scope's own setup on the client.
  * Elsewhere it returns `content`, for `TsrxScope` to run as its setup.
  *
  * @param {() => unknown} content
@@ -110,21 +109,16 @@ export function scope_content(content) {
 		const rendered = content();
 		return () => rendered;
 	}
-	// As the scope's own setup on the client, a child of this component's:
-	// `inject` reads what this component provides, and `provide` writes to a
-	// copy of that, which only the branch's output gets, never this
-	// component's other children. Vue's `inject` reads what the parent
-	// provides, and `provide` writes to the component's own provides once they
-	// differ from the parent's. For the statements' run, the parent shows this
-	// component's provides, and the component holds a copy of them. What
-	// Vue runs for the component while they run, such as an error hook of a
-	// parent that a throw from a watcher calls, provides to the branch too,
-	// as it does from the scope's setup on the client. The server creates the
-	// components of what this returns later. At the root, `inject` reads the
-	// app's provides, which other code can write to, so they stay as they are.
-	const { parent, provides } = instance;
-	const outer = parent?.provides;
-	if (parent) parent.provides = provides;
+	// As the scope's own setup on the client, a child of this component's,
+	// `provide` writes to a copy of this component's provides, which only the
+	// branch's output gets (`TsrxScopeProvides`), never this component's other
+	// children: Vue's `provide` writes to the current instance's own provides
+	// once they differ from its parent's. What Vue runs for another component
+	// meanwhile, such as an error hook of a parent that a watcher's throw
+	// calls, provides to that one, as before. `inject` there still reads what
+	// the parent provides, not what this component does, as before: it reads
+	// the parent's provides, which the parent's own code can provide to too.
+	const { provides } = instance;
 	const own = Object.create(provides);
 	instance.provides = own;
 	/** @type {unknown} */
@@ -133,7 +127,6 @@ export function scope_content(content) {
 		rendered = content();
 	} finally {
 		instance.provides = provides;
-		if (parent) parent.provides = /** @type {object} */ (outer);
 	}
 	if (Reflect.ownKeys(own).length === 0) return () => rendered;
 	// What the statements provided reaches the branch's output through a

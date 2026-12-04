@@ -14,7 +14,7 @@ import { tsrxVue } from '../src/index.js';
 // them right away in that component's setup (`scope_content`); each render
 // here is what a client-only mount of the same component renders.
 const FIXTURES = {
-	'provide.tsrx': `import { inject, onServerPrefetch, provide } from 'vue';
+	'provide.tsrx': `import { inject, onErrorCaptured, onServerPrefetch, provide, watchEffect } from 'vue';
 function Reader(props: { tag: string }) @{
 	const value = inject('key', 'none');
 	<i>{props.tag + ':' + value}</i>
@@ -92,18 +92,38 @@ export function Case(props: { mode: string }) @{
 		<Reader tag="after" />
 	</div>
 }
-function Injects() @{
-	provide('key', 'own');
-	<div>
+function HookReader() @{
+	const value = inject('hook', 'none');
+	<i>{'hook:' + value}</i>
+}
+function HookChild() @{
+	provide('key', 'child');
+	<section>
 		@if (true) {
-			const value = inject('key', 'none');
-			<p>{'inject:' + value}</p>
+			watchEffect(() => {
+				throw new Error('effect');
+			});
+			const tag = 'in';
+			<p title={tag}>
+				<HookReader />
+			</p>
 		}
+	</section>
+}
+// The parent's error hook provides while the branch's statements run.
+export function Hooked() @{
+	provide('key', 'parent');
+	onErrorCaptured(() => {
+		provide('hook', 'caught');
+		return false;
+	});
+	<div>
+		<HookChild />
+		<HookReader />
 	</div>
 }
-// At the root, \`inject\` reads the app's provides: see scope_content.
-export function InjectsHost() @{
-	<Injects />
+export function HookedHost() @{
+	<Hooked />
 }
 function Fetches() @{
 	onServerPrefetch(() => {
@@ -236,8 +256,10 @@ describe("[vue] provide and inject in a branch's statements on the server", () =
 		);
 	});
 
-	it('inject what the component provides', async () => {
-		expect(await render('InjectsHost')).toBe('<div><p>inject:own</p></div>');
+	it("leave what a parent's error hook provides meanwhile to that parent", async () => {
+		expect(await render('HookedHost')).toBe(
+			'<div><section><p title="in"><i>hook:caught</i></p></section><i>hook:caught</i></div>',
+		);
 	});
 
 	// Vue gives what a component provides in `onServerPrefetch` to its
