@@ -12,6 +12,7 @@ import {
 	onErrorCaptured,
 	onMounted,
 	onScopeDispose,
+	queuePostFlushCb,
 	shallowRef,
 	warn,
 } from 'vue';
@@ -57,6 +58,9 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * content the boundary dropped and will stop, while its scope is active, the
  * uid taken as it began to render, and how to stop noting for it
  * @property {boolean} renders_fallback whether the fallback is rendering
+ * @property {boolean} mounts_fallback whether the fallback renders first in
+ * place of content hydration placed, after the boundary has mounted
+ * (`catch_once_mounted`)
  * @property {[number, number] | null} fallback_rendered the uids taken around
  * the fallback's last render: its components, which can register an async
  * setup with the `Suspense` only as they are inserted, after it
@@ -524,6 +528,89 @@ function passes_to_twin(instance) {
 	);
 }
 
+/**
+ * Whether the `Suspense` that `instance` renders in is pending.
+ *
+ * @param {ComponentInternalInstance | null} instance
+ * @returns {boolean}
+ */
+function suspense_pending(instance) {
+	const suspense = /** @type {{ suspense?: SuspenseState | null } | null} */ (instance)?.suspense;
+	return !!suspense?.pendingBranch && !suspense.isUnmounted;
+}
+
+/**
+ * Whether the nodes of `content`, which a boundary's first render returned,
+ * are already in a parent: hydration placed them, adopting the server's or
+ * making them in their place. A client-only render leaves them out of any
+ * parent until the boundary inserts them; a document fragment doesn't count.
+ *
+ * @param {unknown} content
+ * @returns {boolean}
+ */
+function placed_by_hydration(content) {
+	const node = first_node(/** @type {VaporBlock | undefined} */ (content));
+	return !!node && node.parentNode?.nodeType !== Node.DOCUMENT_FRAGMENT_NODE;
+}
+
+/**
+ * Renders the boundary again once it has mounted (`instance`, or the
+ * component a plain-function call renders in), after hydration, to show the
+ * `@catch` for the error it holds, unless it has shown another error or gone
+ * by then. It waits for the flush the mount queued, as `drop_content` does
+ * before it stops dropped content: what the content's components queued as
+ * they mounted, such as a watcher, runs first, and its error goes where it
+ * goes then.
+ *
+ * @param {ComponentInternalInstance | null} instance
+ * @param {BoundaryState} state
+ */
+function catch_once_mounted(instance, state) {
+	const at = state.epoch;
+	const show = () => {
+		if (state.epoch !== at || state.unmounting || (instance && is_gone(instance, state))) return;
+		state.version.value++;
+	};
+	const later = () => nextTick(() => nextTick(show));
+	const mounting = /** @type {{ isMounted?: boolean } | null} */ (
+		/** @type {unknown} */ (vapor.currentInstance)
+	);
+	if (mounting && !mounting.isMounted) onMounted(later);
+	else later();
+}
+
+/**
+ * Runs `render`, which renders the fallback after the instance it renders as
+ * has mounted, and then the before-mount and mounted hooks the fallback's own
+ * code registered there, also when it throws, which Vue would otherwise never
+ * run: rendered before the mount, as when hydration doesn't place the
+ * content, the fallback's hooks ran as the boundary mounted. Vue wraps each
+ * hook it stores with its error handling.
+ *
+ * @param {() => unknown} render
+ * @returns {unknown}
+ */
+function render_with_mounted_hooks(render) {
+	const owner =
+		/** @type {{ bm?: Function[] | null, m?: Function[] | null, isMounted?: boolean } | null} */ (
+			/** @type {unknown} */ (vapor.currentInstance)
+		);
+	const before_mount = owner?.bm?.length ?? 0;
+	const mounted = owner?.m?.length ?? 0;
+	try {
+		return render();
+	} finally {
+		if (owner?.isMounted) {
+			const added = [...(owner.bm?.slice(before_mount) ?? []), ...(owner.m?.slice(mounted) ?? [])];
+			if (added.length > 0) {
+				queuePostFlushCb(
+					/** @type {import('vue').SchedulerJob[]} */ (/** @type {unknown} */ (added)),
+				);
+			}
+		}
+	}
+}
+
 /** How often a waiting swap checks whether its `Suspense` stopped waiting. */
 const ROUND_RECHECK_MS = 50;
 
@@ -977,7 +1064,9 @@ export function TsrxErrorBoundary(props, ctx) {
 				// Read so a reset, or an error caught after rendering, renders again.
 				void state.version.value;
 				if (state.caught) {
-					return render_fallback(state, props);
+					if (!state.mounts_fallback) return render_fallback(state, props);
+					state.mounts_fallback = false;
+					return render_with_mounted_hooks(() => render_fallback(state, props));
 				}
 				// The content renders again, after a reset: what the fallback created
 				// before is gone. Until now, what it throws still goes on, also right
@@ -1034,6 +1123,28 @@ export function TsrxErrorBoundary(props, ctx) {
 				// Not a reactive write: this render already shows the fallback.
 				state.caught = { error: frame.errors[0] };
 				state.epoch++;
+				// Hydrating, the content's nodes are the server's, or the ones Vue
+				// made in their place on a mismatch, and are in the document already.
+				// Returned here, the fallback stayed behind them for good, as Vue
+				// inserts what the boundary returns, and when nothing had mismatched
+				// it hydrated the nodes after them, a sibling's, and took them. Keep
+				// the dropped content's nodes until the boundary has mounted, then
+				// render the fallback in their place. The content is dropped as
+				// above all the same, and the error held, so what else comes goes
+				// where it goes when the fallback renders now. Only for a boundary
+				// rendered as a component: one called as a plain function can't
+				// tell which `Suspense` it renders in.
+				if (
+					instance &&
+					state.rendered === undefined &&
+					placed_by_hydration(content) &&
+					!suspense_pending(instance)
+				) {
+					state.shows_content = false;
+					state.mounts_fallback = true;
+					catch_once_mounted(instance, state);
+					return content;
+				}
 				return render_fallback(state, props);
 			}),
 		instance,
@@ -1420,6 +1531,7 @@ function create_boundary_state() {
 		dropped: [],
 		stopping: null,
 		renders_fallback: false,
+		mounts_fallback: false,
 		fallback_rendered: null,
 		unmounting: false,
 		dropped_by: null,
