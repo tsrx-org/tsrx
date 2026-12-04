@@ -1,5 +1,12 @@
 # @tsrx/intellij-plugin
 
+## 0.0.115
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @tsrx/language-server@0.7.25
+
 ## 0.0.114
 
 ### Patch Changes

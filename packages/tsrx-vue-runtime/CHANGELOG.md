@@ -1,5 +1,58 @@
 # @tsrx/vue-runtime
 
+## 0.3.4
+
+### Patch Changes
+
+- [#1590](https://github.com/tsrx-org/tsrx/pull/1590)
+  [`fe7719a`](https://github.com/tsrx-org/tsrx/commit/fe7719a3ce354c84ec7b48ce21bd3bd24fb7f111)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On Vue, when a `@try`
+  body's own inline code throws while an enclosing `Suspense` is still pending,
+  and no `@try` further out takes the error (it goes to `app.config.errorHandler`,
+  or an `onErrorCaptured` hook stops it), the `@try` now also shows its `@catch`
+  once the `Suspense` stops waiting, if it is still there, still shows its body,
+  hasn't taken another error, no `KeepAlive` has put it away, and no leave
+  transition is running on the page around it. Before, its body kept its last
+  output. The error itself goes on exactly as before: the hooks and the app
+  handler see it as it comes, an error nothing handles is thrown or logged as
+  before, and a `@try` further out that took it still takes it. If the `@try`
+  throws as it renders, that render shows its `@catch` at once, unless another
+  error reached that render first, it was reset during that render, or a
+  `KeepAlive` has put it away.
+
+- [#1602](https://github.com/tsrx-org/tsrx/pull/1602)
+  [`341f68a`](https://github.com/tsrx-org/tsrx/commit/341f68a0663d13ee67c22782059714d1dbbcdb2c)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target, what
+  the setup statements of an `@if` branch or a `@switch` case provide with
+  `provide()` now reaches only the branch's output on the server too, as on the
+  client. On the client those statements run as the setup of the branch's own
+  `TsrxScope`. The server runs them in the setup of the component that renders the
+  branch, so what they provided reached that component's other children too
+  (siblings before and after the branch, other branches) and replaced what the
+  component itself provided for them; hydration then replaced the server's text
+  with the client's.
+
+- [#1601](https://github.com/tsrx-org/tsrx/pull/1601)
+  [`2971177`](https://github.com/tsrx-org/tsrx/commit/297117740f561fc1e8800a35075c426696aaaa2d)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the Vue target, a
+  `<select v-model>` again follows an option whose value changes when the option
+  renders in an `@if` branch that goes through `TsrxScope` (a branch with setup
+  statements, since [#1547](https://github.com/tsrx-org/tsrx/issues/1547)) or
+  `TsrxFragmentScope` (a branch of several nodes beside an expression child, since
+  [#1596](https://github.com/tsrx-org/tsrx/issues/1596)). Vapor applies a select's
+  model again after the effects of the instance it registered on run, and the
+  option's effects belonged to the scope, so the selection stayed where it was:
+  `value ""` and `selectedIndex -1` after an option took the selected value, or
+  the old option still selected after it lost it. While a scope renders an
+  `<option>` or `<optgroup>`, its effects now also apply its parent's select
+  models, client-only and after hydration. A scope that renders an option applies
+  its parent's select models after each of its updates, as its component's own
+  updates do, so a choice the model doesn't hold (between two options of one
+  value, or in a select bound with `value` and no `v-model`) resets then, as it
+  did before [#1547](https://github.com/tsrx-org/tsrx/issues/1547). A select in
+  the branch still registers with the scope, and a scope that renders no option
+  applies none of its parent's. Options in `@for` rows aren't covered yet.
+
 ## 0.3.3
 
 ### Patch Changes

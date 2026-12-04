@@ -1,5 +1,15 @@
 # @tsrx/typescript-plugin
 
+## 0.7.25
+
+### Patch Changes
+
+- Updated dependencies
+  [[`341f68a`](https://github.com/tsrx-org/tsrx/commit/341f68a0663d13ee67c22782059714d1dbbcdb2c),
+  [`2971177`](https://github.com/tsrx-org/tsrx/commit/297117740f561fc1e8800a35075c426696aaaa2d)]:
+  - @tsrx/vue@0.7.1
+  - @tsrx/content-mapper@0.1.6
+
 ## 0.7.24
 
 ### Patch Changes
