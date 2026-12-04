@@ -14,7 +14,8 @@ import { tsrxVue } from '../src/index.js';
 // them right away in that component's setup (`scope_content`); each render
 // here is what a client-only mount of the same component renders.
 const FIXTURES = {
-	'provide.tsrx': `import { inject, onErrorCaptured, onServerPrefetch, provide, watchEffect } from 'vue';
+	'provide.tsrx': `import { createSSRApp, defineComponent, getCurrentInstance, h, inject, onErrorCaptured, onServerPrefetch, provide, useId, watchEffect } from 'vue';
+import { renderToString } from 'vue/server-renderer';
 function Reader(props: { tag: string }) @{
 	const value = inject('key', 'none');
 	<i>{props.tag + ':' + value}</i>
@@ -174,6 +175,46 @@ export function Warns() @{
 			<p>{'warn:' + String(value)}</p>
 		}
 	</div>
+}
+const ParentProbe = defineComponent({
+	name: 'ParentProbe',
+	setup() {
+		const instance = getCurrentInstance();
+		return () =>
+			h('u', null, String(instance.proxy.$parent?.$options.name) + '/' + String(instance.parent.type.name));
+	},
+});
+// The branch's provides reach its output with no component added around it.
+export function ParentOf() @{
+	<div>
+		@if (true) {
+			provide('key', 'branch');
+			<ParentProbe />
+		}
+	</div>
+}
+function IdReader() @{
+	const id = useId();
+	<b>{id}</b>
+}
+export function Ids() @{
+	<div>
+		<IdReader />
+		@if (true) {
+			provide('key', 'branch');
+			<IdReader />
+		}
+		<IdReader />
+	</div>
+}
+export const reentered: string[] = [];
+// A setup that renders another app, whose scope renders while this setup runs.
+function Outer() @{
+	renderToString(createSSRApp(ParentOf)).then((html) => reentered.push(html));
+	<p>{'outer'}</p>
+}
+export function Reenters() @{
+	<Outer />
 }`,
 };
 
@@ -205,10 +246,12 @@ afterAll(async () => {
  * @param {string} name
  * @param {Record<string, unknown>} [props]
  * @param {string[]} [expected_warnings]
+ * @param {(app: import('vue').App) => void} [configure]
  */
-async function render(name, props, expected_warnings = []) {
+async function render(name, props, expected_warnings = [], configure) {
 	const module = await server.ssrLoadModule('/provide.tsrx');
 	const app = createSSRApp(module[name], props);
+	configure?.(app);
 	/** @type {string[]} */
 	const warnings = [];
 	app.config.warnHandler = (message) => {
@@ -281,5 +324,41 @@ describe("[vue] provide and inject in a branch's statements on the server", () =
 		expect(await render('Warns', undefined, ['injection "missing" not found.'])).toBe(
 			'<div><p>warn:undefined</p></div>',
 		);
+	});
+
+	// Children of the branch's output see the tree main renders: `$parent`
+	// skips the functional `TsrxScope`, and a global mixin runs on the
+	// components the page renders only.
+	it('add no component around the branch output', async () => {
+		expect(await render('ParentOf')).toBe('<div><u>ParentOf/TsrxScope</u></div>');
+		/** @type {string[]} */
+		const created = [];
+		await render('ParentOf', undefined, [], (app) => {
+			app.mixin({
+				created() {
+					created.push(String(this.$options.name));
+				},
+			});
+		});
+		expect(created).toEqual(['ParentOf', 'ParentProbe']);
+	});
+
+	it('add no component when renderToString runs in a setup', async () => {
+		const module = await server.ssrLoadModule('/provide.tsrx');
+		expect(await render('Reenters')).toBe('<p>outer</p>');
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(module.reentered.map((html) => html.replace(/<!--.*?-->/g, ''))).toEqual([
+			'<div><u>ParentOf/TsrxScope</u></div>',
+		]);
+	});
+
+	// A global `serverPrefetch` mixin makes each stateful component an async
+	// boundary for `useId()`.
+	it("leave useId() as without a branch's provides", async () => {
+		expect(
+			await render('Ids', undefined, [], (app) => {
+				app.mixin({ serverPrefetch() {} });
+			}),
+		).toBe('<div><b>v-0-0</b><b>v-0-1</b><b>v-0-2</b></div>');
 	});
 });

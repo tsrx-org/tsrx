@@ -111,7 +111,7 @@ export function scope_content(content) {
 	}
 	// As the scope's own setup on the client, a child of this component's,
 	// `provide` writes to a copy of this component's provides, which only the
-	// branch's output gets (`TsrxScopeProvides`), never this component's other
+	// branch's output gets (through `TsrxScope`'s own provides), never this component's other
 	// children: Vue's `provide` writes to the current instance's own provides
 	// once they differ from its parent's. What Vue runs for another component
 	// meanwhile, such as an error hook of a parent that a watcher's throw
@@ -129,45 +129,29 @@ export function scope_content(content) {
 		instance.provides = provides;
 	}
 	if (Reflect.ownKeys(own).length === 0) return () => rendered;
-	// What the statements provided reaches the branch's output through a
-	// component of its own around it.
-	const vnode = createVNode(ScopeProvides, { __provided: own, __rendered: rendered });
-	return () => vnode;
-}
-
-/**
- * On the server, gives what a branch's statements provided
- * (`scope_content`) to the branch's output, `__rendered`, which it renders as
- * is. It reads the provides it inherits as it sets up, after its component
- * has set up and prefetched, so what that component provides then reaches
- * the branch's output too. Made by a pure call, as a VDOM component only the
- * server renders.
- */
-const ScopeProvides = /* @__PURE__ */ create_scope_provides();
-
-/**
- * @returns {import('vue').Component}
- */
-function create_scope_provides() {
-	return {
-		name: 'TsrxScopeProvides',
-		// Not `provided` / `rendered`: `TsrxScope` passes it the attributes that
-		// fall through to the branch, which can have one of those names.
-		props: ['__provided', '__rendered'],
-		/** @param {Record<string, any>} props */
-		setup(props) {
-			const instance = /** @type {ProvidingInstance} */ (
-				/** @type {unknown} */ (getCurrentInstance())
-			);
-			const provides = /** @type {Record<PropertyKey, unknown>} */ (
-				Object.create(instance.provides)
-			);
-			const provided = /** @type {Record<PropertyKey, unknown>} */ (props.__provided);
-			for (const key of Reflect.ownKeys(provided)) provides[key] = provided[key];
-			instance.provides = provides;
-			return () => props.__rendered;
-		},
+	/** @returns {unknown} */
+	const provide_to_output = () => {
+		// `TsrxScope` calls this as Vue's server renderer renders it as a
+		// functional component: its instance is the rendering one, which a vnode
+		// made now records as its `ctx` (`getCurrentInstance()` prefers a setup
+		// running around the render, as when `renderToString` is called in a
+		// setup). The scope's children inherit its provides, so what the
+		// statements provided reaches the branch's output only, and no component
+		// is added: `$parent`, global mixins and `useId()` see main's tree.
+		const scope =
+			/** @type {{ ctx: (ProvidingInstance & { props: Record<string, unknown> }) | null }} */ (
+				/** @type {unknown} */ (createVNode('i'))
+			).ctx;
+		if (scope && scope.props.__content === provide_to_output) {
+			const inherited = /** @type {Record<PropertyKey, unknown>} */ (Object.create(scope.provides));
+			for (const key of Reflect.ownKeys(own)) {
+				inherited[key] = /** @type {Record<PropertyKey, unknown>} */ (own)[key];
+			}
+			scope.provides = inherited;
+		}
+		return rendered;
 	};
+	return provide_to_output;
 }
 
 /**
