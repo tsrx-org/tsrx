@@ -1,11 +1,19 @@
+import * as Vue from 'vue';
 import {
+	createApp,
 	createVaporApp,
+	defineComponent,
 	defineVaporAsyncComponent,
+	h,
+	KeepAlive,
+	onErrorCaptured,
 	onMounted,
 	ref,
 	Suspense,
 	vaporInteropPlugin,
+	watch,
 } from 'vue';
+import { TsrxErrorBoundary, TsrxFragmentErrorBoundary } from '@tsrx/vue/error-boundary';
 
 // A @try whose own inline code throws while its Suspense is pending: the
 // error goes on as before, to the @try around it or the app handler. These
@@ -198,6 +206,387 @@ describe('tsrx-vue a @try whose own inline code throws while its Suspense is pen
 		finish_y(Done);
 		await wait(120);
 		expect(container.querySelector('.t-caught')?.textContent).toBe('E');
+		app.unmount();
+	});
+});
+
+// Each of these ends as on main, or with the @try's own @catch added where
+// main only passed the error on.
+describe('tsrx-vue a @try that holds its own error while its Suspense is pending', () => {
+	const vapor = Vue as unknown as {
+		createComponent: (component: unknown) => unknown;
+		defineVaporComponent: (setup: () => unknown) => unknown;
+	};
+	const text = (tag: string, value: string) =>
+		Object.assign(document.createElement(tag), { textContent: value });
+	const html = () => container.innerHTML.replace(/<!--[^]*?-->/g, '');
+	const catches: string[] = [];
+	const caught = (name: string) => (error: unknown) => {
+		catches.push(name + ' ' + (error as Error).message);
+		return text('b', name + ' ' + (error as Error).message);
+	};
+	const boundary = (
+		content: () => unknown,
+		fallback: (error: unknown, reset: () => void) => unknown,
+		fragment = false,
+	) =>
+		h((fragment ? TsrxFragmentErrorBoundary : TsrxErrorBoundary) as never, { content, fallback });
+	const throws = (source: { value: unknown }, message: string) =>
+		watch(
+			source,
+			() => {
+				if (source.value) throw new Error(message);
+			},
+			{ flush: 'sync' },
+		);
+	let finish: () => void = () => {};
+	const Load = defineComponent({
+		async setup() {
+			await new Promise<void>((resolve) => (finish = resolve));
+			return () => h('u', 'ready');
+		},
+	});
+	function mount(Root: unknown) {
+		const handled: string[] = [];
+		const app = createApp(Root as never).use(vaporInteropPlugin);
+		app.config.errorHandler = (error) => handled.push((error as Error).message);
+		app.mount(container);
+		return { app, handled };
+	}
+
+	beforeEach(() => {
+		catches.length = 0;
+	});
+
+	it('shows the component error whose swap waited, not its own error after it', async () => {
+		const component_bad = ref(false);
+		const own_bad = ref(false);
+		let resolve_load: (value: unknown) => void = () => {};
+		const Blocking = vapor.defineVaporComponent(
+			() => new Promise((resolve) => (resolve_load = resolve)),
+		);
+		const Child = defineComponent({
+			setup() {
+				throws(component_bad, 'component');
+				return () => h('p', 'child');
+			},
+		});
+		const Root = {
+			setup: () => () =>
+				h(Suspense, null, {
+					default: () =>
+						boundary(
+							() => {
+								throws(own_bad, 'own');
+								return [
+									vapor.createComponent(Blocking),
+									vapor.createComponent(Child),
+									text('p', 'body'),
+								];
+							},
+							caught('catch'),
+							true,
+						),
+					fallback: () => h('i', 'wait'),
+				}),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		component_bad.value = true;
+		await flush();
+		own_bad.value = true;
+		await flush();
+		resolve_load(text('u', 'ready'));
+		await wait(70);
+		expect(html()).toBe('<b>catch component</b>');
+		expect(catches).toEqual(['catch component']);
+		expect(handled).toEqual(['own']);
+		app.unmount();
+	});
+
+	it('shows the component error it swapped in at once, not its own error before that render', async () => {
+		const bad = ref(false);
+		const Child = vapor.defineVaporComponent(() => {
+			throws(bad, 'component');
+			return text('p', 'child');
+		});
+		const Root = {
+			setup: () => () =>
+				h(Suspense, null, {
+					default: () =>
+						h('section', [
+							h(Load),
+							boundary(
+								() => {
+									const child = vapor.createComponent(Child);
+									throws(bad, 'own');
+									return [child, text('p', 'body')];
+								},
+								caught('catch'),
+								true,
+							),
+						]),
+					fallback: () => h('i', 'wait'),
+				}),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		bad.value = true;
+		await flush();
+		finish();
+		await wait(70);
+		expect(html()).toBe('<section><u>ready</u><b>catch component</b></section>');
+		expect(catches).toEqual(['catch component']);
+		expect(handled).toEqual(['own']);
+		app.unmount();
+	});
+
+	// A1_2: the @try around takes both, and puts first the one the hook set
+	// off, which then shows here, as before.
+	for (const outer of [true, false]) {
+		it(`shows ${outer ? 'what the @try around puts first' : 'its first own error'} when a hook on the way sets off another as it renders`, async () => {
+			const ping = ref(0);
+			const seen: string[] = [];
+			const Relay = defineComponent({
+				setup() {
+					onErrorCaptured((error) => {
+						seen.push((error as Error).message);
+						if ((error as Error).message === 'A') ping.value++;
+					});
+					return () =>
+						h(Suspense, null, {
+							default: () =>
+								h('section', [
+									h(Load),
+									boundary(() => {
+										throws(ping, 'B');
+										watch(
+											() => 1,
+											() => {
+												throw new Error('A');
+											},
+											{ immediate: true },
+										);
+										return text('p', 'body');
+									}, caught('inner')),
+								]),
+							fallback: () => h('i', 'wait'),
+						});
+				},
+			});
+			const Root = {
+				setup: () => () =>
+					outer ? boundary(() => vapor.createComponent(Relay), caught('outer')) : h(Relay),
+			};
+			const { app, handled } = mount(Root);
+			await flush();
+			finish();
+			await wait(70);
+			expect(seen).toEqual(['A', 'B']);
+			if (outer) {
+				expect(html()).toBe('<section><u>ready</u><b>inner B</b></section>');
+				expect(handled).toEqual([]);
+			} else {
+				expect(html()).toBe('<section><u>ready</u><b>inner A</b></section>');
+				expect(handled).toEqual(['B', 'A']);
+			}
+			app.unmount();
+		});
+	}
+
+	it('shows nothing on a page a KeepAlive put away before its Suspense settled', async () => {
+		const bad = ref(false);
+		const page = ref(true);
+		const Page = defineComponent({
+			setup: () => () =>
+				h(Suspense, null, {
+					default: () =>
+						h('section', [
+							h(Load),
+							boundary(() => {
+								throws(bad, 'A');
+								return text('p', 'body');
+							}, caught('inner')),
+						]),
+					fallback: () => h('i', 'wait'),
+				}),
+		});
+		const Other = { render: () => h('p', 'other') };
+		const Root = {
+			setup: () => () => h(KeepAlive, null, { default: () => (page.value ? h(Page) : h(Other)) }),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		bad.value = true;
+		await flush();
+		page.value = false;
+		await flush();
+		finish();
+		await wait(0);
+		expect(catches).toEqual([]);
+		page.value = true;
+		await wait(70);
+		expect(html()).toBe('<section><u>ready</u><p>body</p></section>');
+		expect(catches).toEqual([]);
+		expect(handled).toEqual(['A']);
+		app.unmount();
+	});
+
+	// Vue sets `isDeactivated` in the Suspense's effects, after the check's.
+	// Brought back before the settle, the page is a new one: the KeepAlive
+	// caches it only once it has mounted.
+	for (const back of [false, true]) {
+		it(`shows nothing on a page a KeepAlive inside its Suspense put away${back ? ' and brought back' : ''} before it settled`, async () => {
+			const bad = ref(false);
+			const page = ref(true);
+			const Page = defineComponent({
+				setup: () => () =>
+					boundary(() => {
+						throws(bad, 'A');
+						return text('p', 'body');
+					}, caught('inner')),
+			});
+			const Other = { render: () => h('p', 'other') };
+			const Root = {
+				setup: () => () =>
+					h(Suspense, null, {
+						default: () =>
+							h('section', [
+								h(Load),
+								h(KeepAlive, null, { default: () => (page.value ? h(Page) : h(Other)) }),
+							]),
+						fallback: () => h('i', 'wait'),
+					}),
+			};
+			const { app, handled } = mount(Root);
+			await flush();
+			bad.value = true;
+			await flush();
+			page.value = false;
+			await flush();
+			if (back) {
+				page.value = true;
+				await flush();
+			}
+			finish();
+			await wait(0);
+			expect(catches).toEqual([]);
+			page.value = true;
+			await wait(70);
+			expect(html()).toBe('<section><u>ready</u><p>body</p></section>');
+			expect(catches).toEqual([]);
+			expect(handled).toEqual(['A']);
+			app.unmount();
+		});
+	}
+
+	// Without `took`, it showed its @catch inside the pending outer Suspense
+	// once its own settled, before the @try around it swapped it out.
+	it('leaves its error to the @try around it whose swap waits for the Suspense around that', async () => {
+		const bad = ref(false);
+		let finish_y: (value: unknown) => void = () => {};
+		let finish_z: () => void = () => {};
+		const Z = defineComponent({
+			async setup() {
+				await new Promise<void>((resolve) => (finish_z = resolve));
+				return () => h('u', 'z');
+			},
+		});
+		const Y = vapor.defineVaporComponent(() => new Promise((resolve) => (finish_y = resolve)));
+		const Inner = defineComponent({
+			setup: () => () =>
+				h(Suspense, null, {
+					default: () =>
+						h('section', [
+							h(Z),
+							boundary(() => {
+								throws(bad, 'A');
+								return text('p', 'body');
+							}, caught('inner')),
+						]),
+					fallback: () => h('i', 'wait'),
+				}),
+		});
+		const Root = {
+			setup: () => () =>
+				h(Suspense, null, {
+					default: () =>
+						h('main', [
+							h(Load),
+							boundary(
+								() => [vapor.createComponent(Y), vapor.createComponent(Inner)],
+								caught('outer'),
+								true,
+							),
+						]),
+					fallback: () => h('i', 'wait'),
+				}),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		bad.value = true;
+		await flush();
+		finish_z();
+		await wait(120);
+		expect(catches).toEqual([]);
+		finish_y(text('u', 'y'));
+		await wait(0);
+		finish();
+		await wait(70);
+		expect(html()).toBe('<main><u>ready</u><b>outer A</b></main>');
+		expect(catches).toEqual(['outer A']);
+		expect(handled).toEqual([]);
+		app.unmount();
+	});
+
+	// The reset's render hasn't run yet: the old body's watcher still throws.
+	it('shows an error that comes right after a reset, in place of the one held before it', async () => {
+		const message = ref('');
+		let seed = true;
+		let retry: () => void = () => {};
+		const Root = {
+			setup: () => () =>
+				h(Suspense, null, {
+					default: () =>
+						h('section', [
+							h(Load),
+							boundary(
+								() => {
+									if (seed) throw new Error('seed');
+									watch(
+										message,
+										() => {
+											if (message.value) throw new Error(message.value);
+										},
+										{ flush: 'sync' },
+									);
+									return text('p', 'body');
+								},
+								(error, reset) => {
+									retry = reset;
+									return caught('inner')(error);
+								},
+							),
+						]),
+					fallback: () => h('i', 'wait'),
+				}),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		seed = false;
+		retry();
+		await flush();
+		message.value = 'A';
+		await flush();
+		message.value = '';
+		retry();
+		message.value = 'B';
+		await flush();
+		finish();
+		await wait(70);
+		expect(html()).toBe('<section><u>ready</u><b>inner B</b></section>');
+		expect(catches).toEqual(['inner seed', 'inner B']);
+		expect(handled).toEqual(['A', 'B']);
 		app.unmount();
 	});
 });

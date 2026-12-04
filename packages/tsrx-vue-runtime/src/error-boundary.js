@@ -69,6 +69,9 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * a swap still waiting from before then no longer applies
  * @property {number} waits counts the swaps that waited: only the latest one
  * still applies, as the latest error would have shown
+ * @property {number} waited_at the `epoch` as the latest swap that waited
+ * began: while it is still the `epoch`, that swap applies, and shows its
+ * error before any the boundary holds (`hold_until_settled`)
  * @property {unknown} rendered the blocks the boundary renders into
  * @property {HeldError | null} held an error the boundary's own inline code
  * threw while its `Suspense` waited, which it shows once that stops waiting
@@ -110,6 +113,10 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * @typedef {object} RenderFrame
  * @property {unknown} instance the instance current while the boundary renders
  * @property {unknown[]} errors what its content threw, first one first
+ * @property {unknown[]} own what the boundary's own inline code threw as it
+ * rendered while its `Suspense` waited, which went on as before: the render
+ * shows the first of them only if nothing else reached `errors`
+ * (`take_own_errors`)
  */
 
 /** @type {WeakMap<ComponentInternalInstance, BoundaryState>} */
@@ -1007,7 +1014,7 @@ export function TsrxErrorBoundary(props, ctx) {
 				state.stopping?.end();
 
 				/** @type {RenderFrame} */
-				const frame = { instance: vapor.currentInstance, errors: [] };
+				const frame = { instance: vapor.currentInstance, errors: [], own: [] };
 				/** @type {unknown} */
 				let content;
 				// The content's effects, and the components it creates, live in a
@@ -1025,6 +1032,7 @@ export function TsrxErrorBoundary(props, ctx) {
 				} finally {
 					rendering.pop();
 				}
+				if (frame.errors.length === 0 && frame.own.length > 0) frame.errors.push(frame.own[0]);
 				if (frame.errors.length === 0) {
 					noted();
 					return content;
@@ -1440,6 +1448,7 @@ function create_boundary_state() {
 		dropped_by: null,
 		epoch: 0,
 		waits: 0,
+		waited_at: -1,
 		rendered: undefined,
 		held: null,
 		wake: null,
@@ -1575,6 +1584,7 @@ function initialize_boundary_state(instance) {
 		} else {
 			const at = state.epoch;
 			const ticket = ++state.waits;
+			state.waited_at = at;
 			// Whether this swap still applies: no reset or other error since,
 			// and no later error waiting, and the boundary still there.
 			const current = () =>
@@ -1639,6 +1649,19 @@ function took(error, source) {
 }
 
 /**
+ * Whether `held` still applies to the boundary with `state`: it hasn't reset
+ * or taken another error since. One it took before is about to show, and
+ * the boundary holds nothing then (`hold_until_settled`).
+ *
+ * @param {BoundaryState} state
+ * @param {HeldError} held
+ * @returns {boolean}
+ */
+function applies(state, held) {
+	return held.at === state.epoch && held.ticket === state.waits;
+}
+
+/**
  * Whether `instance` or a component around it is deactivated: a `KeepAlive`
  * has put it away.
  *
@@ -1666,16 +1689,22 @@ function deactivated(instance) {
  * `Suspense` that counts towards it), and it would then wait for good.
  *
  * It holds the first such error, as with nothing pending the first would
- * have swapped the body out. It shows it only while it stays and shows its
- * content: not after a reset or another error it took, once it goes, or if a
- * `KeepAlive` puts it away while the `Suspense` waits.
+ * have swapped the body out, and none while it is about to show another
+ * error it took, at once or once a swap that waits ends: that one shows, as
+ * before. It shows the held error only while it stays and shows its content:
+ * not after a reset or another error it took, once it goes, or while a
+ * `KeepAlive` has put it away, then or as the `Suspense` settles. An error
+ * held before a reset no longer applies: one after it takes its place.
  *
  * A `Suspense` runs its `effects` as it resolves, or moves them to a pending
  * `Suspense` around it; it drops them when a new round replaces the branch
  * it waits for, so the boundary also checks every `ROUND_RECHECK_MS`, as a
- * waiting swap does, and as it goes or resets (`wake`). One check waits per
- * boundary; it ends, removing what it added to the `effects`, once it has
- * shown the error or there is none to show.
+ * waiting swap does, and as it goes or resets (`wake`). The check after the
+ * `effects` waits for the flush to end, so it sees what the rest of them
+ * did, such as a `KeepAlive` inside the `Suspense` putting the boundary away
+ * or a mounted hook removing it. One check waits per boundary; it ends,
+ * removing what it added to the `effects`, once it has shown the error or
+ * there is none to show.
  *
  * @param {ComponentInternalInstance} instance
  * @param {BoundaryState} state
@@ -1686,7 +1715,8 @@ function deactivated(instance) {
  * @param {(captured_error: unknown, source: unknown, info?: unknown) => false | undefined} capture
  */
 function hold_until_settled(instance, state, suspense, error, source, info, capture) {
-	if (state.held && !state.held.taken) return;
+	if (state.caught || state.waited_at === state.epoch) return;
+	if (state.held && !state.held.taken && applies(state, state.held)) return;
 	/** @type {HeldError} */
 	const held = (state.held = { error, info, taken: false, at: state.epoch, ticket: state.waits });
 	held_errors.set(/** @type {object} */ (source), held);
@@ -1696,13 +1726,9 @@ function hold_until_settled(instance, state, suspense, error, source, info, capt
 	const check = (poll) => {
 		if (done) return;
 		const shown = state.held;
-		const current =
-			shown &&
-			!shown.taken &&
-			!is_gone(instance, state) &&
-			shown.at === state.epoch &&
-			shown.ticket === state.waits;
-		if (current && suspense.pendingBranch && !suspense.isUnmounted && !deactivated(instance)) {
+		const current = !!shown && !shown.taken && applies(state, shown) && !is_gone(instance, state);
+		const away = deactivated(instance);
+		if (current && suspense.pendingBranch && !suspense.isUnmounted && !away) {
 			if (poll) setTimeout(() => check(true), ROUND_RECHECK_MS);
 			return;
 		}
@@ -1719,11 +1745,15 @@ function hold_until_settled(instance, state, suspense, error, source, info, capt
 		}
 		// Once its `Suspense` has settled; one that went away while the
 		// boundary stays, as in a `KeepAlive`, left it nowhere to show it.
-		if (current && !suspense.pendingBranch && !suspense.isUnmounted) {
-			capture(shown.error, instance, shown.info);
+		if (current && !suspense.pendingBranch && !suspense.isUnmounted && !away) {
+			capture(
+				/** @type {HeldError} */ (shown).error,
+				instance,
+				/** @type {HeldError} */ (shown).info,
+			);
 		}
 	};
-	const settled = () => check(false);
+	const settled = () => queueMicrotask(() => check(false));
 	suspense.effects?.push(settled);
 	// After the render or unmount that removes the boundary, or the reset, has
 	// ended.
@@ -1788,9 +1818,11 @@ function take_own_errors(instance, state, capture) {
 				return;
 			}
 			// Thrown as the boundary renders: that render also shows the
-			// `@catch` at once, as a `@try` around it has it do.
+			// `@catch` at once, as a `@try` around it has it do, unless
+			// something else reached the render first, such as an error a
+			// hook on the way set off, which a `@try` around it puts first.
 			const frame = find_render_frame(instance, instance);
-			if (frame) frame.errors.push(captured_error);
+			if (frame) frame.own.push(captured_error);
 			else hold_until_settled(instance, state, suspense, captured_error, source, info, capture);
 			return;
 		}
