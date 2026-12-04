@@ -7961,18 +7961,19 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 				const Child = 'unused';
 				return Child;
 			}
+			export function elsewhere() {
+				let Counter: any = null;
+				Counter = 'unused';
+				return Counter;
+			}
+			const Counter = Child;
 			const Shadowed = 'Registered';
-			let ByNonNull: any = Child;
-			let ByForOf: any = Child;
-			let ByAssertion: any = Child;
 			let ReadOnly: any = Child;
-			let ToComponent: any = null;
+			let Reassigned: any = Child;
+			let ByNonNull: any = Child;
 			export function swap(list: unknown[]) {
-				ToComponent = Child;
-				ByNonNull! = 'Registered';
-				for (ByForOf of ['Registered']) {
-				}
-				(ByAssertion as any) = 'Registered';
+				Reassigned = 'Registered';
+				ByNonNull! = 'section';
 				const [first = ReadOnly] = list;
 				return first;
 			}
@@ -7983,7 +7984,7 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 						@if (props.on) {
 							<>
 								<Child />
-								<i />
+								<Counter />
 							</>
 						}
 						{props.name}
@@ -8001,12 +8002,12 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 						@if (props.on) {
 							<>
 								<ReadOnly />
-								<ToComponent />
+								<i />
 							</>
 						}
 						{props.name}
 					</section>
-					<article>
+					<nav>
 						@if (props.on) {
 							<>
 								<ByNonNull />
@@ -8014,42 +8015,102 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 							</>
 						}
 						{props.name}
-					</article>
-					<aside>
-						@if (props.on) {
-							<>
-								<ByForOf />
-								<i />
-							</>
-						}
-						{props.name}
-					</aside>
-					<nav>
-						@if (props.on) {
-							<>
-								<ByAssertion />
-								<i />
-							</>
-						}
-						{props.name}
 					</nav>
+					<article>
+						@if (props.on) {
+							<>
+								<Reassigned />
+								<i />
+							</>
+						}
+						{props.name}
+					</article>
 				</>
 			}`,
 			'App.tsrx',
 		);
 
-		// A same-named string in another function, or in an outer scope the
-		// component shadows, isn't what the tag reads; reading a binding in a
-		// destructuring default doesn't assign it, and assigning a component
-		// gives it no string.
+		// A same-named string, or a same-named binding assigned again, in
+		// another function or in an outer scope the component shadows, isn't
+		// what the tag reads, and reading a binding in a destructuring default
+		// doesn't assign it.
 		expect(flat(code)).toContain(flat(`<div><__TsrxFragmentScope v-if={props.on}`));
 		expect(flat(code)).toContain(flat(`<p><__TsrxFragmentScope v-if={props.on}`));
 		expect(flat(code)).toContain(flat(`<section><__TsrxFragmentScope v-if={props.on}`));
-		// A write through `!`, `as` or a `for … of` head may give the binding a
-		// string, which would resolve against the scope.
-		expect(flat(code)).toContain(flat(`<article>{props.on ? <><ByNonNull /><i /></> : null}`));
-		expect(flat(code)).toContain(flat(`<aside>{props.on ? <><ByForOf /><i /></> : null}`));
-		expect(flat(code)).toContain(flat(`<nav>{props.on ? <><ByAssertion /><i /></> : null}`));
+		// A write the analysis doesn't mark as a reassignment (behind `!`, or a
+		// `for … of` head) counts as on main: not at all. Its string may name
+		// an element, which renders in the scope.
+		expect(flat(code)).toContain(flat(`<nav><__TsrxFragmentScope v-if={props.on}`));
+		// The tag's own binding, assigned again, may hold a string.
+		expect(flat(code)).toContain(flat(`<article>{props.on ? <><Reassigned /><i /></> : null}`));
+	});
+
+	it("resolves a fragment branch's component tag in a parameter default outside the function's body", () => {
+		const { code } = compile(
+			`function Registered() @{
+				<b>{'registered'}</b>
+			}
+			const Tag = 'Registered';
+			function make(
+				name: string,
+				output = <div>
+					@if (name) {
+						<>
+							<Tag />
+							<i />
+						</>
+					}
+					{name}
+				</div>,
+			) {
+				const Tag = Registered;
+				return output;
+			}
+			function own(
+				Tag: any,
+				output = <p>
+					@if (Tag) {
+						<>
+							<Tag />
+							<i />
+						</>
+					}
+					{String(Tag)}
+				</p>,
+			) {
+				return output;
+			}
+			const named = function Named(
+				output = <section>
+					@if (output) {
+						<>
+							<Named />
+							<i />
+						</>
+					}
+					{'named'}
+				</section>,
+			) {
+				const Named = 'Registered';
+				return [output, Named];
+			};
+			export function App(props: { name: string }) @{
+				<>
+					{make(props.name)}
+					{own(Registered)}
+					{named()}
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// A parameter's default can't see what the function's body declares:
+		// `<Tag />` there reads the module's string.
+		expect(flat(code)).toContain(flat(`<div>{name ? <><Tag /><i /></> : null}`));
+		// It sees the function's parameters, and a function expression's own
+		// name.
+		expect(flat(code)).toContain(flat(`<p><__TsrxFragmentScope v-if={Tag}`));
+		expect(flat(code)).toContain(flat(`<section><__TsrxFragmentScope v-if={output}`));
 	});
 
 	it("keeps main's lowering where scoping a fragment branch would leave another choice a createIf, and scopes a dynamic tag beside a @try as main does", () => {

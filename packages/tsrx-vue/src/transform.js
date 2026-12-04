@@ -3693,111 +3693,6 @@ function scope_element_if(node, transform_context, merges, dynamic_tags, fragmen
 	return scope_statement_branches(node, transform_context, dynamic_tags);
 }
 
-/** Factories whose result, held in a binding, is a component. */
-const COMPONENT_FACTORIES = new Set([
-	'defineVaporComponent',
-	'defineComponent',
-	'defineAsyncComponent',
-	'defineVaporAsyncComponent',
-]);
-
-/**
- * Whether `binding`, which a component tag reads, holds a component: an
- * import from a component module or a package (`imports_component`; an
- * import namespace, for a member tag), or a binding that starts as a
- * component (a function or class, a function or class expression, a call of
- * an imported component factory, another such name), and that no write may
- * give a string (`writes_string`).
- *
- * @param {Binding} binding
- * @param {boolean} member Whether the tag reads a member of it (`<ns.Button>`).
- * @param {Set<Binding>} [following] bindings whose check is under way, against cycles
- * @returns {boolean}
- */
-function holds_component(binding, member, following = new Set()) {
-	const known = member ? undefined : owner_resolver?.components?.get(binding);
-	if (known !== undefined) return known;
-	if (following.has(binding)) {
-		component_cycles += 1;
-		return false;
-	}
-	const cycles = component_cycles;
-	following.add(binding);
-	let result = false;
-	try {
-		const writes = binding.references.filter(written);
-		result =
-			!(binding.reassigned && !writes.length) &&
-			!writes.some((reference) => writes_string(reference, following)) &&
-			(binding.declaration_kind === 'import'
-				? imports_component(binding, member)
-				: !member && is_component_binding(binding, following));
-	} finally {
-		following.delete(binding);
-	}
-	// Each binding's answer once per transform, against an exponential walk
-	// through aliases; not one cut short by a cycle, which is conservative.
-	if (!member && owner_resolver && cycles === component_cycles) {
-		(owner_resolver.components ??= new Map()).set(binding, result);
-	}
-	return result;
-}
-
-/** How many times `holds_component` met a binding it was already checking. */
-let component_cycles = 0;
-
-/**
- * Whether an import binding comes from where a component would: a package,
- * or a module whose extension is a component file's (`.tsrx`, `.vue`,
- * `.tsx`, `.jsx`). A string a plain module exports (`./names`) would
- * resolve by name. For a member tag (`<ns.Button>`), only a namespace
- * import: a member of a default or named import may be a string
- * (`<Child.name>`).
- *
- * @param {Binding} binding
- * @param {boolean} member
- * @returns {boolean}
- */
-function imports_component(binding, member) {
-	const declaration = /** @type {AST.ImportDeclaration | null} */ (
-		/** @type {unknown} */ (binding.initial)
-	);
-	const source = declaration?.source?.value;
-	if (
-		member &&
-		declaration?.specifiers.find(({ local }) => local === binding.node)?.type !==
-			'ImportNamespaceSpecifier'
-	) {
-		return false;
-	}
-	return (
-		typeof source === 'string' &&
-		(!/^[./]/.test(source) || /\.(tsrx|vue|tsx|jsx)(\?.*)?$/.test(source))
-	);
-}
-
-/**
- * Whether `binding` starts as a component: a function or class declaration,
- * or a `const` / `let` / `var` whose initializer is a component as a value.
- *
- * @param {Binding} binding
- * @param {Set<Binding>} following
- * @returns {boolean}
- */
-function is_component_binding(binding, following) {
-	if (binding.declaration_kind === 'function') return true;
-	const initial = /** @type {AST.Node | null} */ (binding.initial);
-	if (!initial) return false;
-	if (initial.type === 'ClassDeclaration' || initial.type === 'FunctionDeclaration') return true;
-	// A name destructured out of the initializer holds a part of it.
-	const declarator = binding.references.find(({ node }) => node === binding.node)?.path.at(-1);
-	if (declarator?.type !== 'VariableDeclarator' || declarator.id !== binding.node) return false;
-	return (
-		['const', 'let', 'var'].includes(String(binding.declaration_kind)) &&
-		is_component_value(initial, following)
-	);
-}
-
 /**
  * Whether one of `children` is an element as main lowers them: an element, a
  * fragment, a `@switch`, a `@try`'s boundary or `Suspense`, which
@@ -4108,9 +4003,7 @@ function resolves_in_owner(node, fragment = false) {
  * @returns {boolean}
  */
 function holds_string(name) {
-	// vue-jsx-vapor renders a tag that doesn't start with a lowercase letter
-	// as a component (`<_Tag />`, `<$Tag />`).
-	if (/^[a-z]/.test(name.name)) return false;
+	if (!/^[A-Z]/.test(name.name)) return false;
 	const binding = tag_binding(name);
 	if (binding === undefined) return named_string(name.name, new Set());
 	return !!binding && binding_holds_string(binding, new Set());
@@ -4118,9 +4011,9 @@ function holds_string(name) {
 
 /**
  * The binding a JSX tag name reads, which the scope analysis doesn't record
- * as a reference: the name's binding in the innermost scope around the tag.
- * `null` for a global; `undefined` without the scope analysis, or for a tag
- * the transform made.
+ * as a reference: the innermost declaration of that name in a scope around
+ * the tag that the tag can see (`hidden_at`). `null` for a global;
+ * `undefined` without the scope analysis, or for a tag the transform made.
  *
  * @param {ESTreeJSX.JSXIdentifier} name
  * @returns {Binding | null | undefined}
@@ -4128,9 +4021,8 @@ function holds_string(name) {
 function tag_binding(name) {
 	const position = /** @type {{ start?: unknown }} */ (/** @type {unknown} */ (name)).start;
 	if (!owner_resolver || typeof position !== 'number') return undefined;
-	/** @type {ScopeInterface | null} */
-	let innermost = null;
-	let size = Infinity;
+	/** @type {Array<{ node: AST.Node, scope: ScopeInterface, size: number }>} */
+	const around = [];
 	for (const [node, scope] of owner_resolver.analysis.scopes) {
 		const { start, end } = /** @type {{ start?: unknown, end?: unknown }} */ (
 			/** @type {unknown} */ (node)
@@ -4139,22 +4031,66 @@ function tag_binding(name) {
 			typeof start === 'number' &&
 			typeof end === 'number' &&
 			start <= position &&
-			position < end &&
-			end - start < size
+			position < end
 		) {
-			innermost = scope;
-			size = end - start;
+			around.push({ node, scope, size: end - start });
 		}
 	}
-	return (innermost ?? owner_resolver.analysis.scope).get(name.name);
+	around.sort((a, b) => a.size - b.size);
+	for (const { node, scope } of around) {
+		const binding = scope.declarations.get(name.name);
+		if (binding && !hidden_at(node, binding, position)) return binding;
+	}
+	return owner_resolver.analysis.scope.declarations.get(name.name) ?? null;
+}
+
+/**
+ * Whether `binding`, which the analysis declares in the scope of `node`, is
+ * out of sight at `position`, where the analysis's one scope covers code
+ * that JavaScript keeps apart: a function's parameters see its parameters
+ * and its own name, never what its body declares, and a `switch`'s
+ * discriminant sees nothing its cases declare.
+ *
+ * @param {AST.Node} node
+ * @param {Binding} binding
+ * @param {number} position
+ * @returns {boolean}
+ */
+function hidden_at(node, binding, position) {
+	if (node.type === 'SwitchStatement') return contains(node.discriminant, position);
+	if (
+		node.type !== 'FunctionDeclaration' &&
+		node.type !== 'FunctionExpression' &&
+		node.type !== 'ArrowFunctionExpression'
+	) {
+		return false;
+	}
+	return (
+		node.params.some((param) => contains(/** @type {AST.Node} */ (param), position)) &&
+		binding.declaration_kind !== 'param' &&
+		binding.declaration_kind !== 'rest_param' &&
+		// A named function expression's own name, in its scope too.
+		!(node.type === 'FunctionExpression' && binding.node === node.id)
+	);
+}
+
+/**
+ * @param {AST.Node} node
+ * @param {number} position
+ * @returns {boolean}
+ */
+function contains(node, position) {
+	const { start, end } = /** @type {{ start?: unknown, end?: unknown }} */ (
+		/** @type {unknown} */ (node)
+	);
+	return (
+		typeof start === 'number' && typeof end === 'number' && start <= position && position < end
+	);
 }
 
 /**
  * Whether `binding` may hold a string: it starts as one (`string_valued`),
- * or a write may give it one (`writes_string`): an assignment, also through
- * `!`, `as` or `satisfies` (`Tag! = …`) or a destructuring pattern, or a
- * `for (Tag of …)` / `for (Tag in …)` head. A reassignment the references
- * don't show counts too.
+ * or it is assigned again, which may give it one.
  *
  * @param {Binding} binding
  * @param {Set<Binding | string>} seen bindings and names already followed, against cycles
@@ -4163,161 +4099,16 @@ function tag_binding(name) {
 function binding_holds_string(binding, seen) {
 	if (seen.has(binding)) return false;
 	seen.add(binding);
-	const writes = binding.references.filter(written);
-	if (binding.reassigned && !writes.length) return true;
-	if (writes.some((reference) => writes_string(reference))) return true;
-	return !!binding.initial && string_valued(/** @type {AST.Node} */ (binding.initial), seen);
+	return (
+		binding.reassigned ||
+		(!!binding.initial && string_valued(/** @type {AST.Node} */ (binding.initial), seen))
+	);
 }
 
 /**
- * Whether a write (`written`) may give its binding a string: an assignment
- * of a value that isn't a component (`is_component_value`), a compound
- * assignment other than `||=`, `&&=` and `??=` of one, a destructuring
- * pattern, a `for … in` head, or a `for … of` head over anything but an
- * array of components.
- *
- * @param {{ node: AST.Identifier, path: AST.Node[] }} reference
- * @param {Set<Binding>} [following] bindings whose component check is under way, against cycles
- * @returns {boolean}
- */
-function writes_string({ node, path }, following = new Set()) {
-	/** @type {AST.Node} */
-	let child = node;
-	for (let index = path.length - 1; index >= 0; index--) {
-		const parent = path[index];
-		if (parent.type === 'AssignmentExpression') {
-			return (
-				child !== node ||
-				!['=', '||=', '&&=', '??='].includes(parent.operator) ||
-				!is_component_value(/** @type {AST.Node} */ (parent.right), following)
-			);
-		}
-		if (parent.type === 'ForInStatement') return true;
-		if (parent.type === 'ForOfStatement') {
-			const right = unwrap_expression(/** @type {AST.Node} */ (parent.right));
-			return (
-				child !== node ||
-				right.type !== 'ArrayExpression' ||
-				!right.elements.every(
-					(element) =>
-						!!element &&
-						element.type !== 'SpreadElement' &&
-						is_component_value(/** @type {AST.Node} */ (element), following),
-				)
-			);
-		}
-		if (
-			parent.type === 'TSNonNullExpression' ||
-			parent.type === 'TSAsExpression' ||
-			parent.type === 'TSSatisfiesExpression' ||
-			parent.type === 'TSTypeAssertion' ||
-			/** @type {{ type: string }} */ (parent).type === 'ParenthesizedExpression'
-		) {
-			continue;
-		}
-		// A destructuring pattern: what it gives the binding is unknown.
-		child = parent;
-	}
-	return true;
-}
-
-/**
- * Whether `node` is a component as a value: a function or class expression,
- * a call of an imported component factory (`defineVaporComponent(…)`), a
- * name whose binding holds one (`holds_component`), or a choice (`?:`,
- * `||`, `??`) between such values.
- *
- * @param {AST.Node} node
- * @param {Set<Binding>} following
- * @returns {boolean}
- */
-function is_component_value(node, following) {
-	const value = unwrap_expression(node);
-	if (
-		value.type === 'ArrowFunctionExpression' ||
-		value.type === 'FunctionExpression' ||
-		value.type === 'ClassExpression'
-	) {
-		return true;
-	}
-	if (value.type === 'CallExpression') return calls_component_factory(value);
-	if (value.type === 'ConditionalExpression') {
-		return (
-			is_component_value(value.consequent, following) &&
-			is_component_value(value.alternate, following)
-		);
-	}
-	if (value.type === 'LogicalExpression' && value.operator !== '&&') {
-		return is_component_value(value.left, following) && is_component_value(value.right, following);
-	}
-	if (value.type !== 'Identifier') return false;
-	const binding = resolve_reference(value);
-	return !!binding && holds_component(binding, false, following);
-}
-
-/**
- * Whether `call` calls a component factory (`COMPONENT_FACTORIES`) imported
- * from Vue or vue-jsx-vapor, under any local name (`owner_import`).
- *
- * @param {AST.CallExpression} call
- * @returns {boolean}
- */
-function calls_component_factory(call) {
-	const callee = /** @type {AST.Node} */ (call.callee);
-	if (callee.type !== 'Identifier') return false;
-	const binding = resolve_reference(callee);
-	const name = binding && owner_import(binding);
-	return !!name && COMPONENT_FACTORIES.has(name);
-}
-
-/** Wrappers an assignment target can sit in that still write the binding. */
-const WRITE_WRAPPERS = new Set([
-	'TSNonNullExpression',
-	'TSAsExpression',
-	'TSSatisfiesExpression',
-	'TSTypeAssertion',
-	'ParenthesizedExpression',
-	'ArrayPattern',
-	'ObjectPattern',
-	'RestElement',
-]);
-
-/**
- * Whether a reference writes its binding: it is the target, through
- * wrappers and destructuring patterns, of an assignment or of a
- * `for … of` / `for … in` head.
- *
- * @param {{ node: AST.Identifier, path: AST.Node[] }} reference
- * @returns {boolean}
- */
-function written({ node, path }) {
-	/** @type {AST.Node} */
-	let child = node;
-	for (let index = path.length - 1; index >= 0; index--) {
-		const parent = path[index];
-		if (
-			parent.type === 'AssignmentExpression' ||
-			parent.type === 'ForOfStatement' ||
-			parent.type === 'ForInStatement'
-		) {
-			return parent.left === child;
-		}
-		if (
-			!WRITE_WRAPPERS.has(parent.type) &&
-			!(parent.type === 'AssignmentPattern' && parent.left === child) &&
-			!(parent.type === 'Property' && parent.value === child)
-		) {
-			return false;
-		}
-		child = parent;
-	}
-	return false;
-}
-
-/**
- * Whether a binding named `name`, in any scope of the module, starts as a
- * string (`string_valued`) or is assigned again: for a name without the
- * scope analysis's binding.
+ * Whether a binding named `name`, in any scope of the module, may hold a
+ * string (`binding_holds_string`): for a name without the scope analysis's
+ * binding.
  *
  * @param {string} name
  * @param {Set<Binding | string>} seen bindings and names already followed, against cycles
@@ -4336,7 +4127,7 @@ function named_string(name, seen) {
 /**
  * Whether `node` may evaluate to a string: a string or template literal, a
  * concatenation, `String(…)`, a choice or a logical expression with such a
- * side, or a name whose binding starts as one.
+ * side, or a name whose binding may hold one (`binding_holds_string`).
  *
  * @param {AST.Node} node
  * @param {Set<Binding | string>} seen
@@ -4554,7 +4345,6 @@ function is_owner_source(source) {
  *   analysis: OwnerAnalysis,
  *   references?: Map<string, Binding | null>,
  *   tainted?: Set<Binding>,
- *   components?: Map<Binding, boolean>,
  * }} OwnerResolver
  */
 
