@@ -7952,6 +7952,103 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 		expect(code).not.toContain('__TsrxFragmentScope');
 	});
 
+	it("tells a fragment branch's string component tag by the binding the tag reads", () => {
+		const { code } = compile(
+			`function Child() @{
+				<b>{'child'}</b>
+			}
+			function unrelated() {
+				const Child = 'unused';
+				return Child;
+			}
+			const Shadowed = 'Registered';
+			let ByNonNull: any = Child;
+			let ByForOf: any = Child;
+			let ByAssertion: any = Child;
+			let ReadOnly: any = Child;
+			export function swap(list: unknown[]) {
+				ByNonNull! = 'Registered';
+				for (ByForOf of ['Registered']) {
+				}
+				(ByAssertion as any) = 'Registered';
+				const [first = ReadOnly] = list;
+				return first;
+			}
+			export function App(props: { on: boolean; name: string }) @{
+				const Shadowed = Child;
+				<>
+					<div>
+						@if (props.on) {
+							<>
+								<Child />
+								<i />
+							</>
+						}
+						{props.name}
+					</div>
+					<p>
+						@if (props.on) {
+							<>
+								<Shadowed />
+								<i />
+							</>
+						}
+						{props.name}
+					</p>
+					<section>
+						@if (props.on) {
+							<>
+								<ReadOnly />
+								<i />
+							</>
+						}
+						{props.name}
+					</section>
+					<article>
+						@if (props.on) {
+							<>
+								<ByNonNull />
+								<i />
+							</>
+						}
+						{props.name}
+					</article>
+					<aside>
+						@if (props.on) {
+							<>
+								<ByForOf />
+								<i />
+							</>
+						}
+						{props.name}
+					</aside>
+					<nav>
+						@if (props.on) {
+							<>
+								<ByAssertion />
+								<i />
+							</>
+						}
+						{props.name}
+					</nav>
+				</>
+			}`,
+			'App.tsrx',
+		);
+
+		// A same-named string in another function, or in an outer scope the
+		// component shadows, isn't what the tag reads; reading a binding in a
+		// destructuring default doesn't assign it.
+		expect(flat(code)).toContain(flat(`<div><__TsrxFragmentScope v-if={props.on}`));
+		expect(flat(code)).toContain(flat(`<p><__TsrxFragmentScope v-if={props.on}`));
+		expect(flat(code)).toContain(flat(`<section><__TsrxFragmentScope v-if={props.on}`));
+		// A write through `!`, `as` or a `for … of` head may give the binding a
+		// string, which would resolve against the scope.
+		expect(flat(code)).toContain(flat(`<article>{props.on ? <><ByNonNull /><i /></> : null}`));
+		expect(flat(code)).toContain(flat(`<aside>{props.on ? <><ByForOf /><i /></> : null}`));
+		expect(flat(code)).toContain(flat(`<nav>{props.on ? <><ByAssertion /><i /></> : null}`));
+	});
+
 	it("keeps main's lowering where scoping a fragment branch would leave another choice a createIf, and scopes a dynamic tag beside a @try as main does", () => {
 		const { code } = compile(
 			`export function App(props: { on: boolean; tag: string; name: string }) @{

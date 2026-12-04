@@ -3994,23 +3994,123 @@ function resolves_in_owner(node, fragment = false) {
 }
 
 /**
- * Whether a component tag's name may hold a string: a binding of that name,
- * in any scope of the module, starts as one (`string_valued`). The scope
- * analysis doesn't record a tag as a reference, so this goes by name.
+ * Whether a component tag's name may hold a string: the binding it reads
+ * (`tag_binding`) starts as one (`string_valued`) or is assigned again
+ * (`binding_holds_string`). Without the scope analysis, or for a tag it
+ * can't place, any binding of that name in the module counts.
  *
  * @param {ESTreeJSX.JSXIdentifier} name
  * @returns {boolean}
  */
 function holds_string(name) {
-	return /^[A-Z]/.test(name.name) && named_string(name.name, new Set());
+	if (!/^[A-Z]/.test(name.name)) return false;
+	const binding = tag_binding(name);
+	if (binding === undefined) return named_string(name.name, new Set());
+	return !!binding && binding_holds_string(binding, new Set());
+}
+
+/**
+ * The binding a JSX tag name reads, which the scope analysis doesn't record
+ * as a reference: the name's binding in the innermost scope around the tag.
+ * `null` for a global; `undefined` without the scope analysis, or for a tag
+ * the transform made.
+ *
+ * @param {ESTreeJSX.JSXIdentifier} name
+ * @returns {Binding | null | undefined}
+ */
+function tag_binding(name) {
+	const position = /** @type {{ start?: unknown }} */ (/** @type {unknown} */ (name)).start;
+	if (!owner_resolver || typeof position !== 'number') return undefined;
+	/** @type {ScopeInterface | null} */
+	let innermost = null;
+	let size = Infinity;
+	for (const [node, scope] of owner_resolver.analysis.scopes) {
+		const { start, end } = /** @type {{ start?: unknown, end?: unknown }} */ (
+			/** @type {unknown} */ (node)
+		);
+		if (
+			typeof start === 'number' &&
+			typeof end === 'number' &&
+			start <= position &&
+			position < end &&
+			end - start < size
+		) {
+			innermost = scope;
+			size = end - start;
+		}
+	}
+	return (innermost ?? owner_resolver.analysis.scope).get(name.name);
+}
+
+/**
+ * Whether `binding` may hold a string: it starts as one (`string_valued`),
+ * or is assigned again, which may give it one. The scope analysis marks a
+ * plain or destructuring assignment (`reassigned`); a write through `!`,
+ * `as` or `satisfies` (`Tag! = …`) and a `for (Tag of …)` / `for (Tag in …)`
+ * head count too (`written`).
+ *
+ * @param {Binding} binding
+ * @param {Set<Binding | string>} seen bindings and names already followed, against cycles
+ * @returns {boolean}
+ */
+function binding_holds_string(binding, seen) {
+	if (seen.has(binding)) return false;
+	seen.add(binding);
+	if (binding.reassigned || binding.references.some(written)) return true;
+	return !!binding.initial && string_valued(/** @type {AST.Node} */ (binding.initial), seen);
+}
+
+/** Wrappers an assignment target can sit in that still write the binding. */
+const WRITE_WRAPPERS = new Set([
+	'TSNonNullExpression',
+	'TSAsExpression',
+	'TSSatisfiesExpression',
+	'TSTypeAssertion',
+	'ParenthesizedExpression',
+	'ArrayPattern',
+	'ObjectPattern',
+	'RestElement',
+]);
+
+/**
+ * Whether a reference writes its binding: it is the target, through
+ * wrappers and destructuring patterns, of an assignment or of a
+ * `for … of` / `for … in` head.
+ *
+ * @param {{ node: AST.Identifier, path: AST.Node[] }} reference
+ * @returns {boolean}
+ */
+function written({ node, path }) {
+	/** @type {AST.Node} */
+	let child = node;
+	for (let index = path.length - 1; index >= 0; index--) {
+		const parent = path[index];
+		if (
+			parent.type === 'AssignmentExpression' ||
+			parent.type === 'ForOfStatement' ||
+			parent.type === 'ForInStatement'
+		) {
+			return parent.left === child;
+		}
+		if (
+			!WRITE_WRAPPERS.has(parent.type) &&
+			!(parent.type === 'AssignmentPattern' && parent.left === child) &&
+			!(parent.type === 'Property' && parent.value === child)
+		) {
+			return false;
+		}
+		child = parent;
+	}
+	return false;
 }
 
 /**
  * Whether a binding named `name`, in any scope of the module, starts as a
- * string (`string_valued`) or is assigned again.
+ * string (`string_valued`) or is assigned again: for a name without the
+ * scope analysis's binding.
  *
  * @param {string} name
- * @param {Set<string>} seen names already followed, against cycles
+ * @param {Set<Binding | string>} seen bindings and names already followed, against cycles
  * @returns {boolean}
  */
 function named_string(name, seen) {
@@ -4018,11 +4118,7 @@ function named_string(name, seen) {
 	seen.add(name);
 	for (const scope of owner_resolver.analysis.scopes.values()) {
 		const binding = scope.declarations.get(name);
-		// A binding that is assigned again may get a string there.
-		if (binding?.reassigned) return true;
-		if (binding?.initial && string_valued(/** @type {AST.Node} */ (binding.initial), seen)) {
-			return true;
-		}
+		if (binding && binding_holds_string(binding, seen)) return true;
 	}
 	return false;
 }
@@ -4033,7 +4129,7 @@ function named_string(name, seen) {
  * side, or a name whose binding starts as one.
  *
  * @param {AST.Node} node
- * @param {Set<string>} seen
+ * @param {Set<Binding | string>} seen
  * @returns {boolean}
  */
 function string_valued(node, seen) {
@@ -4051,8 +4147,11 @@ function string_valued(node, seen) {
 			return string_valued(value.consequent, seen) || string_valued(value.alternate, seen);
 		case 'LogicalExpression':
 			return string_valued(value.left, seen) || string_valued(value.right, seen);
-		case 'Identifier':
-			return named_string(value.name, seen);
+		case 'Identifier': {
+			const binding = resolve_reference(/** @type {AST.Identifier} */ (value));
+			if (binding === undefined) return named_string(value.name, seen);
+			return !!binding && binding_holds_string(binding, seen);
+		}
 		default:
 			return false;
 	}
