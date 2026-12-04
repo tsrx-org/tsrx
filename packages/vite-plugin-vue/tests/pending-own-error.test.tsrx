@@ -216,8 +216,10 @@ describe('tsrx-vue a @try whose own inline code throws while its Suspense is pen
 // main only passed the error on.
 describe('tsrx-vue a @try that holds its own error while its Suspense is pending', () => {
 	const vapor = Vue as unknown as {
-		createComponent: (component: unknown) => unknown;
+		createComponent: (component: unknown, props?: unknown, slots?: unknown) => unknown;
 		defineVaporComponent: (setup: () => unknown) => unknown;
+		createIf: (condition: () => unknown, yes: () => unknown, no?: () => unknown) => unknown;
+		VaporKeepAlive: unknown;
 	};
 	const text = (tag: string, value: string) =>
 		Object.assign(document.createElement(tag), { textContent: value });
@@ -872,6 +874,167 @@ describe('tsrx-vue a @try that holds its own error while its Suspense is pending
 		page.value = true;
 		await wait(80);
 		expect(html()).toContain('<article><p>body</p></article>');
+		expect(catches).toEqual([]);
+		expect(handled).toEqual(['E']);
+		app.unmount();
+	});
+
+	// Vue drops the deactivation with the round the Suspense goes back from,
+	// and the leave transition keeps the page in the document.
+	it('shows nothing on a page a KeepAlive no longer renders, while its leave transition holds it, when the Suspense goes back', async () => {
+		const bad = ref(false);
+		const page = ref(true);
+		const key = ref('old');
+		const leaves: Array<() => void> = [];
+		const New = defineComponent({
+			async setup() {
+				await new Promise(() => {});
+				return () => h('u', 'new');
+			},
+		});
+		const Page = defineComponent({
+			setup: () => () =>
+				h('article', [
+					boundary(() => {
+						throws(bad, 'E');
+						return text('p', 'body');
+					}, caught('inner')),
+				]),
+		});
+		const Other = defineComponent({ setup: () => () => h('u', 'other') });
+		const Old = defineComponent({
+			setup: () => () =>
+				h(
+					Transition,
+					{ css: false, onLeave: (_el: unknown, done: () => void) => leaves.push(done) },
+					{
+						default: () => h(KeepAlive, null, { default: () => (page.value ? h(Page) : h(Other)) }),
+					},
+				),
+		});
+		const Root = {
+			setup: () => () =>
+				h(
+					Suspense,
+					{ timeout: -1 },
+					{
+						default: () => (key.value === 'old' ? h(Old, { key: 'old' }) : h(New, { key: 'new' })),
+						fallback: () => h('i', 'wait'),
+					},
+				),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		key.value = 'new';
+		await flush();
+		bad.value = true;
+		await flush();
+		page.value = false;
+		await flush();
+		key.value = 'old';
+		await wait(120);
+		expect(catches).toEqual([]);
+		for (const done of leaves) done();
+		await flush();
+		page.value = true;
+		await wait(80);
+		expect(html()).toContain('<article><p>body</p></article>');
+		expect(catches).toEqual([]);
+		expect(handled).toEqual(['E']);
+		app.unmount();
+	});
+
+	// The KeepAlive renders the Suspense, which holds the page as its own.
+	it('shows its error once its Suspense resolves, when a KeepAlive renders that Suspense', async () => {
+		const bad = ref(false);
+		const Page = defineComponent({
+			setup: () => () =>
+				h('section', [
+					h(Load),
+					boundary(() => {
+						throws(bad, 'E');
+						return text('p', 'body');
+					}, caught('inner')),
+				]),
+		});
+		const Root = {
+			setup: () => () =>
+				h(KeepAlive, null, {
+					default: () =>
+						h(Suspense, null, { default: () => h(Page), fallback: () => h('i', 'wait') }),
+				}),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		bad.value = true;
+		await flush();
+		await wait(100);
+		finish();
+		await wait(100);
+		expect(html()).toBe('<section><u>ready</u><b>inner E</b></section>');
+		expect(catches).toEqual(['inner E']);
+		expect(handled).toEqual(['E']);
+		app.unmount();
+	});
+
+	// A VaporKeepAlive moves the page out of the document; Vue drops its
+	// deactivation with the round the Suspense goes back from.
+	it('shows nothing on a page a VaporKeepAlive put away, when the Suspense goes back, once the page comes back', async () => {
+		const bad = ref(false);
+		const page = ref(true);
+		const key = ref('old');
+		const New = defineComponent({
+			async setup() {
+				await new Promise(() => {});
+				return () => h('u', 'new');
+			},
+		});
+		const Page = vapor.defineVaporComponent(() =>
+			vapor.createComponent(TsrxErrorBoundary, {
+				content: () => () => {
+					throws(bad, 'E');
+					return text('p', 'body');
+				},
+				fallback: () => caught('inner'),
+			}),
+		);
+		const Other = vapor.defineVaporComponent(() => text('u', 'other'));
+		const Old = vapor.defineVaporComponent(() =>
+			vapor.createComponent(vapor.VaporKeepAlive, null, {
+				default: () =>
+					vapor.createIf(
+						() => page.value,
+						() => vapor.createComponent(Page),
+						() => vapor.createComponent(Other),
+					),
+			}),
+		);
+		const Root = {
+			setup: () => () =>
+				h(
+					Suspense,
+					{ timeout: -1 },
+					{
+						default: () =>
+							key.value === 'old' ? h(Old as never, { key: 'old' }) : h(New, { key: 'new' }),
+						fallback: () => h('i', 'wait'),
+					},
+				),
+		};
+		const { app, handled } = mount(Root);
+		await flush();
+		key.value = 'new';
+		await flush();
+		bad.value = true;
+		await flush();
+		page.value = false;
+		await flush();
+		key.value = 'old';
+		await wait(120);
+		expect(catches).toEqual([]);
+		page.value = true;
+		await wait(120);
+		expect(html()).toBe('<p>body</p>');
 		expect(catches).toEqual([]);
 		expect(handled).toEqual(['E']);
 		app.unmount();

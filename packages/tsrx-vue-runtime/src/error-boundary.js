@@ -1664,12 +1664,14 @@ function applies(state, held) {
 /**
  * Where the boundary `instance` is: `'page'` when its nodes, and the root
  * nodes of the components around it, are in a document; `'away'` when a
- * `KeepAlive` that is in one has put away the component it sits in, which
- * Vue moves at once, before the effects that mark it deactivated (and those
- * can be dropped with a round of the `Suspense` they wait in), and which a
- * `Teleport` can leave the boundary's own nodes outside of; `'elsewhere'`
- * otherwise, as in the hidden branch of a pending `Suspense`, or in an app
- * whose container isn't in a document.
+ * `KeepAlive` has put away the component it sits in: one that a VDOM
+ * `KeepAlive` no longer renders, or that a `VaporKeepAlive` in the document
+ * has moved out of it. Vue does that at once, before the effects that mark
+ * the component deactivated (which can be dropped with a round of the
+ * `Suspense` they wait in), and a `Teleport` or a leave transition can keep
+ * the boundary's nodes in the document meanwhile. `'elsewhere'` otherwise,
+ * as in the hidden branch of a pending `Suspense`, or in an app whose
+ * container isn't in a document.
  *
  * @param {ComponentInternalInstance} instance
  * @param {BoundaryState} state
@@ -1678,16 +1680,27 @@ function applies(state, held) {
 function placement(instance, state) {
 	let below = !!first_node(/** @type {VaporBlock | undefined} */ (state.rendered))?.isConnected;
 	let all = below;
+	/** @type {unknown} */
+	let child = instance;
 	/** @type {InstanceLink | null | undefined} */
 	let current = /** @type {InstanceLink} */ (/** @type {unknown} */ (instance)).parent;
-	for (; current; current = current.parent) {
-		const link = /** @type {{ type?: { __isKeepAlive?: boolean }, subTree?: { el?: unknown } }} */ (
-			current
-		);
-		const node = vapor.isVaporComponent(current) ? first_node(current.block) : link.subTree?.el;
+	for (; current; child = current, current = current.parent) {
+		const link =
+			/** @type {{ type?: { __isKeepAlive?: boolean }, subTree?: { el?: unknown, component?: unknown } }} */ (
+				current
+			);
+		const vapor_instance = vapor.isVaporComponent(current) ? current : null;
+		// A VDOM `KeepAlive` renders its current child as its root: any other
+		// child it holds is put away, also while a leave transition keeps it
+		// in the document. One whose root is no component, such as a
+		// `Suspense`, holds the one under it as current.
+		const kept = link.subTree?.component;
+		if (!vapor_instance && link.type?.__isKeepAlive && kept && kept !== child) return 'away';
+		const node = vapor_instance ? first_node(vapor_instance.block) : link.subTree?.el;
 		if (!(node instanceof Node)) continue;
 		const here = node.isConnected;
-		if (here && !below && link.type?.__isKeepAlive) return 'away';
+		// A `VaporKeepAlive` moves the child it puts away out of the document.
+		if (vapor_instance && here && !below && link.type?.__isKeepAlive) return 'away';
 		if (!here) all = false;
 		below = here;
 	}
