@@ -8182,6 +8182,32 @@ describe('@tsrx/vue setup statements in a branch or a case', () => {
 				}) as any,
 			}`,
 		],
+		[
+			'a `var` declared again in one scope',
+			`function elsewhere() {
+				const Tag = 'Registered';
+				return Tag;
+			}
+			function make() {
+				var Tag: any = 'Registered';
+				return function App() @{
+					<div>@if (true) { <><Tag /><i /></> }{''}</div>
+				};
+				var Tag: any = () => null;
+			}
+			export const App = make();`,
+		],
+		[
+			'an ambient class declaration',
+			`function elsewhere() {
+				const Tag = 'Registered';
+				return Tag;
+			}
+			declare class Tag {}
+			export function App() @{
+				<div>@if (true) { <><Tag /><i /></> }{''}</div>
+			}`,
+		],
 	])("keeps main's answer for a fragment branch's tag beside %s", (_, source) => {
 		const { code } = compile(source, 'App.tsrx');
 

@@ -4129,13 +4129,28 @@ function known_component(binding, seen) {
 	// after this one, and this one shouldn't take the stack it needs.
 	if (seen.size >= 256) return false;
 	seen.add(binding);
-	if (binding.reassigned || binding.references.some(written)) return false;
-	const path = binding.references.find(({ node }) => node === binding.node)?.path ?? [];
-	if (path.some((node) => /** @type {{ type: string }} */ (node).type === 'StaticBlock')) {
+	if (
+		binding.reassigned ||
+		binding.references.some(
+			(reference) => written(reference) || (reference.node !== binding.node && declares(reference)),
+		)
+	) {
 		return false;
 	}
-	if (binding.declaration_kind === 'function') return true;
+	const path = binding.references.find(({ node }) => node === binding.node)?.path ?? [];
+	if (
+		path.some(
+			(node) =>
+				/** @type {{ type: string }} */ (node).type === 'StaticBlock' ||
+				/** @type {{ declare?: unknown }} */ (node).declare === true,
+		)
+	) {
+		return false;
+	}
 	const initial = /** @type {AST.Node | null} */ (binding.initial);
+	// An ambient (`declare`) declaration has no value of its own at runtime.
+	if (/** @type {{ declare?: unknown } | null} */ (initial)?.declare === true) return false;
+	if (binding.declaration_kind === 'function') return true;
 	if (!initial) return false;
 	if (initial.type === 'FunctionDeclaration' || initial.type === 'ClassDeclaration') return true;
 	if (!['const', 'let', 'var'].includes(String(binding.declaration_kind))) return false;
@@ -4176,6 +4191,40 @@ function makes_component(call) {
 			argument?.type === 'ArrowFunctionExpression' ||
 			argument?.type === 'FunctionExpression')
 	);
+}
+
+/**
+ * Whether a reference is a declaration of its name: a `var` declared again
+ * in one scope, which the analysis records as one binding, the last, so
+ * its initializer, which may never run, isn't the only value.
+ *
+ * @param {{ node: AST.Identifier, path: AST.Node[] }} reference
+ * @returns {boolean}
+ */
+function declares({ node, path }) {
+	/** @type {AST.Node} */
+	let child = node;
+	for (let index = path.length - 1; index >= 0; index--) {
+		const parent = path[index];
+		if (
+			parent.type === 'VariableDeclarator' ||
+			parent.type === 'FunctionDeclaration' ||
+			parent.type === 'ClassDeclaration'
+		) {
+			return parent.id === child;
+		}
+		if (
+			parent.type !== 'ArrayPattern' &&
+			parent.type !== 'ObjectPattern' &&
+			parent.type !== 'RestElement' &&
+			!(parent.type === 'AssignmentPattern' && parent.left === child) &&
+			!(parent.type === 'Property' && parent.value === child)
+		) {
+			return false;
+		}
+		child = parent;
+	}
+	return false;
 }
 
 /** Wrappers an assignment target can sit in that still write the binding. */
