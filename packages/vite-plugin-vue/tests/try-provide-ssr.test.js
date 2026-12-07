@@ -1,0 +1,383 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'vite';
+import { createSSRApp } from 'vue';
+import { renderToString } from 'vue/server-renderer';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { tsrxVue } from '../src/index.js';
+
+// On the client a boundary is a component, and its `@try` body and `@catch`
+// run as its setup. The server calls it as a functional component, which has
+// no setup, and runs them as one (`run_as_setup`): each render here, apart
+// from the prefetch hook, is what a client-only mount of the same component
+// renders.
+const FIXTURE = `import { createSSRApp, inject, onErrorCaptured, onMounted, onServerPrefetch, provide, ref, watch, watchEffect } from 'vue';
+import { renderToString } from 'vue/server-renderer';
+function Reader(props: { tag: string }) @{
+	const value = inject('key', 'none');
+	<i>{props.tag + ':' + value}</i>
+}
+export function Body() @{
+	provide('key', 'own');
+	<div>
+		<Reader tag="before" />
+		@try {
+			provide('key', 'body');
+			<p>
+				<Reader tag="in" />
+			</p>
+		} @catch (e) {
+			<b>{String(e)}</b>
+		}
+		<Reader tag="after" />
+	</div>
+}
+export function Branch() @{
+	<div>
+		@try {
+			<p>
+				<Reader tag="before" />
+				@if (true) {
+					provide('key', 'branch');
+					<section>
+						<Reader tag="in" />
+					</section>
+				}
+				<Reader tag="after" />
+			</p>
+		} @catch (e) {
+			<b>{String(e)}</b>
+		}
+		<Reader tag="outside" />
+	</div>
+}
+function fail() {
+	throw new Error('body');
+}
+export function Catch() @{
+	<div>
+		@try {
+			<p>{fail()}</p>
+		} @catch (e) {
+			provide('key', 'catch');
+			<b>
+				<Reader tag="in" />
+			</b>
+		}
+		<Reader tag="after" />
+	</div>
+}
+export function Thrown() @{
+	<div>
+		@try {
+			provide('key', 'body');
+			<p>{fail()}</p>
+		} @catch (e) {
+			<b>
+				<Reader tag="catch" />
+			</b>
+		}
+		<Reader tag="after" />
+	</div>
+}
+export function Pending() @{
+	<div>
+		@try {
+			provide('key', 'body');
+			<p>
+				<Reader tag="in" />
+			</p>
+		} @pending {
+			<b>{'wait'}</b>
+		} @catch (e) {
+			<b>{String(e)}</b>
+		}
+		<Reader tag="after" />
+	</div>
+}
+export function Nested() @{
+	<div>
+		@try {
+			provide('key', 'outer');
+			<p>
+				<Reader tag="before" />
+				@try {
+					provide('key', 'inner');
+					<u>
+						<Reader tag="in" />
+					</u>
+				} @catch (e) {
+					<b>{String(e)}</b>
+				}
+				<Reader tag="after" />
+			</p>
+		} @catch (e) {
+			<b>{String(e)}</b>
+		}
+	</div>
+}
+export function Fragment() @{
+	@try {
+		provide('key', 'body');
+		<>
+			<Reader tag="a" />
+			<Reader tag="b" />
+		</>
+	} @catch (e) {
+		<b>{String(e)}</b>
+	}
+}
+export const calls: string[] = [];
+export function Watched() @{
+	onErrorCaptured((error) => {
+		calls.push('hook ' + String(error));
+		return false;
+	});
+	<div>
+		@try {
+			watchEffect(() => {
+				throw new Error('watch');
+			});
+			<p>{'body'}</p>
+		} @catch (e) {
+			<b>{String(e)}</b>
+		}
+	</div>
+}
+export function WatchedCatch() @{
+	<div>
+		@try {
+			<p>{fail()}</p>
+		} @catch (e) {
+			watchEffect(() => {
+				throw new Error('watch');
+			});
+			<b>{String(e)}</b>
+		}
+	</div>
+}
+function Sibling() @{
+	watch(count, () => {
+		throw new Error('sibling');
+	}, { flush: 'sync' });
+	<s>{'sibling'}</s>
+}
+export function SiblingWatches() @{
+	<div>
+		<Sibling />
+		@try {
+			count.value++;
+			<p>{'body'}</p>
+		} @catch (e) {
+			<b>{String(e)}</b>
+		}
+	</div>
+}
+export function Hooks() @{
+	<div>
+		@try {
+			onMounted(() => {});
+			onServerPrefetch(() => {
+				calls.push('prefetch');
+			});
+			<p>{'body'}</p>
+		} @catch (e) {
+			<b>{String(e)}</b>
+		}
+	</div>
+}
+export const count = ref(0);
+export function Watches() @{
+	<div>
+		@try {
+			watchEffect(() => {
+				calls.push('watch ' + count.value);
+			}, { flush: 'sync' });
+			<p>{'body'}</p>
+		} @catch (e) {
+			<b>{String(e)}</b>
+		}
+	</div>
+}
+// A setup that renders another app, whose boundary renders while this setup runs.
+export const reentered: Promise<string>[] = [];
+export function Reenters() @{
+	reentered.push(renderToString(createSSRApp(Body)));
+	<div>
+		<Reader tag="outer" />
+	</div>
+}
+`;
+
+/** @type {string} */
+let dir;
+/** @type {Record<string, import('vite').ViteDevServer>} */
+const servers = {};
+
+// As in try-ssr.test.js: Vue's bundler build, which a server resolves without
+// the `node` condition, exports its instance setters; the Node build doesn't.
+const BUNDLER_CONDITIONS = ['import', 'module', 'browser', 'default'];
+
+beforeAll(async () => {
+	dir = mkdtempSync(join(dirname(fileURLToPath(import.meta.url)), '.tmp-try-provide-ssr-'));
+	writeFileSync(join(dir, 'shapes.tsrx'), FIXTURE);
+	writeFileSync(
+		join(dir, 'vue-entry.js'),
+		"export { createSSRApp } from 'vue';\nexport { renderToString } from 'vue/server-renderer';\n",
+	);
+	/** @type {import('vite').InlineConfig} */
+	const config = {
+		root: dir,
+		configFile: false,
+		logLevel: 'silent',
+		plugins: [tsrxVue()],
+		optimizeDeps: { noDiscovery: true, include: [] },
+		server: { middlewareMode: true, hmr: false, watch: null },
+	};
+	servers.node = await createServer({ ...config, cacheDir: join(dir, '.vite') });
+	servers.bundler = await createServer({
+		...config,
+		cacheDir: join(dir, '.vite-bundler'),
+		resolve: { conditions: BUNDLER_CONDITIONS },
+		ssr: {
+			noExternal: true,
+			resolve: { conditions: BUNDLER_CONDITIONS, externalConditions: BUNDLER_CONDITIONS },
+		},
+		define: {
+			__VUE_OPTIONS_API__: 'true',
+			__VUE_PROD_DEVTOOLS__: 'false',
+			__VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false',
+		},
+	});
+});
+
+afterAll(async () => {
+	await Promise.all(Object.values(servers).map((server) => server.close()));
+	rmSync(dir, { recursive: true, force: true });
+});
+
+/** @param {string} html */
+const strip = (html) => html.replace(/<!--.*?-->/g, '');
+
+describe.each(/** @type {const} */ (['node', 'bundler']))(
+	"[vue] a @try's setup calls on the server (%s build)",
+	(build) => {
+		/**
+		 * @param {string} name
+		 */
+		async function render(name) {
+			const server = servers[build];
+			const module = await server.ssrLoadModule('/shapes.tsrx');
+			module.calls.length = 0;
+			const vue =
+				build === 'node'
+					? { createSSRApp, renderToString }
+					: await server.ssrLoadModule('/vue-entry.js');
+			const app = vue.createSSRApp(module[name]);
+			/** @type {string[]} */
+			const warnings = [];
+			app.config.warnHandler = (/** @type {string} */ message) => {
+				warnings.push(message);
+			};
+			/** @type {string[]} */
+			const handled = [];
+			app.config.errorHandler = (/** @type {unknown} */ error) => {
+				handled.push(String(error));
+			};
+			const html = strip(await vue.renderToString(app));
+			return { html, warnings, handled, module };
+		}
+
+		/**
+		 * @param {string} name
+		 * @param {string} html
+		 */
+		async function expect_html(name, html) {
+			const result = await render(name);
+			expect(result.html).toBe(html);
+			expect(result.warnings).toEqual([]);
+			expect(result.handled).toEqual([]);
+		}
+
+		it('provide to what the body renders, not to its siblings', async () => {
+			await expect_html(
+				'Body',
+				'<div><i>before:own</i><p><i>in:body</i></p><i>after:own</i></div>',
+			);
+		});
+
+		it("provide to a branch's output only, from a branch in the body", async () => {
+			await expect_html(
+				'Branch',
+				'<div><p><i>before:none</i><section><i>in:branch</i></section><i>after:none</i></p><i>outside:none</i></div>',
+			);
+		});
+
+		it('provide to what the @catch renders', async () => {
+			await expect_html('Catch', '<div><b><i>in:catch</i></b><i>after:none</i></div>');
+		});
+
+		it('provide to the @catch, when the body provided before it threw', async () => {
+			await expect_html('Thrown', '<div><b><i>catch:body</i></b><i>after:none</i></div>');
+		});
+
+		it('provide from a @try with @pending', async () => {
+			await expect_html('Pending', '<div><p><i>in:body</i></p><i>after:none</i></div>');
+		});
+
+		it('provide from a nested @try', async () => {
+			await expect_html(
+				'Nested',
+				'<div><p><i>before:outer</i><u><i>in:inner</i></u><i>after:outer</i></p></div>',
+			);
+		});
+
+		it('provide from a fragment body', async () => {
+			await expect_html('Fragment', '<i>a:body</i><i>b:body</i>');
+		});
+
+		// The watcher is the boundary's, so Vue's error handling starts at its
+		// parent, the component, whose own hook the `@catch` comes before.
+		it('show the @catch for what a watcher in the body throws', async () => {
+			await expect_html('Watched', '<div><b>Error: watch</b></div>');
+			expect((await render('Watched')).module.calls).toEqual([]);
+		});
+
+		it('send what a watcher in the @catch throws on, and keep the @catch', async () => {
+			const { html, handled } = await render('WatchedCatch');
+			expect(html).toBe('<div><b>Error: body</b></div>');
+			expect(handled).toEqual(['Error: watch']);
+		});
+
+		// Both go through the component's error hooks.
+		it("leave what another component's watcher throws meanwhile to Vue", async () => {
+			const { html, handled } = await render('SiblingWatches');
+			expect(html).toBe('<div><s>sibling</s><p>body</p></div>');
+			expect(handled).toEqual(['Error: sibling']);
+		});
+
+		it('warn about onServerPrefetch, which Vue reads before it renders the boundary', async () => {
+			const { html, warnings, module } = await render('Hooks');
+			expect(html).toBe('<div><p>body</p></div>');
+			expect(warnings).toEqual([
+				"onServerPrefetch() in a @try body or a @catch doesn't run: call it in the component's own setup.",
+			]);
+			expect(module.calls).toEqual([]);
+		});
+
+		it("stop the body's watchers once the page has rendered", async () => {
+			const { module } = await render('Watches');
+			module.count.value++;
+			expect(module.calls).toEqual(['watch ' + (module.count.value - 1)]);
+		});
+
+		it('provide from the @try when renderToString runs in a setup', async () => {
+			const { html, module } = await render('Reenters');
+			expect(html).toBe('<div><i>outer:none</i></div>');
+			expect(strip(await module.reentered.at(-1))).toBe(
+				'<div><i>before:own</i><p><i>in:body</i></p><i>after:own</i></div>',
+			);
+		});
+	},
+);

@@ -4,6 +4,7 @@
 
 import * as Vue from 'vue';
 import {
+	createVNode,
 	EffectScope,
 	ErrorCodes,
 	handleError,
@@ -1392,11 +1393,7 @@ define_vapor_flag(TsrxErrorBoundary);
  */
 export function TsrxFragmentErrorBoundary(props, ctx) {
 	if (renders_on_server()) {
-		try {
-			return props.content();
-		} catch (error) {
-			return [props.fallback(error, () => {})];
-		}
+		return render_on_server(props, (fallback) => [fallback]);
 	}
 	return TsrxErrorBoundary(props, ctx);
 }
@@ -1429,14 +1426,114 @@ TsrxFragmentErrorBoundary.__setup = TsrxErrorBoundary.__setup;
  * boundary.
  *
  * @param {TsrxErrorBoundaryProps} props
+ * @param {(fallback: unknown) => unknown} [wrap_fallback]
  * @returns {unknown}
  */
-function render_on_server(props) {
+function render_on_server(props, wrap_fallback = (fallback) => fallback) {
+	const boundary = server_boundary();
+	/** @type {unknown[]} */
+	const errors = [];
 	try {
-		return props.content();
+		const content = run_as_setup(boundary, () => props.content(), errors);
+		if (errors.length === 0) return content;
 	} catch (error) {
-		return props.fallback(error, () => {});
+		errors.push(error);
 	}
+	return wrap_fallback(run_as_setup(boundary, () => props.fallback(errors[0], () => {})));
+}
+
+/** @typedef {ComponentInternalInstance & { ec?: Function[] | null; sp?: Function[] | null }} ServerInstance */
+
+/**
+ * The boundary the server is rendering, or null for a plain-function call,
+ * which earlier compilers emitted, from a component that isn't a boundary.
+ * Vue records the rendering instance on every vnode as its `ctx`;
+ * `getCurrentInstance()` prefers a setup running around the render, as when
+ * `renderToString` is called in one.
+ *
+ * @returns {ServerInstance | null}
+ */
+function server_boundary() {
+	const { ctx } = /** @type {{ ctx: ServerInstance | null }} */ (
+		/** @type {unknown} */ (createVNode('i'))
+	);
+	const type = /** @type {unknown} */ (ctx?.type);
+	return type === TsrxErrorBoundary || type === TsrxFragmentErrorBoundary ? ctx : null;
+}
+
+/**
+ * Runs a boundary's content or fallback on the server as on the client, with
+ * the boundary as the instance whose setup runs. A functional component has
+ * no setup, and Vue's `provide` and lifecycle hooks need one: what a `@try`
+ * body or a `@catch` provided reached nothing. It reaches what the boundary
+ * renders. Vue's Node build doesn't export its instance setters, but runs an
+ * error hook with the instance it was registered on current, and then the
+ * one before again.
+ *
+ * What a watcher in the content throws then goes to Vue's error handling from
+ * the boundary, which starts at its parent: a hook put first there adds it to
+ * `errors`, for the boundary's own `@catch`.
+ *
+ * @param {ServerInstance | null} boundary
+ * @param {() => unknown} run
+ * @param {unknown[]} [errors] what Vue's error handling got from the boundary
+ * @returns {unknown}
+ */
+function run_as_setup(boundary, run, errors) {
+	if (!boundary) return run();
+	/** @type {{ value?: unknown; error?: unknown; threw: boolean } | undefined} */
+	let result;
+	onErrorCaptured(() => {
+		try {
+			result = { value: run(), threw: false };
+		} catch (error) {
+			result = { error, threw: true };
+		}
+		return undefined;
+	}, boundary);
+	const call = /** @type {Function} */ (/** @type {Function[]} */ (boundary.ec).pop());
+	const unhook =
+		errors && boundary.parent
+			? hook_errors_first(boundary.parent, (error, source) => {
+					if (source !== boundary && source !== boundary.proxy) return;
+					errors.push(error);
+					return false;
+				})
+			: null;
+	try {
+		call();
+	} finally {
+		unhook?.();
+	}
+	if (boundary.sp) {
+		// Vue reads a component's prefetch hooks before it renders it.
+		boundary.sp = null;
+		warn(
+			"onServerPrefetch() in a @try body or a @catch doesn't run: call it in the component's own setup.",
+		);
+	}
+	const { value, error, threw } = /** @type {NonNullable<typeof result>} */ (result);
+	if (threw) throw error;
+	return value;
+}
+
+/**
+ * Registers an error hook on `target` that runs before its others.
+ *
+ * @param {NonNullable<ComponentInternalInstance['parent']>} target
+ * @param {(error: unknown, source: unknown, info: string) => boolean | void} hook
+ * @returns {() => void} removes the hook
+ */
+function hook_errors_first(target, hook) {
+	const instance = /** @type {ServerInstance} */ (/** @type {unknown} */ (target));
+	onErrorCaptured(hook, instance);
+	const hooks = /** @type {Function[]} */ (instance.ec);
+	const added = /** @type {Function} */ (hooks.pop());
+	hooks.unshift(added);
+	return () => {
+		const index = hooks.indexOf(added);
+		if (index !== -1) hooks.splice(index, 1);
+	};
 }
 
 /** @returns {BoundaryState} */
@@ -1902,14 +1999,11 @@ function hold_until_settled(instance, state, suspense, error, source, info, capt
  * @param {(captured_error: unknown, source: unknown, info?: unknown) => false | undefined} capture
  */
 function take_own_errors(instance, state, capture) {
-	const parent = /** @type {{ ec?: Function[] | null } | null} */ (
-		/** @type {unknown} */ (instance.parent)
-	);
+	const { parent } = instance;
 	if (!parent) return;
-	onErrorCaptured((captured_error, proxy, info) => {
+	const remove = hook_errors_first(parent, (captured_error, source, info) => {
 		// Vue passes the instance's public proxy, or the instance itself when
 		// it has none, as a Vapor one doesn't.
-		const source = /** @type {unknown} */ (proxy);
 		if (source !== instance && source !== instance.proxy) return;
 		if (!state.shows_content || state.unmounting || instance.isUnmounted) return;
 		const suspense = /** @type {{ suspense?: SuspenseState | null }} */ (instance).suspense;
@@ -1938,14 +2032,7 @@ function take_own_errors(instance, state, capture) {
 			return;
 		}
 		return capture(captured_error, instance, info);
-	}, /** @type {ComponentInternalInstance} */ (/** @type {unknown} */ (parent)));
-	const hooks = /** @type {Function[]} */ (parent.ec);
-	const hook = /** @type {Function} */ (hooks.pop());
-	hooks.unshift(hook);
-	const remove = () => {
-		const index = hooks.indexOf(hook);
-		if (index !== -1) hooks.splice(index, 1);
-	};
+	});
 	// The boundary's scope stops as it unmounts, and also when Vue disposes of
 	// one it dropped before it mounted, such as one in a `@for` row that threw
 	// as it rendered, which runs no unmount hooks.
