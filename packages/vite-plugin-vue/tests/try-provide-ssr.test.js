@@ -12,8 +12,9 @@ import { tsrxVue } from '../src/index.js';
 // no setup, and runs them as one (`run_as_setup`): each render here, apart
 // from the prefetch hook, is what a client-only mount of the same component
 // renders.
-const FIXTURE = `import { createSSRApp, inject, onErrorCaptured, onMounted, onServerPrefetch, provide, ref, watch, watchEffect } from 'vue';
+const FIXTURE = `import { createSSRApp, effectScope, inject, onErrorCaptured, onMounted, onServerPrefetch, provide, ref, watch, watchEffect } from 'vue';
 import { renderToString } from 'vue/server-renderer';
+import { TsrxErrorBoundary } from '@tsrx/vue/error-boundary';
 function Reader(props: { tag: string }) @{
 	const value = inject('key', 'none');
 	<i>{props.tag + ':' + value}</i>
@@ -200,6 +201,30 @@ export function Watches() @{
 		}
 	</div>
 }
+// A plain-function call, as earlier compilers emitted, in a scope of its own.
+export function PlainCall() @{
+	<div>
+		@try {
+			const scope = effectScope();
+			const inner = scope.run(() =>
+				TsrxErrorBoundary({
+					content: () => {
+						watchEffect(() => {
+							calls.push('watch ' + count.value);
+						}, { flush: 'sync' });
+						return <i>{'inner'}</i>;
+					},
+					fallback: () => <b>{'caught'}</b>,
+				})
+			);
+			scope.stop();
+			count.value++;
+			<p>{inner}</p>
+		} @catch (e) {
+			<b>{String(e)}</b>
+		}
+	</div>
+}
 // A setup that renders another app, whose boundary renders while this setup runs.
 export const reentered: Promise<string>[] = [];
 export function Reenters() @{
@@ -369,6 +394,12 @@ describe.each(/** @type {const} */ (['node', 'bundler']))(
 		it("stop the body's watchers once the page has rendered", async () => {
 			const { module } = await render('Watches');
 			module.count.value++;
+			expect(module.calls).toEqual(['watch ' + (module.count.value - 1)]);
+		});
+
+		it('leave a plain-function call to the scope it is called in', async () => {
+			const { html, module } = await render('PlainCall');
+			expect(html).toBe('<div><p><i>inner</i></p></div>');
 			expect(module.calls).toEqual(['watch ' + (module.count.value - 1)]);
 		});
 

@@ -14,6 +14,7 @@ import {
 	onMounted,
 	onScopeDispose,
 	shallowRef,
+	toRaw,
 	warn,
 } from 'vue';
 import { define_vapor_flag, own_instance, renders_on_server } from './vapor-component.js';
@@ -1430,7 +1431,7 @@ TsrxFragmentErrorBoundary.__setup = TsrxErrorBoundary.__setup;
  * @returns {unknown}
  */
 function render_on_server(props, wrap_fallback = (fallback) => fallback) {
-	const boundary = server_boundary();
+	const boundary = server_boundary(props);
 	/** @type {unknown[]} */
 	const errors = [];
 	try {
@@ -1445,20 +1446,24 @@ function render_on_server(props, wrap_fallback = (fallback) => fallback) {
 /** @typedef {ComponentInternalInstance & { ec?: Function[] | null; sp?: Function[] | null }} ServerInstance */
 
 /**
- * The boundary the server is rendering, or null for a plain-function call,
- * which earlier compilers emitted, from a component that isn't a boundary.
- * Vue records the rendering instance on every vnode as its `ctx`;
- * `getCurrentInstance()` prefers a setup running around the render, as when
- * `renderToString` is called in one.
+ * The boundary the server renders with `props`, or null for a plain-function
+ * call, which earlier compilers emitted and which runs as its caller: another
+ * component, or the content of another boundary. Vue passes a functional
+ * component its instance's props, readonly in development. It records the
+ * rendering instance on every vnode as its `ctx`; `getCurrentInstance()`
+ * prefers a setup running around the render, as when `renderToString` is
+ * called in one.
  *
+ * @param {TsrxErrorBoundaryProps} props
  * @returns {ServerInstance | null}
  */
-function server_boundary() {
+function server_boundary(props) {
 	const { ctx } = /** @type {{ ctx: ServerInstance | null }} */ (
 		/** @type {unknown} */ (createVNode('i'))
 	);
 	const type = /** @type {unknown} */ (ctx?.type);
-	return type === TsrxErrorBoundary || type === TsrxFragmentErrorBoundary ? ctx : null;
+	if (type !== TsrxErrorBoundary && type !== TsrxFragmentErrorBoundary) return null;
+	return toRaw(/** @type {unknown} */ (ctx?.props)) === toRaw(props) ? ctx : null;
 }
 
 /**
