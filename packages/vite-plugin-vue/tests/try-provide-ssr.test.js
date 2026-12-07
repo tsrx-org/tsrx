@@ -225,6 +225,35 @@ export function PlainCall() @{
 		}
 	</div>
 }
+export function PlainCallWatched() @{
+	<div>
+		@try {
+			const inner = TsrxErrorBoundary({
+				content: () => {
+					watchEffect(() => {
+						throw new Error('watch');
+					});
+					return <i>{'inner'}</i>;
+				},
+				fallback: (error: unknown) => <b>{'inner ' + String(error)}</b>,
+			});
+			<p>{inner}</p>
+		} @catch (e) {
+			<b>{'outer ' + String(e)}</b>
+		}
+	</div>
+}
+// A boundary that is the app's root has no parent.
+export const Root = TsrxErrorBoundary;
+export const root_props = {
+	content: () => {
+		watchEffect(() => {
+			throw new Error('watch');
+		});
+		return <p>{'body'}</p>;
+	},
+	fallback: (error: unknown) => <b>{String(error)}</b>,
+};
 // A setup that renders another app, whose boundary renders while this setup runs.
 export const reentered: Promise<string>[] = [];
 export function Reenters() @{
@@ -299,7 +328,7 @@ describe.each(/** @type {const} */ (['node', 'bundler']))(
 				build === 'node'
 					? { createSSRApp, renderToString }
 					: await server.ssrLoadModule('/vue-entry.js');
-			const app = vue.createSSRApp(module[name]);
+			const app = vue.createSSRApp(module[name], name === 'Root' ? module.root_props : null);
 			/** @type {string[]} */
 			const warnings = [];
 			app.config.warnHandler = (/** @type {string} */ message) => {
@@ -391,16 +420,22 @@ describe.each(/** @type {const} */ (['node', 'bundler']))(
 			expect(module.calls).toEqual([]);
 		});
 
-		it("stop the body's watchers once the page has rendered", async () => {
-			const { module } = await render('Watches');
-			module.count.value++;
-			expect(module.calls).toEqual(['watch ' + (module.count.value - 1)]);
-		});
-
 		it('leave a plain-function call to the scope it is called in', async () => {
 			const { html, module } = await render('PlainCall');
 			expect(html).toBe('<div><p><i>inner</i></p></div>');
 			expect(module.calls).toEqual(['watch ' + (module.count.value - 1)]);
+		});
+
+		it('leave what a plain-function call catches to that call', async () => {
+			const { html, handled } = await render('PlainCallWatched');
+			expect(html).toBe('<div><p><b>inner Error: watch</b></p></div>');
+			expect(handled).toEqual([]);
+		});
+
+		it('show the fallback of a boundary that is the root of the app', async () => {
+			const { html, handled } = await render('Root');
+			expect(html).toBe('<b>Error: watch</b>');
+			expect(handled).toEqual([]);
 		});
 
 		it('provide from the @try when renderToString runs in a setup', async () => {
@@ -409,6 +444,12 @@ describe.each(/** @type {const} */ (['node', 'bundler']))(
 			expect(strip(await module.reentered.at(-1))).toBe(
 				'<div><i>before:own</i><p><i>in:body</i></p><i>after:own</i></div>',
 			);
+		});
+
+		it("stop the body's watchers once the page has rendered", async () => {
+			const { module } = await render('Watches');
+			module.count.value++;
+			expect(module.calls).toEqual(['watch ' + (module.count.value - 1)]);
 		});
 	},
 );

@@ -7,6 +7,7 @@ import {
 	createVNode,
 	EffectScope,
 	ErrorCodes,
+	getCurrentInstance,
 	handleError,
 	nextTick,
 	onBeforeUnmount,
@@ -1434,11 +1435,17 @@ function render_on_server(props, wrap_fallback = (fallback) => fallback) {
 	const boundary = server_boundary(props);
 	/** @type {unknown[]} */
 	const errors = [];
+	// A plain-function call in another boundary's content runs in the setup of
+	// that one, whose `@catch` comes after its own.
+	const owner = boundary ?? /** @type {ServerInstance | null} */ (getCurrentInstance());
+	const unhook = owner && is_boundary(owner) ? collect_own_errors(owner, errors) : null;
 	try {
-		const content = run_as_setup(boundary, () => props.content(), errors);
+		const content = run_as_setup(boundary, () => props.content());
 		if (errors.length === 0) return content;
 	} catch (error) {
 		errors.push(error);
+	} finally {
+		unhook?.();
 	}
 	return wrap_fallback(run_as_setup(boundary, () => props.fallback(errors[0], () => {})));
 }
@@ -1452,7 +1459,8 @@ function render_on_server(props, wrap_fallback = (fallback) => fallback) {
  * component its instance's props, readonly in development. It records the
  * rendering instance on every vnode as its `ctx`; `getCurrentInstance()`
  * prefers a setup running around the render, as when `renderToString` is
- * called in one.
+ * called in one. A boundary that is the app's root also gives null: it has no
+ * parent for `collect_own_errors`.
  *
  * @param {TsrxErrorBoundaryProps} props
  * @returns {ServerInstance | null}
@@ -1461,9 +1469,35 @@ function server_boundary(props) {
 	const { ctx } = /** @type {{ ctx: ServerInstance | null }} */ (
 		/** @type {unknown} */ (createVNode('i'))
 	);
-	const type = /** @type {unknown} */ (ctx?.type);
-	if (type !== TsrxErrorBoundary && type !== TsrxFragmentErrorBoundary) return null;
-	return toRaw(/** @type {unknown} */ (ctx?.props)) === toRaw(props) ? ctx : null;
+	if (!ctx?.parent || !is_boundary(ctx)) return null;
+	return toRaw(/** @type {unknown} */ (ctx.props)) === toRaw(props) ? ctx : null;
+}
+
+/**
+ * @param {ServerInstance} instance
+ * @returns {boolean}
+ */
+function is_boundary(instance) {
+	const type = /** @type {unknown} */ (instance.type);
+	return type === TsrxErrorBoundary || type === TsrxFragmentErrorBoundary;
+}
+
+/**
+ * Adds to `errors` what Vue's error handling gets from `boundary` itself, such
+ * as what a watcher in its content throws, until the returned function is
+ * called. Vue starts at the boundary's parent, so the hook goes first there.
+ *
+ * @param {ServerInstance} boundary
+ * @param {unknown[]} errors
+ * @returns {(() => void) | null}
+ */
+function collect_own_errors(boundary, errors) {
+	if (!boundary.parent) return null;
+	return hook_errors_first(boundary.parent, (error, source) => {
+		if (source !== boundary && source !== boundary.proxy) return;
+		errors.push(error);
+		return false;
+	});
 }
 
 /**
@@ -1475,16 +1509,11 @@ function server_boundary(props) {
  * error hook with the instance it was registered on current, and then the
  * one before again.
  *
- * What a watcher in the content throws then goes to Vue's error handling from
- * the boundary, which starts at its parent: a hook put first there adds it to
- * `errors`, for the boundary's own `@catch`.
- *
  * @param {ServerInstance | null} boundary
  * @param {() => unknown} run
- * @param {unknown[]} [errors] what Vue's error handling got from the boundary
  * @returns {unknown}
  */
-function run_as_setup(boundary, run, errors) {
+function run_as_setup(boundary, run) {
 	if (!boundary) return run();
 	/** @type {{ value?: unknown; error?: unknown; threw: boolean } | undefined} */
 	let result;
@@ -1497,19 +1526,7 @@ function run_as_setup(boundary, run, errors) {
 		return undefined;
 	}, boundary);
 	const call = /** @type {Function} */ (/** @type {Function[]} */ (boundary.ec).pop());
-	const unhook =
-		errors && boundary.parent
-			? hook_errors_first(boundary.parent, (error, source) => {
-					if (source !== boundary && source !== boundary.proxy) return;
-					errors.push(error);
-					return false;
-				})
-			: null;
-	try {
-		call();
-	} finally {
-		unhook?.();
-	}
+	call();
 	if (boundary.sp) {
 		// Vue reads a component's prefetch hooks before it renders it.
 		boundary.sp = null;
