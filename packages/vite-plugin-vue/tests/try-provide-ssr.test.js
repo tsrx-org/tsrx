@@ -12,7 +12,7 @@ import { tsrxVue } from '../src/index.js';
 // no setup, and runs them as one (`run_as_setup`): each render here, apart
 // from the prefetch hook, is what a client-only mount of the same component
 // renders.
-const FIXTURE = `import { createSSRApp, effectScope, inject, onErrorCaptured, onMounted, onServerPrefetch, provide, ref, watch, watchEffect } from 'vue';
+const FIXTURE = `import { createSSRApp, effectScope, inject, onErrorCaptured, onMounted, onServerPrefetch, provide, ref, resolveComponent, watch, watchEffect } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { TsrxErrorBoundary } from '@tsrx/vue/error-boundary';
 function Reader(props: { tag: string }) @{
@@ -201,6 +201,19 @@ export function Watches() @{
 		}
 	</div>
 }
+export function Warns() @{
+	onErrorCaptured((error, _instance, info) => {
+		calls.push(info + ' ' + String(error));
+	});
+	<div>
+		@try {
+			resolveComponent('Missing');
+			<p>{'body'}</p>
+		} @catch (e) {
+			<b>{String(e)}</b>
+		}
+	</div>
+}
 // A plain-function call, as earlier compilers emitted, in a scope of its own.
 export function PlainCall() @{
 	<div>
@@ -333,6 +346,7 @@ describe.each(/** @type {const} */ (['node', 'bundler']))(
 			const warnings = [];
 			app.config.warnHandler = (/** @type {string} */ message) => {
 				warnings.push(message);
+				if (name === 'Warns') throw new Error('warnHandler');
 			};
 			/** @type {string[]} */
 			const handled = [];
@@ -418,6 +432,13 @@ describe.each(/** @type {const} */ (['node', 'bundler']))(
 				"onServerPrefetch() in a @try body or a @catch doesn't run: call it in the component's own setup.",
 			]);
 			expect(module.calls).toEqual([]);
+		});
+
+		it("leave what the app's warnHandler throws to Vue", async () => {
+			const { html, handled, module } = await render('Warns');
+			expect(html).toBe('<div><p>body</p></div>');
+			expect(module.calls).toEqual(['app warnHandler Error: warnHandler']);
+			expect(handled).toEqual(['Error: warnHandler']);
 		});
 
 		it('leave a plain-function call to the scope it is called in', async () => {

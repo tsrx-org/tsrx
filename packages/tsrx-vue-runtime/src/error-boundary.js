@@ -1486,6 +1486,8 @@ function is_boundary(instance) {
  * Adds to `errors` what Vue's error handling gets from `boundary` itself, such
  * as what a watcher in its content throws, until the returned function is
  * called. Vue starts at the boundary's parent, so the hook goes first there.
+ * What `app.config.warnHandler` throws, for a warning about the boundary in
+ * development, goes on as before: the content didn't throw it.
  *
  * @param {ServerInstance} boundary
  * @param {unknown[]} errors
@@ -1493,8 +1495,9 @@ function is_boundary(instance) {
  */
 function collect_own_errors(boundary, errors) {
 	if (!boundary.parent) return null;
-	return hook_errors_first(boundary.parent, (error, source) => {
+	return hook_errors_first(boundary.parent, (error, source, info) => {
 		if (source !== boundary && source !== boundary.proxy) return;
+		if (info === 'app warnHandler') return;
 		errors.push(error);
 		return false;
 	});
