@@ -12,7 +12,7 @@ import { tsrxVue } from '../src/index.js';
 // no setup, and runs them as one (`run_as_setup`): each render here, apart
 // from the prefetch hook, is what a client-only mount of the same component
 // renders.
-const FIXTURE = `import { createSSRApp, effectScope, inject, onErrorCaptured, onMounted, onScopeDispose, onServerPrefetch, provide, ref, resolveComponent, watch, watchEffect } from 'vue';
+const FIXTURE = `import { computed, createSSRApp, effectScope, getCurrentScope, inject, onErrorCaptured, onMounted, onScopeDispose, onServerPrefetch, provide, ref, resolveComponent, watch, watchEffect } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { TsrxErrorBoundary } from '@tsrx/vue/error-boundary';
 function Reader(props: { tag: string }) @{
@@ -51,6 +51,25 @@ export function Branch() @{
 			<b>{String(e)}</b>
 		}
 		<Reader tag="outside" />
+	</div>
+}
+export const total = computed(() => 3);
+export const scopes: unknown[] = [];
+export function SharedTotal() @{
+	<div>
+		@try {
+			scopes.push(getCurrentScope());
+			<p>{String(total.value)}</p>
+		} @catch (e) {
+			<b>{String(e)}</b>
+		}
+		@try {
+			fail();
+			<p>{'body'}</p>
+		} @catch (e) {
+			scopes.push(getCurrentScope());
+			<b>{String(total.value)}</b>
+		}
 	</div>
 }
 function fail() {
@@ -540,6 +559,16 @@ describe.each(/** @type {const} */ (['node', 'bundler']))(
 			const { html, module } = await render('Requests');
 			expect(html).toBe('<div><p>body</p></div>');
 			expect(aborted(module)).toEqual([false, false]);
+		});
+
+		// A `computed` that has a subscriber keeps it: a scope made for the body
+		// would stay for as long as the `computed` does, with what it holds.
+		it('leave nothing subscribed to what requests share', async () => {
+			const { html, module } = await render('SharedTotal');
+			await render('SharedTotal');
+			expect(html).toBe('<div><p>3</p><b>3</b></div>');
+			expect(module.scopes).toEqual([undefined, undefined, undefined, undefined]);
+			expect(module.total.subs).toBeUndefined();
 		});
 
 		it("leave the body's effects to a scope the page renders in", async () => {

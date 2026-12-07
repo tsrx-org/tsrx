@@ -1440,7 +1440,7 @@ function render_on_server(props, wrap_fallback = (fallback) => fallback) {
 	}
 }
 
-/** @typedef {ComponentInternalInstance & { ec?: Function[] | null; sp?: Function[] | null }} ServerInstance */
+/** @typedef {Omit<ComponentInternalInstance, 'scope'> & { ec?: Function[] | null; sp?: Function[] | null; scope?: EffectScope }} ServerInstance */
 
 /**
  * The boundary the server renders with `props`, or null for a plain-function
@@ -1521,11 +1521,13 @@ function leave_own_errors(boundary, run) {
  *
  * The effects made there don't go to the boundary's own scope, which Vue stops
  * once the page has rendered. They go where they do outside a setup: to the
- * scope around the render, or to none that stops. Stopping a watcher or a
- * scope runs its cleanups. One that removes a listener from `window` would
- * fail the page, and one that aborts a request, as Vue's documentation shows,
- * would make it reject after each page: an unhandled rejection ends the
- * server's process.
+ * scope around the render, or to none. Stopping a watcher or a scope runs its
+ * cleanups. One that removes a listener from `window` would fail the page, and
+ * one that aborts a request, as Vue's documentation shows, would make it
+ * reject after each page: an unhandled rejection ends the server's process.
+ * Nor do they go to a scope made here: what it reads, such as a `computed`
+ * that requests share, holds on to a scope until it stops, so each page would
+ * leave one behind.
  *
  * @param {ServerInstance | null} boundary
  * @param {() => unknown} run
@@ -1533,18 +1535,21 @@ function leave_own_errors(boundary, run) {
  */
 function run_as_setup(boundary, run) {
 	if (!boundary) return run();
-	const scope = getCurrentScope() ?? new EffectScope(true);
+	const { scope } = boundary;
 	/** @type {{ value?: unknown; error?: unknown; threw: boolean } | undefined} */
 	let result;
 	onErrorCaptured(() => {
+		boundary.scope = scope;
 		try {
-			result = { value: scope.run(run), threw: false };
+			result = { value: run(), threw: false };
 		} catch (error) {
 			result = { error, threw: true };
 		}
 		return undefined;
 	}, boundary);
 	const call = /** @type {Function} */ (/** @type {Function[]} */ (boundary.ec).pop());
+	// Vue makes the instance's scope the active one as it calls the hook.
+	boundary.scope = getCurrentScope();
 	call();
 	if (boundary.sp) {
 		// Vue reads a component's prefetch hooks before it renders it.
