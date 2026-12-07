@@ -1714,8 +1714,9 @@ scope act for the branch on the client (on the server the statements run in the
 component's setup, so keep `provide` / `inject` of the component's own keys in
 its own setup). A branch that calls `useSlots`, `useAttrs`, `useModel`,
 `useTemplateRef`, `useCssModule`, `useVaporCssVars`, `useHost`, `useShadowRoot`,
-`useInstanceOption`, `getCurrentInstance`, `resolveComponent`,
-`resolveDynamicComponent`, `resolveDirective`, `onErrorCaptured`, Vue's render
+`useInstanceInfo` (`useInstanceOption` before Vue 3.6.0-rc.17),
+`getCurrentInstance`, `resolveComponent`, `resolveDynamicComponent`,
+`resolveDirective`, `onErrorCaptured`, Vue's render
 helpers that resolve a name or a slot, register a template ref or set a scope id
 (`createComponent`, `createSlot`, `setTemplateRefBinding`, `createPlainElement`
 and the like), `setCurrentInstance`, or vue-jsx-vapor's `h`, `useProps`,

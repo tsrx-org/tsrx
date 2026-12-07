@@ -7278,8 +7278,19 @@ const retry_pending_failed = ref(true);
 const retry_resolve: Array<(component: unknown) => void> = [];
 const retry_reject: Array<(error: unknown) => void> = [];
 let retry_reset: () => void = () => {};
+type RetryInstance = { parent: RetryInstance | null; ec: unknown; isUnmounted: boolean };
+/** The component around each body's `RetryLoading`. */
+const retry_parents: Array<RetryInstance | null> = [];
+
+/** As Vue does from 3.6.0-rc.15 on, leaves out the error hooks of components that are gone. */
+function skip_gone_hooks(instance: RetryInstance | null) {
+	for (; instance; instance = instance.parent) {
+		if (instance.isUnmounted) instance.ec = null;
+	}
+}
 
 function RetryLoading() @{
+	retry_parents.push((Vue as unknown as { currentInstance: RetryInstance }).currentInstance.parent);
 	const AsyncChild = defineVaporAsyncComponent(
 		() =>
 			new Promise<any>((resolve, reject) => {
@@ -7305,6 +7316,23 @@ function keep_retry(reset: () => void): string {
 function RetryAfterReset() @{
 	@try {
 		<RetryLoading />
+	} @pending {
+		<i class="pending-loading">{retry_label()}</i>
+	} @catch (err, reset) {
+		<b class="pending-caught">{keep_retry(reset) + String(err)}</b>
+	}
+}
+
+// The same, with another @try around the loader.
+function RetryNestedAfterReset() @{
+	@try {
+		<div>
+			@try {
+				<RetryLoading />
+			} @catch (err) {
+				<b class="pending-caught">{'nested ' + String(err)}</b>
+			}
+		</div>
 	} @pending {
 		<i class="pending-loading">{retry_label()}</i>
 	} @catch (err, reset) {
@@ -7487,27 +7515,37 @@ describe('tsrx-vue a @try whose body throws while its Suspense is pending', () =
 		app.unmount();
 	});
 
-	it('keeps a rejection of a loader the @try reset away from the new body', async () => {
-		retry_pending_failed.value = true;
-		retry_resolve.length = 0;
-		retry_reject.length = 0;
-		const { app, handled } = await mount(RetryAfterReset);
-		expect(text('.pending-caught')).toBe('Error: pending failed');
-		retry_pending_failed.value = false;
-		retry_reset();
-		await flush();
-		expect(retry_resolve).toHaveLength(2);
-		expect(text('.pending-loading')).toBe('loading');
-		retry_reject[0](new Error('old rejection'));
-		await settle();
-		expect(text('.pending-loading')).toBe('loading');
-		retry_resolve[1](ResolvedFine);
-		await settle();
-		expect(text('.pending-resolved')).toBe('resolved');
-		expect(container.querySelector('.pending-caught')).toBeNull();
-		expect(handled).toEqual([]);
-		app.unmount();
-	});
+	it.each([
+		['as the installed Vue reports it', RetryAfterReset, false],
+		['where Vue skips the hooks of components that are gone', RetryAfterReset, true],
+		['from a nested @try, as the installed Vue reports it', RetryNestedAfterReset, false],
+		['from a nested @try, where Vue skips those hooks', RetryNestedAfterReset, true],
+	])(
+		'keeps a rejection of a loader the @try reset away from the new body, %s',
+		async (_name, component, skips) => {
+			retry_pending_failed.value = true;
+			retry_resolve.length = 0;
+			retry_reject.length = 0;
+			retry_parents.length = 0;
+			const { app, handled } = await mount(component);
+			expect(text('.pending-caught')).toBe('Error: pending failed');
+			retry_pending_failed.value = false;
+			retry_reset();
+			await flush();
+			expect(retry_resolve).toHaveLength(2);
+			expect(text('.pending-loading')).toBe('loading');
+			if (skips) skip_gone_hooks(retry_parents[0]);
+			retry_reject[0](new Error('old rejection'));
+			await settle();
+			expect(text('.pending-loading')).toBe('loading');
+			retry_resolve[1](ResolvedFine);
+			await settle();
+			expect(text('.pending-resolved')).toBe('resolved');
+			expect(container.querySelector('.pending-caught')).toBeNull();
+			expect(handled).toEqual([]);
+			app.unmount();
+		},
+	);
 
 	// A plain @try inside an authored Suspense shows its own @catch, once the
 	// async components the Suspense waits for in its body have settled.

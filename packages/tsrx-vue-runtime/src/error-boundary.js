@@ -123,6 +123,15 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
 const boundary_states = new WeakMap();
 
 /**
+ * Each boundary's error hook (`ask_replaced_twin`). Not in its state, which a
+ * `reset` that the page keeps holds on to: the hook holds the instance, and so
+ * the tree it was in.
+ *
+ * @type {WeakMap<ComponentInternalInstance, (error: unknown, source: unknown, info?: unknown) => false | undefined>}
+ */
+const error_hooks = new WeakMap();
+
+/**
  * The boundaries rendering their content right now, innermost last. Vue hands
  * an error to the nearest `onErrorCaptured` hook, which can belong to an outer
  * boundary (a boundary called as a plain function has no instance of its
@@ -504,6 +513,35 @@ function replaced_by_twin(instance, state) {
 		}
 	}
 	return false;
+}
+
+/**
+ * What the error hook of the boundary inside `boundary`'s `Suspense` answers
+ * to an error from content that `boundary` has replaced
+ * (`replaced_by_twin`). From 3.6.0-rc.15 on, Vue doesn't call the hooks of a
+ * component that is gone, so a loader that rejects after a reset came here,
+ * and its error replaced the new body. Where Vue called the hook first, it
+ * let the error go on, and does so again. Not for what the boundary inside
+ * throws itself, which starts here in any version.
+ *
+ * @param {unknown} error
+ * @param {unknown} source
+ * @param {unknown} info
+ * @param {ComponentInternalInstance} boundary
+ * @returns {false | undefined}
+ */
+function ask_replaced_twin(error, source, info, boundary) {
+	const chain = chain_to(source, boundary);
+	for (let i = chain.length - 1; i > 0; i--) {
+		const inner = /** @type {ComponentInternalInstance} */ (/** @type {unknown} */ (chain[i]));
+		const state = boundary_states.get(inner);
+		// The nearest boundary inside this one.
+		if (state) {
+			return replaced_by_twin(inner, state)
+				? error_hooks.get(inner)?.(error, source, info)
+				: undefined;
+		}
+	}
 }
 
 /**
@@ -1502,6 +1540,7 @@ function initialize_boundary_state(instance) {
 	 */
 	const capture = (captured_error, source, info) => {
 		if (passes_to_twin(instance)) return;
+		if (ask_replaced_twin(captured_error, source, info, instance) === false) return false;
 		// The boundary inside this one that renders the same `@catch` let this
 		// error from that `@catch` go on: let it go on too.
 		if (thrown_by_twin_fallback(captured_error, source, info, instance)) return;
@@ -1632,6 +1671,7 @@ function initialize_boundary_state(instance) {
 		}
 		return false;
 	};
+	error_hooks.set(instance, capture);
 	onErrorCaptured(capture);
 	take_own_errors(instance, state, capture);
 

@@ -4501,7 +4501,9 @@ const OWNER_CALLS = new Set([
 	'useVaporCssVars',
 	'useHost',
 	'useShadowRoot',
+	// `useInstanceOption` until 3.6.0-rc.16, `useInstanceInfo` from rc.17 on
 	'useInstanceOption',
+	'useInstanceInfo',
 	'getCurrentInstance',
 	'resolveComponent',
 	'resolveDynamicComponent',
@@ -4513,6 +4515,7 @@ const OWNER_CALLS = new Set([
 	'createComponentWithFallback',
 	'createAssetComponent',
 	'createDynamicComponent',
+	'resolveOwnerComponent',
 	'createSlot',
 	'createTemplateRefSetter',
 	'setStaticTemplateRef',
