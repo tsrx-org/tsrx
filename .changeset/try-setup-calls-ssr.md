@@ -15,7 +15,8 @@ effects:
 
 - `onMounted()` and the other lifecycle hooks no longer warn there. They still
   don't run on the server. `onServerPrefetch()` still isn't run and still warns.
-- A watcher created there stops once the page has rendered.
-- In a production build, an error thrown by such a watcher as it first runs shows
-  the `@catch`, as on the client. It used to be logged, and the server sent the
-  body.
+- `onErrorCaptured()` there gets the errors of the components the `@try` renders.
+- What a watcher there throws after the body has run, such as an async one that
+  rejects, or what one in a `@catch` throws, goes to the `onErrorCaptured()` hooks
+  around it and to `app.config.errorHandler`. Vue handled it as an error of no
+  component.

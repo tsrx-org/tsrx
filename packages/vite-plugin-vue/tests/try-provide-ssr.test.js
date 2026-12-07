@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
-import { createSSRApp } from 'vue';
+import { createSSRApp, watchEffect } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { tsrxVue } from '../src/index.js';
 
 // On the client a boundary is a component, and its `@try` body and `@catch`
@@ -12,7 +12,7 @@ import { tsrxVue } from '../src/index.js';
 // no setup, and runs them as one (`run_as_setup`): each render here, apart
 // from the prefetch hook, is what a client-only mount of the same component
 // renders.
-const FIXTURE = `import { createSSRApp, effectScope, inject, onErrorCaptured, onMounted, onServerPrefetch, provide, ref, resolveComponent, watch, watchEffect } from 'vue';
+const FIXTURE = `import { createSSRApp, effectScope, inject, onErrorCaptured, onMounted, onScopeDispose, onServerPrefetch, provide, ref, resolveComponent, watch, watchEffect } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { TsrxErrorBoundary } from '@tsrx/vue/error-boundary';
 function Reader(props: { tag: string }) @{
@@ -188,18 +188,49 @@ export function Hooks() @{
 		}
 	</div>
 }
-export const count = ref(0);
-export function Watches() @{
+function Fails() @{
+	<u>{fail()}</u>
+}
+export function ChildFails() @{
 	<div>
 		@try {
-			watchEffect(() => {
-				calls.push('watch ' + count.value);
-			}, { flush: 'sync' });
+			calls.push('body');
+			<p>
+				<Fails />
+			</p>
+		} @catch (e) {
+			<b>{String(e)}</b>
+		}
+	</div>
+}
+export const count = ref(0);
+// Requests that a watcher and a composable abort when they stop.
+export const requests: AbortSignal[] = [];
+function request() {
+	const controller = new AbortController();
+	requests.push(controller.signal);
+	return () => controller.abort();
+}
+function use_request() {
+	onScopeDispose(request());
+}
+export function Requests() @{
+	<div>
+		@try {
+			watchEffect((on_cleanup) => {
+				on_cleanup(request());
+			});
+			use_request();
 			<p>{'body'}</p>
 		} @catch (e) {
 			<b>{String(e)}</b>
 		}
 	</div>
+}
+export async function render_in_scope() {
+	const scope = effectScope();
+	await scope.run(() => renderToString(createSSRApp(Requests)));
+	scope.stop();
 }
 export function Warns() @{
 	onErrorCaptured((error, _instance, info) => {
@@ -214,6 +245,7 @@ export function Warns() @{
 		}
 	</div>
 }
+export { Warns as WarnsAndWatches };
 // A plain-function call, as earlier compilers emitted, in a scope of its own.
 export function PlainCall() @{
 	<div>
@@ -291,7 +323,7 @@ beforeAll(async () => {
 	writeFileSync(join(dir, 'shapes.tsrx'), FIXTURE);
 	writeFileSync(
 		join(dir, 'vue-entry.js'),
-		"export { createSSRApp } from 'vue';\nexport { renderToString } from 'vue/server-renderer';\n",
+		"export { createSSRApp, watchEffect } from 'vue';\nexport { renderToString } from 'vue/server-renderer';\n",
 	);
 	/** @type {import('vite').InlineConfig} */
 	const config = {
@@ -303,9 +335,9 @@ beforeAll(async () => {
 		server: { middlewareMode: true, hmr: false, watch: null },
 	};
 	servers.node = await createServer({ ...config, cacheDir: join(dir, '.vite') });
-	servers.bundler = await createServer({
+	/** @type {import('vite').InlineConfig} */
+	const bundler_config = {
 		...config,
-		cacheDir: join(dir, '.vite-bundler'),
 		resolve: { conditions: BUNDLER_CONDITIONS },
 		ssr: {
 			noExternal: true,
@@ -316,6 +348,16 @@ beforeAll(async () => {
 			__VUE_PROD_DEVTOOLS__: 'false',
 			__VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false',
 		},
+	};
+	servers.bundler = await createServer({
+		...bundler_config,
+		cacheDir: join(dir, '.vite-bundler'),
+	});
+	// Vue's bundler build reads `process.env.NODE_ENV` from its bundler.
+	servers.production = await createServer({
+		...bundler_config,
+		cacheDir: join(dir, '.vite-production'),
+		define: { ...bundler_config.define, 'process.env.NODE_ENV': '"production"' },
 	});
 });
 
@@ -324,38 +366,50 @@ afterAll(async () => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
+/** @param {{ requests: AbortSignal[] }} module */
+const aborted = (module) => module.requests.map((signal) => signal.aborted);
+
 /** @param {string} html */
 const strip = (html) => html.replace(/<!--.*?-->/g, '');
+
+/**
+ * @param {'node' | 'bundler' | 'production'} build
+ * @param {string} name
+ */
+async function render_in(build, name) {
+	const server = servers[build];
+	const module = await server.ssrLoadModule('/shapes.tsrx');
+	module.calls.length = 0;
+	module.requests.length = 0;
+	const vue =
+		build === 'node'
+			? { createSSRApp, renderToString, watchEffect }
+			: await server.ssrLoadModule('/vue-entry.js');
+	const app = vue.createSSRApp(module[name], name === 'Root' ? module.root_props : null);
+	/** @type {string[]} */
+	const warnings = [];
+	app.config.warnHandler = (/** @type {string} */ message) => {
+		warnings.push(message);
+		if (name === 'Warns') throw new Error('warnHandler');
+		if (name === 'WarnsAndWatches') {
+			vue.watchEffect(() => {
+				throw new Error('warnHandler');
+			});
+		}
+	};
+	/** @type {string[]} */
+	const handled = [];
+	app.config.errorHandler = (/** @type {unknown} */ error) => {
+		handled.push(String(error));
+	};
+	const html = strip(await vue.renderToString(app));
+	return { html, warnings, handled, module };
+}
 
 describe.each(/** @type {const} */ (['node', 'bundler']))(
 	"[vue] a @try's setup calls on the server (%s build)",
 	(build) => {
-		/**
-		 * @param {string} name
-		 */
-		async function render(name) {
-			const server = servers[build];
-			const module = await server.ssrLoadModule('/shapes.tsrx');
-			module.calls.length = 0;
-			const vue =
-				build === 'node'
-					? { createSSRApp, renderToString }
-					: await server.ssrLoadModule('/vue-entry.js');
-			const app = vue.createSSRApp(module[name], name === 'Root' ? module.root_props : null);
-			/** @type {string[]} */
-			const warnings = [];
-			app.config.warnHandler = (/** @type {string} */ message) => {
-				warnings.push(message);
-				if (name === 'Warns') throw new Error('warnHandler');
-			};
-			/** @type {string[]} */
-			const handled = [];
-			app.config.errorHandler = (/** @type {unknown} */ error) => {
-				handled.push(String(error));
-			};
-			const html = strip(await vue.renderToString(app));
-			return { html, warnings, handled, module };
-		}
+		const render = (/** @type {string} */ name) => render_in(build, name);
 
 		/**
 		 * @param {string} name
@@ -407,9 +461,12 @@ describe.each(/** @type {const} */ (['node', 'bundler']))(
 
 		// The watcher is the boundary's, so Vue's error handling starts at its
 		// parent, the component, whose own hook the `@catch` comes before.
-		it('show the @catch for what a watcher in the body throws', async () => {
-			await expect_html('Watched', '<div><b>Error: watch</b></div>');
-			expect((await render('Watched')).module.calls).toEqual([]);
+		it('show the @catch for what a watcher in the body throws, in development', async () => {
+			const { html, warnings, handled, module } = await render('Watched');
+			expect(html).toBe('<div><b>Error: watch</b></div>');
+			expect(warnings).toEqual(['Unhandled error during execution of watcher callback']);
+			expect(handled).toEqual([]);
+			expect(module.calls).toEqual([]);
 		});
 
 		it('send what a watcher in the @catch throws on, and keep the @catch', async () => {
@@ -425,6 +482,13 @@ describe.each(/** @type {const} */ (['node', 'bundler']))(
 			expect(handled).toEqual(['Error: sibling']);
 		});
 
+		// The body runs in an error hook of the boundary's.
+		it("run the body once when a component's error passes the boundary", async () => {
+			const { handled, module } = await render('ChildFails');
+			expect(handled).toEqual(['Error: body']);
+			expect(module.calls).toEqual(['body']);
+		});
+
 		it('warn about onServerPrefetch, which Vue reads before it renders the boundary', async () => {
 			const { html, warnings, module } = await render('Hooks');
 			expect(html).toBe('<div><p>body</p></div>');
@@ -434,8 +498,11 @@ describe.each(/** @type {const} */ (['node', 'bundler']))(
 			expect(module.calls).toEqual([]);
 		});
 
-		it("leave what the app's warnHandler throws to Vue", async () => {
-			const { html, handled, module } = await render('Warns');
+		it.each([
+			["leave what the app's warnHandler throws to Vue", 'Warns'],
+			["leave what a watcher the app's warnHandler makes throws to Vue", 'WarnsAndWatches'],
+		])('%s', async (_, name) => {
+			const { html, handled, module } = await render(name);
 			expect(html).toBe('<div><p>body</p></div>');
 			expect(module.calls).toEqual(['app warnHandler Error: warnHandler']);
 			expect(handled).toEqual(['Error: warnHandler']);
@@ -467,10 +534,40 @@ describe.each(/** @type {const} */ (['node', 'bundler']))(
 			);
 		});
 
-		it("stop the body's watchers once the page has rendered", async () => {
-			const { module } = await render('Watches');
-			module.count.value++;
-			expect(module.calls).toEqual(['watch ' + (module.count.value - 1)]);
+		// Vue stops a component's own scope once the page has rendered. A request
+		// aborted there rejects, with nothing to handle it.
+		it("leave the body's effects running once the page has rendered", async () => {
+			const { html, module } = await render('Requests');
+			expect(html).toBe('<div><p>body</p></div>');
+			expect(aborted(module)).toEqual([false, false]);
+		});
+
+		it("leave the body's effects to a scope the page renders in", async () => {
+			const module = await servers[build].ssrLoadModule('/shapes.tsrx');
+			module.requests.length = 0;
+			await module.render_in_scope();
+			expect(aborted(module)).toEqual([true, true]);
 		});
 	},
 );
+
+describe("[vue] a @try's setup calls on the server (production)", () => {
+	it('provide to what the body renders', async () => {
+		const { html } = await render_in('production', 'Body');
+		expect(html).toBe('<div><i>before:own</i><p><i>in:body</i></p><i>after:own</i></div>');
+	});
+
+	// Such as a watcher that sets `document.title`: the client hydrates the body.
+	it('keep the body when a watcher in it throws, and log the error', async () => {
+		const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+		try {
+			const { html, handled, module } = await render_in('production', 'Watched');
+			expect(html).toBe('<div><p>body</p></div>');
+			expect(log.mock.calls.map(([error]) => String(error))).toEqual(['Error: watch']);
+			expect(handled).toEqual([]);
+			expect(module.calls).toEqual([]);
+		} finally {
+			log.mockRestore();
+		}
+	});
+});
