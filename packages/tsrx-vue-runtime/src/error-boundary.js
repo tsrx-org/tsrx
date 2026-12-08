@@ -65,6 +65,9 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
  * as its teardown began: the one around it showing other content, such as
  * after a reset; null when nothing rendering removed it, as when the app
  * unmounts
+ * @property {boolean} called_when_gone whether Vue called the boundary's error
+ * hook after it unmounted, which it doesn't from 3.6.0-rc.15 on
+ * (`ask_replaced_twin`)
  * @property {number} epoch bumped when the boundary resets or shows an error:
  * a swap still waiting from before then no longer applies
  * @property {number} waits counts the swaps that waited: only the latest one
@@ -121,6 +124,15 @@ const vapor = /** @type {VaporRuntime} */ (/** @type {unknown} */ (Vue));
 
 /** @type {WeakMap<ComponentInternalInstance, BoundaryState>} */
 const boundary_states = new WeakMap();
+
+/**
+ * Each boundary's error hook (`ask_replaced_twin`). Not in its state, which a
+ * `reset` that the page keeps holds on to: the hook holds the instance, and so
+ * the tree it was in.
+ *
+ * @type {WeakMap<ComponentInternalInstance, (error: unknown, source: unknown, info?: unknown) => false | undefined>}
+ */
+const error_hooks = new WeakMap();
 
 /**
  * The boundaries rendering their content right now, innermost last. Vue hands
@@ -504,6 +516,37 @@ function replaced_by_twin(instance, state) {
 		}
 	}
 	return false;
+}
+
+/**
+ * What the error hook of the boundary inside `boundary`'s `Suspense` answers
+ * to an error from content that `boundary` has replaced
+ * (`replaced_by_twin`). From 3.6.0-rc.15 on, Vue doesn't call the hooks of a
+ * component that is gone, so a loader that rejects after a reset came here,
+ * and its error replaced the new body. Where Vue did call the hook, as it does
+ * for one still unmounting, or before rc.15, its answer stands: a hook of the
+ * user's that ran since can have reset `boundary`, and it would answer
+ * differently now. Not for what the boundary inside throws itself, which starts
+ * here in any version.
+ *
+ * @param {unknown} error
+ * @param {unknown} source
+ * @param {unknown} info
+ * @param {ComponentInternalInstance} boundary
+ * @returns {false | undefined}
+ */
+function ask_replaced_twin(error, source, info, boundary) {
+	const chain = chain_to(source, boundary);
+	for (let i = chain.length - 1; i > 0; i--) {
+		const inner = /** @type {ComponentInternalInstance} */ (/** @type {unknown} */ (chain[i]));
+		const state = boundary_states.get(inner);
+		// The nearest boundary inside this one.
+		if (state) {
+			return inner.isUnmounted && !state.called_when_gone && replaced_by_twin(inner, state)
+				? error_hooks.get(inner)?.(error, source, info)
+				: undefined;
+		}
+	}
 }
 
 /**
@@ -1456,6 +1499,7 @@ function create_boundary_state() {
 		fallback_rendered: null,
 		unmounting: false,
 		dropped_by: null,
+		called_when_gone: false,
 		epoch: 0,
 		waits: 0,
 		waited_at: -1,
@@ -1502,6 +1546,7 @@ function initialize_boundary_state(instance) {
 	 */
 	const capture = (captured_error, source, info) => {
 		if (passes_to_twin(instance)) return;
+		if (ask_replaced_twin(captured_error, source, info, instance) === false) return false;
 		// The boundary inside this one that renders the same `@catch` let this
 		// error from that `@catch` go on: let it go on too.
 		if (thrown_by_twin_fallback(captured_error, source, info, instance)) return;
@@ -1632,7 +1677,11 @@ function initialize_boundary_state(instance) {
 		}
 		return false;
 	};
-	onErrorCaptured(capture);
+	error_hooks.set(instance, capture);
+	onErrorCaptured((captured_error, source, info) => {
+		if (instance.isUnmounted) state.called_when_gone = true;
+		return capture(captured_error, source, info);
+	});
 	take_own_errors(instance, state, capture);
 
 	return state;

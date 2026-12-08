@@ -7278,8 +7278,19 @@ const retry_pending_failed = ref(true);
 const retry_resolve: Array<(component: unknown) => void> = [];
 const retry_reject: Array<(error: unknown) => void> = [];
 let retry_reset: () => void = () => {};
+type RetryInstance = { parent: RetryInstance | null; ec: unknown; isUnmounted: boolean };
+/** The component around each body's `RetryLoading`. */
+const retry_parents: Array<RetryInstance | null> = [];
+
+/** As Vue does from 3.6.0-rc.15 on, leaves out the error hooks of components that are gone. */
+function skip_gone_hooks(instance: RetryInstance | null) {
+	for (; instance; instance = instance.parent) {
+		if (instance.isUnmounted) instance.ec = null;
+	}
+}
 
 function RetryLoading() @{
+	retry_parents.push((Vue as unknown as { currentInstance: RetryInstance }).currentInstance.parent);
 	const AsyncChild = defineVaporAsyncComponent(
 		() =>
 			new Promise<any>((resolve, reject) => {
@@ -7309,6 +7320,93 @@ function RetryAfterReset() @{
 		<i class="pending-loading">{retry_label()}</i>
 	} @catch (err, reset) {
 		<b class="pending-caught">{keep_retry(reset) + String(err)}</b>
+	}
+}
+
+// The same, with another @try around the loader.
+function RetryNestedAfterReset() @{
+	@try {
+		<div>
+			@try {
+				<RetryLoading />
+			} @catch (err) {
+				<b class="pending-caught">{'nested ' + String(err)}</b>
+			}
+		</div>
+	} @pending {
+		<i class="pending-loading">{retry_label()}</i>
+	} @catch (err, reset) {
+		<b class="pending-caught">{keep_retry(reset) + String(err)}</b>
+	}
+}
+
+function RetryCleanupThrows() @{
+	onBeforeUnmount(() => {
+		throw new Error('cleanup failed');
+	});
+	<RetryLoading />
+}
+
+// The @try body's own error hook resets the @try, as the @catch replaces the
+// body and a component in it throws.
+function RetryFromBodyHook() @{
+	@try {
+		onErrorCaptured(() => {
+			if (!retry_pending_failed.value) return;
+			retry_pending_failed.value = false;
+			retry_reset();
+		});
+		<div>
+			<RetryCleanupThrows />
+		</div>
+	} @pending {
+		<i class="pending-loading">{retry_label()}</i>
+	} @catch (err, reset) {
+		<b class="pending-caught">{keep_retry(reset) + String(err)}</b>
+	}
+}
+
+const earlier_throws: Array<() => void> = [];
+let earlier_reset: () => void = () => {};
+let earlier_hook_resets = false;
+
+function keep_earlier(reset: () => void) {
+	earlier_reset = reset;
+	return '';
+}
+
+// What the second one does as it goes away makes the first one, which is gone, throw.
+function EarlierThrower() @{
+	const index = earlier_throws.length;
+	const target = new EventTarget();
+	(Vue as unknown as { on: (el: EventTarget, event: string, handler: () => void) => void }).on(
+		target,
+		'fail',
+		() => {
+			throw new Error('body ' + index);
+		},
+	);
+	earlier_throws.push(() => target.dispatchEvent(new Event('fail')));
+	onBeforeUnmount(() => {
+		if (index !== 1) return;
+		earlier_hook_resets = true;
+		earlier_throws[0]();
+	});
+	<RetryLoading />
+}
+
+function EarlierBodyHook() @{
+	@try {
+		onErrorCaptured((err) => {
+			if (earlier_hook_resets && String(err) === 'Error: body 0') earlier_reset();
+		});
+		<div>
+			<EarlierThrower />
+		</div>
+	} @pending {
+		<i class="pending-loading">{'loading'}</i>
+	} @catch (err, reset) {
+		<b class="pending-caught">{keep_earlier(reset) + String(err)}</b>
 	}
 }
 
@@ -7487,25 +7585,63 @@ describe('tsrx-vue a @try whose body throws while its Suspense is pending', () =
 		app.unmount();
 	});
 
-	it('keeps a rejection of a loader the @try reset away from the new body', async () => {
+	it.each([
+		['as the installed Vue reports it', RetryAfterReset, false],
+		['where Vue skips the hooks of components that are gone', RetryAfterReset, true],
+		['from a nested @try, as the installed Vue reports it', RetryNestedAfterReset, false],
+		['from a nested @try, where Vue skips those hooks', RetryNestedAfterReset, true],
+	])(
+		'keeps a rejection of a loader the @try reset away from the new body, %s',
+		async (_name, component, skips) => {
+			retry_pending_failed.value = true;
+			retry_resolve.length = 0;
+			retry_reject.length = 0;
+			retry_parents.length = 0;
+			const { app, handled } = await mount(component);
+			expect(text('.pending-caught')).toBe('Error: pending failed');
+			retry_pending_failed.value = false;
+			retry_reset();
+			await flush();
+			expect(retry_resolve).toHaveLength(2);
+			expect(text('.pending-loading')).toBe('loading');
+			if (skips) skip_gone_hooks(retry_parents[0]);
+			retry_reject[0](new Error('old rejection'));
+			await settle();
+			expect(text('.pending-loading')).toBe('loading');
+			retry_resolve[1](ResolvedFine);
+			await settle();
+			expect(text('.pending-resolved')).toBe('resolved');
+			expect(container.querySelector('.pending-caught')).toBeNull();
+			expect(handled).toEqual([]);
+			app.unmount();
+		},
+	);
+
+	it('reports what the body throws as it goes away, when its own error hook resets the @try', async () => {
 		retry_pending_failed.value = true;
-		retry_resolve.length = 0;
-		retry_reject.length = 0;
-		const { app, handled } = await mount(RetryAfterReset);
-		expect(text('.pending-caught')).toBe('Error: pending failed');
-		retry_pending_failed.value = false;
-		retry_reset();
-		await flush();
-		expect(retry_resolve).toHaveLength(2);
+		const { app, handled } = await mount(RetryFromBodyHook);
 		expect(text('.pending-loading')).toBe('loading');
-		retry_reject[0](new Error('old rejection'));
-		await settle();
-		expect(text('.pending-loading')).toBe('loading');
-		retry_resolve[1](ResolvedFine);
-		await settle();
-		expect(text('.pending-resolved')).toBe('resolved');
 		expect(container.querySelector('.pending-caught')).toBeNull();
-		expect(handled).toEqual([]);
+		expect(handled).toEqual(['Error: cleanup failed']);
+		app.unmount();
+	});
+
+	// Vue before 3.6.0-rc.15 calls the hooks of the first body, which is gone, so
+	// one of them can reset the @try. Later versions don't call them.
+	it('treats an error of an earlier body as Vue reports it, when its error hook resets the @try', async () => {
+		earlier_throws.length = 0;
+		earlier_hook_resets = false;
+		const { app, handled } = await mount(EarlierBodyHook);
+		earlier_throws[0]();
+		await flush();
+		expect(text('.pending-caught')).toBe('Error: body 0');
+		earlier_reset();
+		await flush();
+		expect(text('.pending-loading')).toBe('loading');
+		earlier_throws[1]();
+		await flush();
+		expect(earlier_hook_resets).toBe(true);
+		expect(handled).toEqual(['Error: body 0']);
 		app.unmount();
 	});
 
