@@ -982,8 +982,10 @@ let stopping_content = null;
 let reporting = null;
 
 /**
- * The effects that followed what the running render's removals read
- * (`untracked`), which stop after the next render's.
+ * The effects that follow what the running render's removals read
+ * (`untracked`). They stop after the next render, or before it with the scope
+ * they were made in: the boundary's as it unmounts, and the new content's for
+ * what `resolve_value` removes.
  *
  * @type {ReactiveEffect[] | null}
  */
@@ -992,11 +994,11 @@ let removals = null;
 /**
  * Runs `run` without the render around it following what that reads, as Vue
  * does where it replaces a block (`setActiveSub`, which it doesn't export): an
- * effect that never runs again follows it instead. It stops only after the next
- * render has removed what it showed: a `computed` that nothing else follows
- * loses its value when the last effect that read it stops. Without an effect,
- * such a `computed` would stay in the boundary's scope, and with it the
- * component it belongs to, until the boundary unmounts.
+ * effect that never runs again follows it instead. It doesn't stop at once
+ * (`removals`): a `computed` that nothing else follows loses its value when the
+ * last effect that read it stops. Without an effect, such a `computed` would
+ * stay in the boundary's scope, and with it the component it belongs to, until
+ * the boundary unmounts.
  *
  * @param {() => void} run
  */
