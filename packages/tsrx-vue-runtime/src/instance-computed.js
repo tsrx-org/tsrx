@@ -30,10 +30,13 @@ let warned = false;
  *
  * The `computed` doesn't follow what a cleanup of the last run reads, such as a
  * count that an `onScopeDispose` callback lowers: it would run again when that
- * changes, and without end when the cleanup writes it. An effect that never runs
- * again follows it instead, as where a `@try` removes its content (`untracked` in
- * `error-boundary.js`), until the next run is done: a `computed` that nothing else
- * follows loses its value when the last effect that read it stops.
+ * changes, and without end when the cleanup writes it. Vue stops a block's scope
+ * with tracking off (`setActiveSub`, which it doesn't export), so here an effect
+ * follows that instead, and stops right after. A `computed` that nothing else
+ * follows is then evaluated again when it's next read, as Vue does with any such
+ * `computed`. A `@try` keeps its effect longer for that (`untracked` in
+ * `error-boundary.js`). Here that left it following after an unmount whose
+ * teardown threw, or when the `computed` was read after the unmount.
  *
  * A cleanup of the last run that throws (an `onScopeDispose` the discriminant
  * registered) is returned as the getter returns a throw in the `switch`, a
@@ -81,29 +84,24 @@ export function instance_computed(getter) {
 	const parent = getCurrentScope();
 	/** @type {EffectScope | undefined} */
 	let scope;
-	/** @type {ReactiveEffect | undefined} */
-	let removal;
 	return computed((previous) => {
 		const prev = set(instance, parent);
-		const last = scope;
-		const last_removal = removal;
 		try {
+			const last = scope;
+			scope = new EffectScope();
 			/** @type {{ error: unknown } | null} */
 			let cleanup = null;
-			// Before this run's scope is made: a cleanup that throws as the parent
-			// scope stops ends that, and would leave an effect made after it.
 			if (last) {
-				removal = new ReactiveEffect(() => last.stop());
+				const removal = new ReactiveEffect(() => last.stop());
 				removal.notify = () => {};
 				try {
 					removal.run();
 				} catch (error) {
 					cleanup = { error };
+				} finally {
+					removal.stop();
 				}
-				// It would keep the last run's scope.
-				removal.fn = () => {};
 			}
-			scope = new EffectScope();
 			const value = /** @type {number | SwitchThrow} */ (scope.run(() => getter(previous)));
 			if (!cleanup) return value;
 			if (typeof value === 'object') {
@@ -127,7 +125,6 @@ export function instance_computed(getter) {
 			};
 		} finally {
 			restore(prev);
-			last_removal?.stop();
 		}
 	});
 }
