@@ -1,4 +1,6 @@
 import type { MockInstance } from 'vitest';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import {
 	computed,
 	createVaporApp,
@@ -14,6 +16,7 @@ import {
 	provide,
 	reactive,
 	ref,
+	shallowRef,
 	Suspense,
 	watch,
 	VaporKeepAlive,
@@ -7919,6 +7922,28 @@ function CleanupReadsComputed() @{
 	}
 }
 
+const cleanup_read_owned: Array<WeakRef<object>> = [];
+
+// A cleanup that reads a computed of its own component.
+function CleanupReadsOwnPart() @{
+	const data = shallowRef({ size: 1 });
+	cleanup_read_owned.push(new WeakRef(data.value));
+	const size = computed(() => data.value.size);
+	onScopeDispose(() => void size.value);
+	<i>{'own'}</i>
+}
+
+function CleanupReadsOwn() @{
+	@try {
+		<div>
+			<CleanupReadsOwnPart />
+			<CleanupReadsThrows />
+		</div>
+	} @catch (err, reset) {
+		<b>{keep_cleanup_read(reset) + 'caught'}</b>
+	}
+}
+
 // As where Vue replaces a block, what a cleanup reads isn't what the @try follows.
 describe('tsrx-vue a @try that removes a component whose cleanup reads a ref', () => {
 	it.each([
@@ -7955,6 +7980,7 @@ describe('tsrx-vue a @try that removes a component whose cleanup reads a ref', (
 		app.unmount();
 	});
 
+	// Until the @try removes something again, as when its render followed it.
 	it('keeps the value of a computed that only the cleanup read', async () => {
 		cleanup_read_failed.value = false;
 		const held = cleanup_read_held.value;
@@ -7966,12 +7992,32 @@ describe('tsrx-vue a @try that removes a component whose cleanup reads a ref', (
 		await flush();
 		expect(text('b')).toBe('caught');
 		expect(cleanup_read_held.value).toBe(held);
+		app.unmount();
+	});
 
+	it('lets go of the components it removed', async () => {
+		v8.setFlagsFromString('--expose_gc');
+		const collect = vm.runInNewContext('gc') as () => void;
 		cleanup_read_failed.value = false;
-		cleanup_read_reset();
+		cleanup_read_owned.length = 0;
+		const app = createVaporApp(CleanupReadsOwn as never);
+		app.mount(container);
 		await flush();
-		expect(text('i')).toBe('held');
-		expect(cleanup_read_held.value).toBe(held);
+		for (let i = 0; i < 8; i++) {
+			cleanup_read_failed.value = true;
+			await flush();
+			cleanup_read_failed.value = false;
+			cleanup_read_reset();
+			await flush();
+		}
+		expect(text('i')).toBe('own');
+		for (let i = 0; i < 5; i++) {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			collect();
+		}
+		expect(cleanup_read_owned).toHaveLength(9);
+		// The one on the page, and at most the last one removed.
+		expect(cleanup_read_owned.filter((owned) => owned.deref()).length).toBeLessThanOrEqual(2);
 		app.unmount();
 	});
 });

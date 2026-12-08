@@ -12,9 +12,9 @@ import {
 	onErrorCaptured,
 	onMounted,
 	onScopeDispose,
+	ReactiveEffect,
 	shallowRef,
 	warn,
-	watch,
 } from 'vue';
 import { define_vapor_flag, own_instance, renders_on_server } from './vapor-component.js';
 
@@ -890,10 +890,15 @@ function create_boundary_nodes(render, instance) {
 	const nodes = [];
 	/** @type {EffectScope | undefined} */
 	let scope;
+	/** @type {ReactiveEffect[]} */
+	let removed = [];
 
 	vapor.renderEffect(() => {
 		const outer = re_rendering;
+		const outer_removals = removals;
+		const last_removed = removed;
 		re_rendering = instance;
+		removals = removed = [];
 		const state = instance && boundary_states.get(instance);
 		if (state) {
 			state.removes_fallback = scope !== undefined && !state.shows_content;
@@ -906,6 +911,8 @@ function create_boundary_nodes(render, instance) {
 			nodes[0] = scope.run(() => resolve_value(nodes[0], render(), undefined, instance));
 		} finally {
 			re_rendering = outer;
+			removals = outer_removals;
+			for (const effect of last_removed) effect.stop();
 		}
 	});
 
@@ -975,29 +982,36 @@ let stopping_content = null;
 let reporting = null;
 
 /**
+ * The effects that followed what the running render's removals read
+ * (`untracked`), which stop after the next render's.
+ *
+ * @type {ReactiveEffect[] | null}
+ */
+let removals = null;
+
+/**
  * Runs `run` without the render around it following what that reads, as Vue
- * does where it replaces a block (`setActiveSub`, which it doesn't export). Vue
- * also runs a watcher's callback that way, here at once. An effect of its own
- * around `run` would follow the reads, and as it stopped, a `computed` that
- * nothing else follows would lose its value, to be made again at the next read.
+ * does where it replaces a block (`setActiveSub`, which it doesn't export): an
+ * effect that never runs again follows it instead. It stops only after the next
+ * render has removed what it showed: a `computed` that nothing else follows
+ * loses its value when the last effect that read it stops. Without an effect,
+ * such a `computed` would stay in the boundary's scope, and with it the
+ * component it belongs to, until the boundary unmounts.
  *
  * @param {() => void} run
  */
 function untracked(run) {
-	let thrown = /** @type {{ error: unknown } | null} */ (null);
-	const stop = watch(
-		() => {},
-		() => {
-			try {
-				run();
-			} catch (error) {
-				thrown = { error };
-			}
-		},
-		{ immediate: true },
-	);
-	stop();
-	if (thrown) throw thrown.error;
+	// Not in a render, as when dropped content stops later (`drop_content`).
+	if (!removals) return run();
+	const effect = new ReactiveEffect(run);
+	effect.notify = () => {};
+	removals.push(effect);
+	try {
+		effect.run();
+	} finally {
+		// It would keep what it removed.
+		effect.fn = () => {};
+	}
 }
 
 /**
