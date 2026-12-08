@@ -32,8 +32,8 @@ let warned = false;
  * count that an `onScopeDispose` callback lowers: it would run again when that
  * changes, and without end when the cleanup writes it. An effect that never runs
  * again follows it instead, as where a `@try` removes its content (`untracked` in
- * `error-boundary.js`), until the next run's has read the same: a `computed` that
- * nothing else follows loses its value when the last effect that read it stops.
+ * `error-boundary.js`), until the next run is done: a `computed` that nothing else
+ * follows loses its value when the last effect that read it stops.
  *
  * A cleanup of the last run that throws (an `onScopeDispose` the discriminant
  * registered) is returned as the getter returns a throw in the `switch`, a
@@ -85,13 +85,14 @@ export function instance_computed(getter) {
 	let removal;
 	return computed((previous) => {
 		const prev = set(instance, parent);
+		const last = scope;
+		const last_removal = removal;
 		try {
-			const last = scope;
-			scope = new EffectScope();
 			/** @type {{ error: unknown } | null} */
 			let cleanup = null;
+			// Before this run's scope is made: a cleanup that throws as the parent
+			// scope stops ends that, and would leave an effect made after it.
 			if (last) {
-				const before = removal;
 				removal = new ReactiveEffect(() => last.stop());
 				removal.notify = () => {};
 				try {
@@ -101,8 +102,8 @@ export function instance_computed(getter) {
 				}
 				// It would keep the last run's scope.
 				removal.fn = () => {};
-				before?.stop();
 			}
+			scope = new EffectScope();
 			const value = /** @type {number | SwitchThrow} */ (scope.run(() => getter(previous)));
 			if (!cleanup) return value;
 			if (typeof value === 'object') {
@@ -126,6 +127,7 @@ export function instance_computed(getter) {
 			};
 		} finally {
 			restore(prev);
+			last_removal?.stop();
 		}
 	});
 }

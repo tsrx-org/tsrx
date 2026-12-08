@@ -440,6 +440,30 @@ function CleanupReads() @{
 	</p>
 }
 
+let held_before: unknown;
+
+// Reads in the discriminant what only an earlier run's cleanup read.
+function same_as_held() {
+	const value = n.value;
+	onScopeDispose(() => {
+		if (value === 1) held_before = users_held.value;
+	});
+	return value < 3 || users_held.value === held_before;
+}
+
+function CleanupReadsThenGetter() @{
+	<p>
+		@switch (same_as_held()) {
+			@case true: {
+				<i>{'same'}</i>
+			}
+			@default: {
+				<b>{'changed'}</b>
+			}
+		}
+	</p>
+}
+
 let failing: { value: unknown } | null = null;
 
 function Failing() @{
@@ -570,6 +594,8 @@ describe('tsrx-vue @switch whose discriminant or case test needs the component',
 
 	it("keeps the value of a computed that only the last run's cleanup reads", async () => {
 		n.value = 1;
+		// It's made again when it's next read.
+		users_source.value++;
 		users_made = 0;
 		cleanup_reads = () => void users_held.value;
 		await render(CleanupReads);
@@ -578,6 +604,39 @@ describe('tsrx-vue @switch whose discriminant or case test needs the component',
 			await flush();
 		}
 		expect(users_made).toBe(1);
+	});
+
+	it("keeps that value for a run that reads it after an earlier run's cleanup did", async () => {
+		n.value = 1;
+		// It's made again when it's next read.
+		users_source.value++;
+		users_made = 0;
+		await render(CleanupReadsThenGetter);
+		for (const value of [2, 3]) {
+			n.value = value;
+			await flush();
+		}
+		expect(container.textContent).toBe('same');
+		expect(users_made).toBe(1);
+	});
+
+	it('leaves nothing following what a cleanup read when the last one throws as the component unmounts', async () => {
+		n.value = 1;
+		let throws = false;
+		cleanup_reads = () => {
+			void users.value;
+			if (throws) throw new Error('unmount cleanup');
+		};
+		const app = createVaporApp(CleanupReads);
+		app.config.errorHandler = () => {};
+		app.mount(container);
+		n.value = 2;
+		await flush();
+		const followers = () => (users as unknown as { subs?: unknown }).subs;
+		expect(followers()).toBeDefined();
+		throws = true;
+		expect(() => app.unmount()).toThrow('unmount cleanup');
+		expect(followers()).toBeUndefined();
 	});
 
 	it("keeps one effect for the last run's cleanup, however often it runs", async () => {
