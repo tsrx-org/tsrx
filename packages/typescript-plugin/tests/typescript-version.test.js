@@ -33,6 +33,42 @@ describe('TypeScript version support', () => {
 		expect(manifest.peerDependenciesMeta?.typescript?.optional).toBe(true);
 	});
 
+	it('lets npm install the TypeScript 7 prereleases beside it', () => {
+		const workspace = fs.readFileSync(
+			new URL('../../../pnpm-workspace.yaml', import.meta.url),
+			'utf8',
+		);
+		const range = /** @type {RegExpMatchArray} */ (
+			workspace.match(/^ts_supported: &ts_supported (.+)$/m)
+		)[1];
+		// npm takes a prerelease only from an entry that names one of the same
+		// major, minor and patch. `-0` is the lowest of them.
+		/** @param {string} version */
+		const takes = (version) =>
+			range.split(' || ').some((entry) => {
+				const named = entry.replace('^', '');
+				if (named.split('-')[0] !== version.split('-')[0] || !named.includes('-')) return false;
+				if (!entry.startsWith('^')) return named === version;
+				return named.endsWith('-0') || named.localeCompare(version) <= 0;
+			});
+		for (const version of [
+			MINIMUM_NATIVE_TYPESCRIPT_VERSION,
+			'7.1.0-dev.20260930.4',
+			'7.1.0-beta',
+			'7.1.1-rc',
+			'7.2.0-dev.20261208.1',
+			'7.2.0-beta',
+			'7.2.1-rc',
+		]) {
+			expect(has_content_mapper_protocol(version), version).toBe(true);
+			expect(takes(version), version).toBe(true);
+		}
+		for (const version of ['7.0.1-rc', '7.1.0-dev.20260918.1']) {
+			expect(has_content_mapper_protocol(version), version).toBe(false);
+			expect(takes(version), version).toBe(false);
+		}
+	});
+
 	it('declares the ranges the workspace uses', () => {
 		expect(SUPPORTED_TYPESCRIPT_RANGE).toBe('^5.9.3 || ^6.0.0');
 		const workspace = fs.readFileSync(
@@ -42,9 +78,9 @@ describe('TypeScript version support', () => {
 		const anchor = (/** @type {string} */ name) =>
 			new RegExp(`^${name}: &${name} (.+)$`, 'm').exec(workspace)?.[1];
 		// The peer range: the JavaScript API range plus the native builds.
-		expect(anchor('ts_supported')).toBe(
-			`${SUPPORTED_TYPESCRIPT_RANGE} || ^${MINIMUM_NATIVE_TYPESCRIPT_VERSION}`,
-		);
+		const supported = anchor('ts_supported') ?? '';
+		expect(supported.startsWith(`${SUPPORTED_TYPESCRIPT_RANGE} || `)).toBe(true);
+		expect(supported.split(' || ')).toContain(`^${MINIMUM_NATIVE_TYPESCRIPT_VERSION}`);
 		// The nightly the repository runs, released after the release-age policy.
 		const native = anchor('ts_native') ?? '';
 		expect(has_content_mapper_protocol(native)).toBe(true);

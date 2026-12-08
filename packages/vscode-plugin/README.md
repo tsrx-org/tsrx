@@ -106,7 +106,7 @@ To type-check `.tsrx` files with TypeScript 7.1 in VS Code:
    pnpm add -D typescript@next
    ```
 
-   `typescript@beta` works too. We tested `7.1.0-beta`.
+   `typescript@rc` and `typescript@beta` work too.
 
 2. Add this setting to your VS Code user settings:
 
