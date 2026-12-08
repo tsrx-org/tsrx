@@ -67,7 +67,7 @@ export function error(message, filename, node, errors, comments, code, severity)
  * @param {AST.CommentWithLocation} comment
  * @return {boolean}
  */
-function is_error_suppress_comment(comment) {
+export function is_error_suppress_comment(comment) {
 	const text = comment.value.trim();
 	return text.startsWith('@tsrx-ignore') || text.startsWith('@tsrx-expect-error');
 }

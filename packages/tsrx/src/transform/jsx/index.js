@@ -4,7 +4,7 @@
 
 import { walk } from 'zimmerframe';
 import { print } from 'esrap';
-import { error } from '../../errors.js';
+import { error, is_error_suppress_comment } from '../../errors.js';
 import { DIAGNOSTIC_CODES, TS_ERRORS, TSRX_ERRORS } from '../../diagnostics.js';
 import {
 	get_statement_keyword_node,
@@ -7005,7 +7005,8 @@ function is_bare_expression(node) {
  * `if (x) <div /> else <b />` lacks the `;` before its `else` (TS1005).
  *
  * Its output is unused, which is an error in a function and not at module
- * level. So a compile without errors has none in a function, and skips them.
+ * level. So functions are skipped, unless the compile collected an error or a
+ * comment can suppress one (`// @tsrx-ignore`).
  * @param {AST.Program} program
  * @param {TransformContext} transform_context
  * @returns {AST.Program}
@@ -7041,13 +7042,16 @@ function end_expression_statements(program, transform_context) {
 		const result = /** @type {AST.Node} */ (ended ?? visited);
 		return result === node ? undefined : result;
 	};
+	const visits_functions =
+		!!transform_context.errors?.length ||
+		!!transform_context.comments?.some(is_error_suppress_comment);
 	/**
 	 * @param {AST.Node} _
 	 * @param {{ next: () => AST.Node | void }} context
 	 * @returns {AST.Node | void}
 	 */
 	const visit_function = (_, { next }) => {
-		if (transform_context.errors?.length) return next();
+		if (visits_functions) return next();
 	};
 	return /** @type {AST.Program} */ (
 		walk(/** @type {AST.Node} */ (program), null, {

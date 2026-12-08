@@ -539,6 +539,16 @@ export function runSharedCompileDiagnosticsTests({ compile_to_volar_mappings, na
 			expect(virtual_parse_diagnostics(code), code).toEqual([]);
 		});
 
+		it.each(['@tsrx-ignore', '@tsrx-expect-error'])(
+			'adds no syntax error where a `%s` comment suppresses the reported one',
+			(comment) => {
+				const source = `function App() {\n\t// ${comment}\n\t<div />\n\t// ${comment}\n\t<p />\n}`;
+				const { code, errors } = compile_to_volar_mappings(source, 'App.tsrx', { loose: true });
+				expect(errors).toEqual([]);
+				expect(virtual_parse_diagnostics(code), code).toEqual([]);
+			},
+		);
+
 		it("maps TypeScript's unreachable code to the element", () => {
 			const source = 'export function App() {\n\treturn\n\t<div />;\n}';
 			const result = compile_to_volar_mappings(source, 'App.tsrx', { loose: true });
