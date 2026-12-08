@@ -889,9 +889,12 @@ export function createJsxTransform(platform) {
 		// so the ones an authored `await` or `yield` landed in are made async or
 		// generators last. Imports come after, because that can swap which
 		// iterable helper is used.
-		const final_program = contain_reported_jumps_without_target(
-			suspend_generated_closures(
-				lower_remaining_jsx_code_blocks(expanded, transform_context),
+		const final_program = end_template_statements(
+			contain_reported_jumps_without_target(
+				suspend_generated_closures(
+					lower_remaining_jsx_code_blocks(expanded, transform_context),
+					transform_context,
+				),
 				transform_context,
 			),
 			transform_context,
@@ -6972,6 +6975,81 @@ function contain_reported_jumps_without_target(program, transform_context) {
 				if (node.type === 'SwitchStatement') return next([...state, { label: null, loop: false }]);
 				return next();
 			},
+		})
+	);
+}
+
+/**
+ * Whether `node` is template output that stands where a statement does: an
+ * element or a fragment, or the `void` stand-in for a `<style>` block.
+ * @param {AST.Node | null | undefined} node
+ * @returns {boolean}
+ */
+function is_template_statement(node) {
+	return (
+		node?.type === 'JSXElement' || node?.type === 'JSXFragment' || node?.type === 'UnaryExpression'
+	);
+}
+
+/**
+ * The properties that hold a statement, or a list of them, in the nodes that
+ * `end_template_statements` visits.
+ */
+const STATEMENT_SLOTS = ['body', 'consequent', 'alternate'];
+
+/**
+ * Makes each template element or fragment left in a statement's place an
+ * expression statement, so it prints with its `;`. The parser returns such an
+ * element as the statement itself, and the printer writes no `;` after it: two
+ * in a row would read as siblings without a parent (TS2657), and
+ * `if (x) <div /> else <b />` lacks the `;` before its `else` (TS1005).
+ *
+ * Its output is unused, which is an error already, except at module level. So
+ * only a compile that collected errors, or a module with such an element, has
+ * any.
+ * @param {AST.Program} program
+ * @param {TransformContext} transform_context
+ * @returns {AST.Program}
+ */
+function end_template_statements(program, transform_context) {
+	if (!transform_context.errors?.length && !program.body.some(is_template_statement)) {
+		return program;
+	}
+	/**
+	 * @param {AST.Node} node
+	 * @returns {AST.Node}
+	 */
+	const end = (node) =>
+		is_template_statement(node) ? b.stmt(/** @type {AST.Expression} */ (node)) : node;
+	/**
+	 * @param {AST.Node} node
+	 * @param {{ next: () => AST.Node | void }} context
+	 * @returns {AST.Node}
+	 */
+	const end_slots = (node, { next }) => {
+		let visited = /** @type {Record<string, any>} */ (next() ?? node);
+		for (const slot of STATEMENT_SLOTS) {
+			const value = visited[slot];
+			if (Array.isArray(value) ? value.some(is_template_statement) : is_template_statement(value)) {
+				visited = { ...visited, [slot]: Array.isArray(value) ? value.map(end) : end(value) };
+			}
+		}
+		return /** @type {AST.Node} */ (visited);
+	};
+	return /** @type {AST.Program} */ (
+		walk(/** @type {AST.Node} */ (program), null, {
+			Program: end_slots,
+			BlockStatement: end_slots,
+			StaticBlock: end_slots,
+			TSModuleBlock: end_slots,
+			SwitchCase: end_slots,
+			IfStatement: end_slots,
+			ForStatement: end_slots,
+			ForInStatement: end_slots,
+			ForOfStatement: end_slots,
+			WhileStatement: end_slots,
+			DoWhileStatement: end_slots,
+			LabeledStatement: end_slots,
 		})
 	);
 }

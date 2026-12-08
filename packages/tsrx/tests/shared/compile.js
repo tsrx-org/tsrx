@@ -502,6 +502,38 @@ export function runSharedCompileDiagnosticsTests({ compile_to_volar_mappings, na
 		});
 	});
 
+	describe(`[${name}] an unused template element in the editor`, () => {
+		it.each([
+			['two in a row', 'function App() {\n\t<div />;\n\t<><div /></>;\n}', 2],
+			[
+				'without `;`, before a line that could continue it',
+				'function App() {\n\t<div />\n\t<p />\n\t(0);\n\t<b />\n\t[1].map(String);\n}',
+				3,
+			],
+			[
+				'in an `if` and its `else`',
+				'function App({ x }: { x: boolean }) @{\n\tif (x) <div />\n\telse <b />\n\t<span />\n}',
+				2,
+			],
+			[
+				'in loops and after a label',
+				'function App({ xs }: { xs: number[] }) {\n\tfor (const x of xs) <i />\n\twhile (xs.length) <b />\n\tdo <u />\n\twhile (xs.length)\n\tlabel: <s />\n}',
+				4,
+			],
+			[
+				'in a `switch` case',
+				'function App({ x }: { x: number }) {\n\tswitch (x) {\n\t\tcase 1:\n\t\t\t<div />\n\t\t\t<p />\n\t}\n}',
+				2,
+			],
+		])('adds no syntax error to the reported one: %s', (_, source, count) => {
+			const { code, errors } = compile_to_volar_mappings(source, 'App.tsrx', { loose: true });
+			expect(errors.map((error) => error.code)).toEqual(
+				Array(count).fill(TSRX_ERRORS.FORGOTTEN_STATEMENT_CONTAINER.code),
+			);
+			expect(virtual_parse_diagnostics(code), code).toEqual([]);
+		});
+	});
+
 	describe(`[${name}] a return the parser reports, in the editor`, () => {
 		it.each([
 			['a case', '<div>@switch (s) { @case 1: { return null; } @default: { <i /> } }</div>'],
@@ -5411,6 +5443,12 @@ export function runSharedCompileTests({
 		classAttrName,
 		generatedClassAttrName,
 		classJoin,
+	});
+
+	it(`[${name}] ends each template element at module level with a \`;\``, () => {
+		const { code } = compile('<div />;\n<p />;\nexport const after = 1;', 'App.tsrx');
+		expect(code).toContain('<div />;\n<p />;');
+		expect(virtual_parse_diagnostics(code), code).toEqual([]);
 	});
 
 	describe(`[${name}] directive prologue`, () => {
