@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { SourceMap } from '@volar/source-map';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { DIAGNOSTIC_CODES, TS_ERRORS, TSRX_ERRORS } from '../../src/diagnostics.js';
@@ -499,6 +500,73 @@ export function runSharedCompileDiagnosticsTests({ compile_to_volar_mappings, na
 					(error) => error.code,
 				),
 			).toEqual([TSRX_ERRORS.TEMPLATE_RETURN_STATEMENT.code]);
+		});
+	});
+
+	describe(`[${name}] an unused template element in the editor`, () => {
+		it.each([
+			['two in a row', 'function App() {\n\t<div />;\n\t<><div /></>;\n}', 2],
+			[
+				'without `;`, before a line that could continue it',
+				'function App() {\n\t<div />\n\t<p />\n\t(0);\n\t<b />\n\t[1].map(String);\n}',
+				3,
+			],
+			[
+				'in an `if` and its `else`',
+				'function App({ x }: { x: boolean }) @{\n\tif (x) <div />\n\telse <b />\n\t<span />\n}',
+				2,
+			],
+			[
+				'in loops and after a label',
+				'function App({ xs }: { xs: number[] }) {\n\tfor (const x of xs) <i />\n\twhile (xs.length) <b />\n\tdo <u />\n\twhile (xs.length)\n\tlabel: <s />\n}',
+				4,
+			],
+			[
+				'in a `switch` case',
+				'function App({ x }: { x: number }) {\n\tswitch (x) {\n\t\tcase 1:\n\t\t\t<div />\n\t\t\t<p />\n\t}\n}',
+				2,
+			],
+			[
+				'that lowers to another expression',
+				'function App({ x, a, b }: any) {\n\tif (x) <div ref={a} {...b} />\n\telse <{a} />\n}',
+				2,
+			],
+		])('adds no syntax error to the reported one: %s', (_, source, count) => {
+			const { code, errors } = compile_to_volar_mappings(source, 'App.tsrx', { loose: true });
+			expect(errors.map((error) => error.code)).toEqual(
+				Array(count).fill(TSRX_ERRORS.FORGOTTEN_STATEMENT_CONTAINER.code),
+			);
+			expect(virtual_parse_diagnostics(code), code).toEqual([]);
+		});
+
+		it.each(['@tsrx-ignore', '@tsrx-expect-error'])(
+			'adds no syntax error where a `%s` comment suppresses the reported one',
+			(comment) => {
+				const source = `function App() {\n\t// ${comment}\n\t<div />\n\t// ${comment}\n\t<p />\n}`;
+				const { code, errors } = compile_to_volar_mappings(source, 'App.tsrx', { loose: true });
+				expect(errors).toEqual([]);
+				expect(virtual_parse_diagnostics(code), code).toEqual([]);
+			},
+		);
+
+		it("maps TypeScript's unreachable code to the element", () => {
+			const source = 'export function App() {\n\treturn\n\t<div />;\n}';
+			const result = compile_to_volar_mappings(source, 'App.tsrx', { loose: true });
+			const unreachable = virtual_semantic_diagnostics(result.code, {
+				allowUnreachableCode: false,
+			}).filter((diagnostic) => diagnostic.code === 7027);
+			expect(unreachable).toHaveLength(1);
+			const start = /** @type {number} */ (unreachable[0].start);
+			const end = start + /** @type {number} */ (unreachable[0].length);
+			const map = new SourceMap(result.mappings);
+			const sources = [...map.toSourceRange(start, end, true, (data) => !!data.verification)];
+			expect(sources.map(([from, to]) => source.slice(from, to))).toContain('<div />');
+		});
+
+		it('keeps a `@ts-nocheck` comment after a first element where it is', () => {
+			const source = '<div />\n// @ts-nocheck\nexport const n: string = 1;';
+			const { code } = compile_to_volar_mappings(source, 'App.tsrx', { loose: true });
+			expect(code.startsWith('<div />;')).toBe(true);
 		});
 	});
 
@@ -5411,6 +5479,21 @@ export function runSharedCompileTests({
 		classAttrName,
 		generatedClassAttrName,
 		classJoin,
+	});
+
+	it.each([
+		['two in a row', '<div />;\n<p />;'],
+		['dynamic tags', "const tag = 'div';\n<{tag} />;\n<{tag} />;"],
+		['in an `if` and its `else`', 'if (globalThis.x) <div />;\nelse <b />;'],
+		['in a block', '{\n\t<div />;\n\t<p />;\n}'],
+		['in a `try`', 'try {\n\t<div />;\n\t<p />;\n} finally {\n\t<i />;\n\t<b />;\n}'],
+		['in a `switch` case', 'switch (globalThis.x) {\n\tcase 1:\n\t\t<div />;\n\t\t<p />;\n}'],
+		['in a class `static` block', 'class A {\n\tstatic {\n\t\t<div />;\n\t\t<p />;\n\t}\n}'],
+	])(`[${name}] ends each template element at module level with a \`;\`: %s`, (_, statements) => {
+		const { code } = compile(`${statements}\nexport const after = 1;`, 'App.tsrx');
+		expect(virtual_parse_diagnostics(code), code).toEqual([]);
+		// Two calls in a row would read as one call of the other's result.
+		expect(code).not.toMatch(/\)\s*\n\s*\(/);
 	});
 
 	describe(`[${name}] directive prologue`, () => {

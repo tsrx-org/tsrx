@@ -4,7 +4,7 @@
 
 import { walk } from 'zimmerframe';
 import { print } from 'esrap';
-import { error } from '../../errors.js';
+import { error, is_error_suppress_comment } from '../../errors.js';
 import { DIAGNOSTIC_CODES, TS_ERRORS, TSRX_ERRORS } from '../../diagnostics.js';
 import {
 	get_statement_keyword_node,
@@ -904,9 +904,11 @@ export function createJsxTransform(platform) {
 		} else {
 			inject_try_imports(final_program, transform_context, effective_platform, suspense_source);
 		}
+		// Last, because a platform's `injectImports` can still rewrite bodies.
+		const printed_program = end_expression_statements(final_program, transform_context);
 
 		const result = print(
-			final_program,
+			printed_program,
 			// typeOnly output is real TS input: re-emit preserved leading comments
 			// (@jsxImportSource / @ts-nocheck / triple-slash references) so TS
 			// semantics survive the comment-stripping print.
@@ -927,7 +929,7 @@ export function createJsxTransform(platform) {
 
 		const { css, cssHash } = render_css_result(stylesheets);
 
-		return { ast: final_program, code: result.code, map: result.map, css, cssHash };
+		return { ast: printed_program, code: result.code, map: result.map, css, cssHash };
 	}
 
 	return transform;
@@ -6972,6 +6974,102 @@ function contain_reported_jumps_without_target(program, transform_context) {
 				if (node.type === 'SwitchStatement') return next([...state, { label: null, loop: false }]);
 				return next();
 			},
+		})
+	);
+}
+
+/**
+ * The properties that hold a statement, or a list of them, in the nodes that
+ * `end_expression_statements` visits.
+ */
+const STATEMENT_SLOTS = ['body', 'consequent', 'alternate'];
+
+/**
+ * @param {AST.Node | null | undefined} node
+ * @returns {boolean}
+ */
+function is_bare_expression(node) {
+	return (
+		node?.type === 'JSXElement' ||
+		node?.type === 'JSXFragment' ||
+		!!node?.type?.endsWith('Expression')
+	);
+}
+
+/**
+ * Makes each expression left in a statement's place an expression statement, so
+ * it prints with its `;`. The parser returns a template element that starts a
+ * statement as the statement itself, which a dynamic tag or a `<style>` block
+ * lowers to another expression, and the printer writes no `;` after one: two
+ * elements in a row would read as siblings without a parent (TS2657), and
+ * `if (x) <div /> else <b />` lacks the `;` before its `else` (TS1005).
+ *
+ * Its output is unused, which is an error in a function and not at module
+ * level. So functions are skipped, unless the compile collected an error or a
+ * comment can suppress one (`// @tsrx-ignore`).
+ * @param {AST.Program} program
+ * @param {TransformContext} transform_context
+ * @returns {AST.Program}
+ */
+function end_expression_statements(program, transform_context) {
+	/**
+	 * The statement has the expression's location, for a diagnostic on the whole
+	 * statement (TS7027) and for the comments after it.
+	 * @param {AST.Node} node
+	 * @returns {AST.Node}
+	 */
+	const end = (node) => {
+		if (!is_bare_expression(node)) return node;
+		const statement = b.stmt(/** @type {AST.Expression} */ (node));
+		return has_location(node) ? b.set_location(statement, node) : statement;
+	};
+	/**
+	 * @param {AST.Node} node
+	 * @param {{ next: () => AST.Node | void }} context
+	 * @returns {AST.Node | undefined}
+	 */
+	const end_slots = (node, { next }) => {
+		const visited = /** @type {Record<string, any>} */ (next() ?? node);
+		/** @type {Record<string, any> | null} */
+		let ended = null;
+		for (const slot of STATEMENT_SLOTS) {
+			const value = visited[slot];
+			if (Array.isArray(value) ? value.some(is_bare_expression) : is_bare_expression(value)) {
+				ended ??= { ...visited };
+				ended[slot] = Array.isArray(value) ? value.map(end) : end(value);
+			}
+		}
+		const result = /** @type {AST.Node} */ (ended ?? visited);
+		return result === node ? undefined : result;
+	};
+	const visits_functions =
+		!!transform_context.errors?.length ||
+		!!transform_context.comments?.some(is_error_suppress_comment);
+	/**
+	 * @param {AST.Node} _
+	 * @param {{ next: () => AST.Node | void }} context
+	 * @returns {AST.Node | void}
+	 */
+	const visit_function = (_, { next }) => {
+		if (visits_functions) return next();
+	};
+	return /** @type {AST.Program} */ (
+		walk(/** @type {AST.Node} */ (program), null, {
+			Program: end_slots,
+			BlockStatement: end_slots,
+			StaticBlock: end_slots,
+			TSModuleBlock: end_slots,
+			SwitchCase: end_slots,
+			IfStatement: end_slots,
+			ForStatement: end_slots,
+			ForInStatement: end_slots,
+			ForOfStatement: end_slots,
+			WhileStatement: end_slots,
+			DoWhileStatement: end_slots,
+			LabeledStatement: end_slots,
+			FunctionDeclaration: visit_function,
+			FunctionExpression: visit_function,
+			ArrowFunctionExpression: visit_function,
 		})
 	);
 }
