@@ -3130,10 +3130,15 @@ function references_scope_bindings(node, scope_bindings, referenced_bindings) {
  * A static element that an expression container renders is hoisted too,
  * wherever the container sits in the rendered JSX (#81).
  *
+ * The type-only output keeps each element in its place: nothing renders it, and
+ * TypeScript 7 adds an import at the top of a file only where the output starts
+ * with the source's own code (#1064).
+ *
  * @param {ESTreeJSX.JSXRenderChild[]} render_nodes
  * @param {TransformContext} transform_context
  */
 function hoist_static_render_nodes(render_nodes, transform_context) {
+	if (transform_context.typeOnly) return;
 	if (!transform_context.helper_state || transform_context.helper_state.local) return;
 
 	for (let i = 0; i < render_nodes.length; i++) {

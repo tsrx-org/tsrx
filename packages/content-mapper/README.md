@@ -238,10 +238,11 @@ what editors get:
 - Hover, definition, references, document highlights and rename work through
   `Verbatim` spans, across `.tsrx` and `.ts` files and across several configured
   projects in one session, and again after a server restart.
-- Auto-import that extends an existing import statement works. Auto-import that
-  needs a new import statement is dropped by the server because the insertion
-  point falls into synthesized code (the hoisted static JSX at the top of the
-  generated file); tracked as microsoft/TypeScript#64119.
+- Auto-import works, both into an existing import statement and as a new one. A
+  new one is dropped by the server in a file without imports where the compiler
+  adds an import of its own (for `@for`, `@try` or a dynamic tag, for example):
+  TypeScript places it beside that import, in generated code; tracked as
+  microsoft/TypeScript#64119.
 - Rename on an `Atom` span (for example `/>`, which becomes `/>;`) returns
   nothing; whole-symbol projection for `Atom` spans is microsoft/TypeScript#63879.
 - Requests on synthesized spans (`@{`) return nothing. VS Code takes the first
@@ -268,7 +269,7 @@ and the VS Code extension's README for the per-editor setup.
 
 - `--runExternalCode` is required and is never enabled by the mapper; `tsrx-tsc`
   passes it.
-- Editors: no auto-import when a new import statement is needed
+- Editors: no auto-import in a file without imports where the compiler adds one
   (microsoft/TypeScript#64119), no rename on `Atom` spans
   (microsoft/TypeScript#63879), and an unused variable in a `<script>` body is
   reported as a hint (TS6133) because the body is checked as a module.
