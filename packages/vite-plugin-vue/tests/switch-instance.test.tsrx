@@ -588,6 +588,25 @@ describe('tsrx-vue @switch whose discriminant or case test needs the component',
 		app.unmount();
 	});
 
+	it('leaves nothing following what a cleanup reads after it unmounts the component', async () => {
+		n.value = 1;
+		const read = ref(0);
+		const app = createVaporApp(CleanupReads);
+		app.mount(container);
+		let unmounted = false;
+		cleanup_reads = () => {
+			if (!unmounted) {
+				unmounted = true;
+				app.unmount();
+			}
+			void read.value;
+		};
+		n.value = 2;
+		await flush();
+		expect(unmounted).toBe(true);
+		expect((read as unknown as { subs?: unknown }).subs).toBeUndefined();
+	});
+
 	it("handles a throw from the last run's cleanup as a throw in the switch", async () => {
 		n.value = 1;
 		const errors: string[] = [];

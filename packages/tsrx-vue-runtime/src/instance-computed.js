@@ -92,7 +92,11 @@ export function instance_computed(getter) {
 			/** @type {{ error: unknown } | null} */
 			let cleanup = null;
 			if (last) {
-				const removal = new ReactiveEffect(() => last.stop());
+				// In a scope of its own: a cleanup can unmount the component, which would
+				// stop an effect of the component's scope while it still follows reads.
+				const removal = /** @type {ReactiveEffect} */ (
+					new EffectScope(true).run(() => new ReactiveEffect(() => last.stop()))
+				);
 				removal.notify = () => {};
 				try {
 					removal.run();
