@@ -1,5 +1,5 @@
 /** @import * as AST from 'estree' */
-/** @import { JsxPlatform, MaybeLocated } from '@tsrx/core/types' */
+/** @import { JsxServerModule, MaybeLocated } from '@tsrx/core/types' */
 
 /**
  * Type-only lowering of a platform's `module <name> { … }` server-module
@@ -79,8 +79,6 @@
 
 import * as b from '../../utils/builders.js';
 import { is_ast_node } from '../../utils/ast.js';
-
-const HOISTED_IMPORT_PREFIX = '__tsrx_server_import$';
 
 /** Object keys that never contain child AST nodes. */
 const WALK_SKIP_KEYS = new Set([
@@ -446,7 +444,11 @@ function lower_declaration(declaration, block, outside_names, block_name) {
 			hoisted_imports.push(statement);
 			continue;
 		}
-		const lowered = lower_colliding_import(statement, HOISTED_IMPORT_PREFIX + hoisted_index++);
+		// Named after the block, so two block kinds in one file never hoist the same name.
+		const lowered = lower_colliding_import(
+			statement,
+			`__tsrx_${block_name}_import$${hoisted_index++}`,
+		);
 		hoisted_imports.push(lowered.hoisted);
 		aliases.push(...lowered.aliases);
 	}
@@ -539,11 +541,30 @@ function lower_server_import(statement, block_name) {
  * TS error in the same place. Likewise a boundary import without any server
  * block stays verbatim (TS2307), mirroring the build error.
  *
+ * Each block kind lowers in list order. Only the file's own top-level imports
+ * are boundary imports: an import hoisted out of an earlier block keeps its
+ * specifier, which inside a block names an ordinary module (TS2307 when none
+ * exists, as in the build).
+ *
  * @param {AST.Program} ast
- * @param {NonNullable<JsxPlatform['serverModule']>} server_module
+ * @param {readonly JsxServerModule[]} server_modules
  * @returns {AST.Program}
  */
-export function lower_server_module_for_types(ast, server_module) {
+export function lower_server_modules_for_types(ast, server_modules) {
+	const authored = new Set(ast?.body);
+	for (const server_module of server_modules) {
+		ast = lower_server_module(ast, server_module, authored);
+	}
+	return ast;
+}
+
+/**
+ * @param {AST.Program} ast
+ * @param {JsxServerModule} server_module
+ * @param {Set<unknown>} authored the parsed program's top-level statements
+ * @returns {AST.Program}
+ */
+function lower_server_module(ast, server_module, authored) {
 	const { blockName: block_name, importSpecifier: import_specifier } = server_module;
 	// estree's `Statement` union has no TS declarations in it, so the module
 	// body is scanned as plain nodes and re-typed on the way back out.
@@ -566,7 +587,7 @@ export function lower_server_module_for_types(ast, server_module) {
 	for (const statement of body) {
 		if (statement === declaration) {
 			new_body.push(...lower_declaration(declaration, block, outside_names, block_name));
-		} else if (is_server_import(statement, import_specifier)) {
+		} else if (authored.has(statement) && is_server_import(statement, import_specifier)) {
 			new_body.push(...lower_server_import(statement, block_name));
 		} else {
 			new_body.push(statement);

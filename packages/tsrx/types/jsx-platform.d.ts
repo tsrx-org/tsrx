@@ -409,6 +409,14 @@ export interface JsxTextReading {
 	html?: boolean;
 }
 
+/** One block kind of a platform's server-module dialect; see `JsxPlatform.serverModule`. */
+export interface JsxServerModule {
+	/** Authored block name (`module server { … }` → `'server'`). */
+	blockName: string;
+	/** Boundary import's module specifier (`from 'server'` → `'server'`). */
+	importSpecifier: string;
+}
+
 /**
  * A JSX platform descriptor is the parameter to `createJsxTransform`. It
  * declares how to render a TSRX AST as valid TSX for the target platform
@@ -806,13 +814,12 @@ export interface JsxPlatform {
 	 * namespace body is TS1147 and the boundary import is TS2307. Runtime /
 	 * build output is untouched — the platform's own compiler owns the
 	 * dialect's real codegen. When absent, the pre-pass is skipped entirely.
+	 *
+	 * A list lowers several block kinds in one file (`module server { … }`
+	 * beside `module worker { … }`), each with its own boundary specifier, in
+	 * list order.
 	 */
-	serverModule?: {
-		/** Authored block name (`module server { … }` → `'server'`). */
-		blockName: string;
-		/** Boundary import's module specifier (`from 'server'` → `'server'`). */
-		importSpecifier: string;
-	};
+	serverModule?: JsxServerModule | readonly JsxServerModule[];
 
 	/**
 	 * Optional overrides for parts of the transform that diverge substantially
