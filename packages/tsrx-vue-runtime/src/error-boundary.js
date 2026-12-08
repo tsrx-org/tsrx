@@ -520,9 +520,10 @@ function replaced_by_twin(instance, state) {
  * to an error from content that `boundary` has replaced
  * (`replaced_by_twin`). From 3.6.0-rc.15 on, Vue doesn't call the hooks of a
  * component that is gone, so a loader that rejects after a reset came here,
- * and its error replaced the new body. Where Vue called the hook first, it
- * let the error go on, and does so again. Not for what the boundary inside
- * throws itself, which starts here in any version.
+ * and its error replaced the new body. One that is still unmounting has been
+ * called, and its answer stands: a hook of the user's that ran since can have
+ * reset `boundary`, and it would answer differently now. Not for what the
+ * boundary inside throws itself, which starts here in any version.
  *
  * @param {unknown} error
  * @param {unknown} source
@@ -537,7 +538,7 @@ function ask_replaced_twin(error, source, info, boundary) {
 		const state = boundary_states.get(inner);
 		// The nearest boundary inside this one.
 		if (state) {
-			return replaced_by_twin(inner, state)
+			return inner.isUnmounted && replaced_by_twin(inner, state)
 				? error_hooks.get(inner)?.(error, source, info)
 				: undefined;
 		}

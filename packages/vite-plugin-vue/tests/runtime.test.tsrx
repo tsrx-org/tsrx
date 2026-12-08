@@ -7340,6 +7340,32 @@ function RetryNestedAfterReset() @{
 	}
 }
 
+function RetryCleanupThrows() @{
+	onBeforeUnmount(() => {
+		throw new Error('cleanup failed');
+	});
+	<RetryLoading />
+}
+
+// The @try body's own error hook resets the @try, as the @catch replaces the
+// body and a component in it throws.
+function RetryFromBodyHook() @{
+	@try {
+		onErrorCaptured(() => {
+			if (!retry_pending_failed.value) return;
+			retry_pending_failed.value = false;
+			retry_reset();
+		});
+		<div>
+			<RetryCleanupThrows />
+		</div>
+	} @pending {
+		<i class="pending-loading">{retry_label()}</i>
+	} @catch (err, reset) {
+		<b class="pending-caught">{keep_retry(reset) + String(err)}</b>
+	}
+}
+
 const late_async_shown = ref(false);
 let finish_late: (component: unknown) => void = () => {};
 
@@ -7546,6 +7572,15 @@ describe('tsrx-vue a @try whose body throws while its Suspense is pending', () =
 			app.unmount();
 		},
 	);
+
+	it('reports what the body throws as it goes away, when its own error hook resets the @try', async () => {
+		retry_pending_failed.value = true;
+		const { app, handled } = await mount(RetryFromBodyHook);
+		expect(text('.pending-loading')).toBe('loading');
+		expect(container.querySelector('.pending-caught')).toBeNull();
+		expect(handled).toEqual(['Error: cleanup failed']);
+		app.unmount();
+	});
 
 	// A plain @try inside an authored Suspense shows its own @catch, once the
 	// async components the Suspense waits for in its body have settled.
