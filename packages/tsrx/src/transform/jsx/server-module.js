@@ -1,5 +1,5 @@
 /** @import * as AST from 'estree' */
-/** @import { JsxPlatform, MaybeLocated } from '@tsrx/core/types' */
+/** @import { JsxServerModule, MaybeLocated } from '@tsrx/core/types' */
 
 /**
  * Type-only lowering of a platform's `module <name> { … }` server-module
@@ -79,8 +79,6 @@
 
 import * as b from '../../utils/builders.js';
 import { is_ast_node } from '../../utils/ast.js';
-
-const HOISTED_IMPORT_PREFIX = '__tsrx_server_import$';
 
 /** Object keys that never contain child AST nodes. */
 const WALK_SKIP_KEYS = new Set([
@@ -446,7 +444,11 @@ function lower_declaration(declaration, block, outside_names, block_name) {
 			hoisted_imports.push(statement);
 			continue;
 		}
-		const lowered = lower_colliding_import(statement, HOISTED_IMPORT_PREFIX + hoisted_index++);
+		// Named after the block, so two block kinds in one file never hoist the same name.
+		const lowered = lower_colliding_import(
+			statement,
+			`__tsrx_${block_name}_import$${hoisted_index++}`,
+		);
 		hoisted_imports.push(lowered.hoisted);
 		aliases.push(...lowered.aliases);
 	}
@@ -540,7 +542,7 @@ function lower_server_import(statement, block_name) {
  * block stays verbatim (TS2307), mirroring the build error.
  *
  * @param {AST.Program} ast
- * @param {NonNullable<JsxPlatform['serverModule']>} server_module
+ * @param {JsxServerModule} server_module
  * @returns {AST.Program}
  */
 export function lower_server_module_for_types(ast, server_module) {

@@ -368,6 +368,62 @@ describe('server-module type-only lowering', () => {
 		expect(result.code).toContain('import sendOrder = server.placeOrder');
 	});
 
+	describe('several block kinds in one file', () => {
+		/** @type {JsxPlatform} */
+		const TWO_BLOCK_PLATFORM = {
+			...SERVER_MODULE_PLATFORM,
+			serverModule: [
+				{ blockName: 'server', importSpecifier: 'server' },
+				{ blockName: 'worker', importSpecifier: 'worker' },
+			],
+		};
+
+		it('lowers each block and binds each boundary import to its own namespace', () => {
+			const source =
+				'module server {\n' +
+				'\texport async function save(name: string) {\n' +
+				'\t\treturn name.length;\n' +
+				'\t}\n' +
+				'}\n' +
+				'module worker {\n' +
+				'\texport function sum(values: number[]) {\n' +
+				'\t\treturn values.reduce((total, value) => total + value, 0);\n' +
+				'\t}\n' +
+				'}\n' +
+				"import { save } from 'server';\n" +
+				"import { sum } from 'worker';\n" +
+				"export const saved = save('x');\n" +
+				'export const total = sum([1, 2]);\n';
+			const result = compile_to_volar_mappings(source, { platform: TWO_BLOCK_PLATFORM });
+			expect(result.errors).toEqual([]);
+			expect(check_types(result.code)).toEqual({
+				errors: [],
+				types: { saved: 'Promise<number>', total: 'number' },
+			});
+		});
+
+		it('hoists the colliding imports of each block under names of their own', () => {
+			// The page and both blocks import `version`, so both blocks' imports
+			// collide and hoist under mangled names, which must not collide either.
+			const source =
+				"import { version } from 'typescript';\n" +
+				'module server {\n' +
+				"\timport { version } from 'typescript';\n" +
+				'\texport const serverVersion = () => version;\n' +
+				'}\n' +
+				'module worker {\n' +
+				"\timport { version } from 'typescript';\n" +
+				'\texport const workerVersion = () => version;\n' +
+				'}\n' +
+				"import { serverVersion } from 'server';\n" +
+				"import { workerVersion } from 'worker';\n" +
+				'export const versions = [version, serverVersion(), workerVersion()];\n';
+			const result = compile_to_volar_mappings(source, { platform: TWO_BLOCK_PLATFORM });
+			expect(result.errors).toEqual([]);
+			expect(check_types(result.code)).toEqual({ errors: [], types: { versions: 'string[]' } });
+		});
+	});
+
 	describe('degenerate inputs pass through verbatim', () => {
 		it("keeps a boundary import without any server block (the editor's TS2307 mirrors the build error)", () => {
 			const source = "import { f } from 'server';\nexport const start = () => f();\n";

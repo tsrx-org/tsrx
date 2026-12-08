@@ -639,7 +639,9 @@ export function createJsxTransform(platform) {
 		// The copy-on-write passes below hand back a new program object.
 		const source_ast = ast;
 		if (transform_context.typeOnly && platform.serverModule) {
-			ast = lower_server_module_for_types(ast, platform.serverModule);
+			for (const server_module of [platform.serverModule].flat()) {
+				ast = lower_server_module_for_types(ast, server_module);
+			}
 		}
 
 		// Before style scopes stamp it, an authored `className` becomes `class`

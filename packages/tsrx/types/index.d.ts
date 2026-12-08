@@ -10,6 +10,7 @@ import type MagicString from 'magic-string';
 import type {
 	JsxPlatform,
 	JsxPlatformHooks,
+	JsxServerModule,
 	JsxTransformContext,
 	JsxTransformOptions,
 	JsxTextReading,
@@ -21,6 +22,7 @@ export type {
 	Parse,
 	JsxPlatform,
 	JsxPlatformHooks,
+	JsxServerModule,
 	JsxTransformContext,
 	JsxTransformOptions,
 	JsxTextReading,
