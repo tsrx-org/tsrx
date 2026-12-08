@@ -414,7 +414,7 @@ const users_doubled = computed(() => users.value * 2);
 let cleanup_reads: () => void = () => {};
 let user_runs = 0;
 
-// A composable that counts its users, say.
+// A composable whose cleanup reads or writes a ref that its body doesn't read.
 function use_counted(value: number) {
 	user_runs++;
 	onScopeDispose(() => cleanup_reads());

@@ -28,9 +28,9 @@ let warned = false;
  * current, so a plain `computed`'s getter then runs with no current instance:
  * `inject()` warns and reads `undefined`, and `useAttrs()` throws.
  *
- * The `computed` doesn't follow what a cleanup of the last run reads, such as a
- * count that an `onScopeDispose` callback lowers: it would run again when that
- * changes, and without end when the cleanup writes it. Vue stops a block's scope
+ * The `computed` doesn't follow what only a cleanup of the last run reads, such as
+ * a count that an `onScopeDispose` callback raises: it would run again when that
+ * changes, and over and over when the cleanup writes it. Vue stops a block's scope
  * with tracking off (`setActiveSub`, which it doesn't export), so here an effect
  * follows that instead, and stops right after. A `computed` that nothing else
  * follows is then evaluated again when it's next read, as Vue does with any such
