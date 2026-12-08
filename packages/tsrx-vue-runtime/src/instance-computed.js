@@ -2,7 +2,7 @@
 /** @import { VaporRuntime } from '../types/vapor-runtime' */
 
 import * as Vue from 'vue';
-import { computed, EffectScope, getCurrentScope, handleError, warn } from 'vue';
+import { computed, EffectScope, getCurrentScope, handleError, ReactiveEffect, warn } from 'vue';
 
 // Vue's instance internals are read off the namespace by static member access
 // (`Vue.setCurrentInstance`), never through a binding that holds the
@@ -27,6 +27,16 @@ let warned = false;
  * that read it checks whether to run, before that effect makes its instance
  * current, so a plain `computed`'s getter then runs with no current instance:
  * `inject()` warns and reads `undefined`, and `useAttrs()` throws.
+ *
+ * The `computed` doesn't follow what only a cleanup of the last run reads, such as
+ * a count that an `onScopeDispose` callback raises: it would run again when that
+ * changes, and over and over when the cleanup writes it. Vue stops a block's scope
+ * with tracking off (`setActiveSub`, which it doesn't export), so here an effect
+ * follows that instead, and stops right after. A `computed` that nothing else
+ * follows is then evaluated again when it's next read, as Vue does with any such
+ * `computed`. A `@try` keeps its effect longer for that (`untracked` in
+ * `error-boundary.js`). Here that left it following after an unmount whose
+ * teardown threw, or when the `computed` was read after the unmount.
  *
  * A cleanup of the last run that throws (an `onScopeDispose` the discriminant
  * registered) is returned as the getter returns a throw in the `switch`, a
@@ -81,10 +91,20 @@ export function instance_computed(getter) {
 			scope = new EffectScope();
 			/** @type {{ error: unknown } | null} */
 			let cleanup = null;
-			try {
-				last?.stop();
-			} catch (error) {
-				cleanup = { error };
+			if (last) {
+				// In a scope of its own: a cleanup can unmount the component, which would
+				// stop an effect of the component's scope while it still follows reads.
+				const removal = /** @type {ReactiveEffect} */ (
+					new EffectScope(true).run(() => new ReactiveEffect(() => last.stop()))
+				);
+				removal.notify = () => {};
+				try {
+					removal.run();
+				} catch (error) {
+					cleanup = { error };
+				} finally {
+					removal.stop();
+				}
 			}
 			const value = /** @type {number | SwitchThrow} */ (scope.run(() => getter(previous)));
 			if (!cleanup) return value;

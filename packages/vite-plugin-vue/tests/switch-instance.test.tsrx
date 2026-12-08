@@ -1,5 +1,6 @@
 import * as Vue from 'vue';
 import {
+	computed,
 	createVaporApp,
 	inject,
 	onScopeDispose,
@@ -408,6 +409,31 @@ function TryBoth() @{
 	</div>
 }
 
+const users = ref(0);
+const users_doubled = computed(() => users.value * 2);
+let cleanup_reads: () => void = () => {};
+let user_runs = 0;
+
+// A composable whose cleanup reads or writes a ref that its body doesn't read.
+function use_counted(value: number) {
+	user_runs++;
+	onScopeDispose(() => cleanup_reads());
+	return value;
+}
+
+function CleanupReads() @{
+	<p>
+		@switch (use_counted(n.value)) {
+			@case 1: {
+				<i>{'one'}</i>
+			}
+			@default: {
+				<b>{'other'}</b>
+			}
+		}
+	</p>
+}
+
 let failing: { value: unknown } | null = null;
 
 function Failing() @{
@@ -509,6 +535,76 @@ describe('tsrx-vue @switch whose discriminant or case test needs the component',
 		tick.value++;
 		await flush();
 		expect(calls).toEqual([1]);
+	});
+
+	it.each([
+		['reads', () => void users.value, 0],
+		['writes', () => void users.value--, -1],
+	])("doesn't follow a ref that the last run's cleanup %s", async (_, cleanup, change) => {
+		n.value = 1;
+		users.value = 10;
+		user_runs = 0;
+		cleanup_reads = cleanup;
+		await render(CleanupReads);
+		expect(user_runs).toBe(1);
+		n.value = 2;
+		await flush();
+		expect(container.textContent).toBe('other');
+		expect(user_runs).toBe(2);
+		expect(users.value).toBe(10 + change);
+		users.value = 20;
+		await flush();
+		expect(user_runs).toBe(2);
+		n.value = 1;
+		await flush();
+		expect(container.textContent).toBe('one');
+		expect(user_runs).toBe(3);
+		expect(users.value).toBe(20 + change);
+	});
+
+	it("leaves nothing following what the last run's cleanup read", async () => {
+		n.value = 1;
+		let throws = false;
+		cleanup_reads = () => {
+			void users.value;
+			void users_doubled.value;
+			if (throws) throw new Error('cleanup');
+		};
+		const followers = () =>
+			[users, users_doubled].map((source) => (source as unknown as { subs?: unknown }).subs);
+		const app = createVaporApp(CleanupReads);
+		app.config.errorHandler = () => {};
+		app.mount(container);
+		for (const value of [2, 3]) {
+			n.value = value;
+			await flush();
+			expect(followers()).toEqual([undefined, undefined]);
+		}
+		throws = true;
+		n.value = 4;
+		await flush();
+		expect(followers()).toEqual([undefined, undefined]);
+		throws = false;
+		app.unmount();
+	});
+
+	it('leaves nothing following what a cleanup reads after it unmounts the component', async () => {
+		n.value = 1;
+		const read = ref(0);
+		const app = createVaporApp(CleanupReads);
+		app.mount(container);
+		let unmounted = false;
+		cleanup_reads = () => {
+			if (!unmounted) {
+				unmounted = true;
+				app.unmount();
+			}
+			void read.value;
+		};
+		n.value = 2;
+		await flush();
+		expect(unmounted).toBe(true);
+		expect((read as unknown as { subs?: unknown }).subs).toBeUndefined();
 	});
 
 	it("handles a throw from the last run's cleanup as a throw in the switch", async () => {
