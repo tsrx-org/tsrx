@@ -12,6 +12,7 @@ import {
 	onErrorCaptured,
 	onMounted,
 	onScopeDispose,
+	ReactiveEffect,
 	shallowRef,
 	warn,
 } from 'vue';
@@ -889,10 +890,15 @@ function create_boundary_nodes(render, instance) {
 	const nodes = [];
 	/** @type {EffectScope | undefined} */
 	let scope;
+	/** @type {ReactiveEffect[]} */
+	let removed = [];
 
 	vapor.renderEffect(() => {
 		const outer = re_rendering;
+		const outer_removals = removals;
+		const last_removed = removed;
 		re_rendering = instance;
+		removals = removed = [];
 		const state = instance && boundary_states.get(instance);
 		if (state) {
 			state.removes_fallback = scope !== undefined && !state.shows_content;
@@ -905,6 +911,8 @@ function create_boundary_nodes(render, instance) {
 			nodes[0] = scope.run(() => resolve_value(nodes[0], render(), undefined, instance));
 		} finally {
 			re_rendering = outer;
+			removals = outer_removals;
+			for (const effect of last_removed) effect.stop();
 		}
 	});
 
@@ -974,7 +982,44 @@ let stopping_content = null;
 let reporting = null;
 
 /**
- * Runs `remove` as `instance`'s removal of what it showed before.
+ * The effects that follow what the running render's removals read
+ * (`untracked`). They stop after the next render, or before it with the scope
+ * they were made in: the boundary's as it unmounts, and the new content's for
+ * what `resolve_value` removes.
+ *
+ * @type {ReactiveEffect[] | null}
+ */
+let removals = null;
+
+/**
+ * Runs `run` without the render around it following what that reads, as Vue
+ * does where it replaces a block (`setActiveSub`, which it doesn't export): an
+ * effect that never runs again follows it instead. It doesn't stop at once
+ * (`removals`): a `computed` that nothing else follows loses its value when the
+ * last effect that read it stops. Without an effect, such a `computed` would
+ * stay in the boundary's scope, and with it the component it belongs to, until
+ * the boundary unmounts.
+ *
+ * @param {() => void} run
+ */
+function untracked(run) {
+	// Not in a render, as when dropped content stops later (`drop_content`).
+	if (!removals) return run();
+	const effect = new ReactiveEffect(run);
+	effect.notify = () => {};
+	removals.push(effect);
+	try {
+		effect.run();
+	} finally {
+		// It would keep what it removed.
+		effect.fn = () => {};
+	}
+}
+
+/**
+ * Runs `remove` as `instance`'s removal of what it showed before. The render
+ * doesn't follow what that reads, such as a count that an `onScopeDispose`
+ * callback lowers: it would render what it shows again when that changes.
  *
  * What it throws, such as an `onScopeDispose` callback that throws as a
  * component's scope stops, ends Vue's teardown of that component but not the
@@ -991,7 +1036,7 @@ function dropping_for(instance, remove) {
 	const outer = dropping;
 	dropping = instance;
 	try {
-		remove();
+		untracked(remove);
 	} catch (error) {
 		if (!instance) throw error;
 		// Logged, not thrown, in development when nothing takes it, as Vue

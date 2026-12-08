@@ -1,5 +1,8 @@
 import type { MockInstance } from 'vitest';
+import v8 from 'node:v8';
+import vm from 'node:vm';
 import {
+	computed,
 	createVaporApp,
 	createVaporSSRApp,
 	defineComponent,
@@ -13,6 +16,7 @@ import {
 	provide,
 	reactive,
 	ref,
+	shallowRef,
 	Suspense,
 	watch,
 	VaporKeepAlive,
@@ -7812,6 +7816,211 @@ function InlinePendingInElement() @{
 		<b class="inline-caught">{String(err)}</b>
 	}
 }
+
+const cleanup_read_failed = ref(false);
+const cleanup_read_open = ref(0);
+let cleanup_read_writes = false;
+let cleanup_read_log: string[] = [];
+let cleanup_read_reset: () => void = () => {};
+
+function keep_cleanup_read(reset: () => void) {
+	cleanup_read_reset = reset;
+	return '';
+}
+
+function CleanupReadsPart(props: { name: string }) @{
+	cleanup_read_log.push('setup ' + props.name);
+	onScopeDispose(() => {
+		if (cleanup_read_writes) cleanup_read_open.value--;
+		else void cleanup_read_open.value;
+	});
+	<span class={props.name}>{props.name}</span>
+}
+
+function CleanupReadsThrows() @{
+	<>{cleanup_read_failed.value ? fail_cleanup_read() : 'fine'}</>
+}
+
+function fail_cleanup_read(): string {
+	throw new Error('cleanup read test');
+}
+
+function CleanupReadsPlain() @{
+	@try {
+		<div>
+			<CleanupReadsPart name="body" />
+			<CleanupReadsThrows />
+		</div>
+	} @catch (err, reset) {
+		<div>
+			{keep_cleanup_read(reset)}
+			<CleanupReadsPart name="caught" />
+		</div>
+	}
+}
+
+function CleanupReadsPending() @{
+	@try {
+		<div>
+			<CleanupReadsPart name="body" />
+			<CleanupReadsThrows />
+		</div>
+	} @pending {
+		<i>{'loading'}</i>
+	} @catch (err, reset) {
+		<div>
+			{keep_cleanup_read(reset)}
+			<CleanupReadsPart name="caught" />
+		</div>
+	}
+}
+
+// A VDOM component in a fragment goes as the @try removes the fragment's nodes,
+// after it has rendered what it shows next.
+const CleanupReadsVdomPart = defineComponent({
+	props: { name: { type: String, required: true } },
+	setup(props) {
+		cleanup_read_log.push('setup ' + props.name);
+		onScopeDispose(() => {
+			if (cleanup_read_writes) cleanup_read_open.value--;
+			else void cleanup_read_open.value;
+		});
+		return () => Vue.h('span', { class: props.name }, props.name);
+	},
+});
+
+function CleanupReadsFragment() @{
+	@try {
+		<>
+			<CleanupReadsVdomPart name="body" />
+			<CleanupReadsThrows />
+		</>
+	} @catch (err, reset) {
+		<>
+			{keep_cleanup_read(reset)}
+			<CleanupReadsVdomPart name="caught" />
+		</>
+	}
+}
+
+const cleanup_read_source = ref(1);
+const cleanup_read_held = computed(() => ({ of: cleanup_read_source.value }));
+
+function CleanupReadsHeld() @{
+	onScopeDispose(() => void cleanup_read_held.value);
+	<i>{'held'}</i>
+}
+
+function CleanupReadsComputed() @{
+	@try {
+		<div>
+			<CleanupReadsHeld />
+			<CleanupReadsThrows />
+		</div>
+	} @catch (err, reset) {
+		<b>{keep_cleanup_read(reset) + 'caught'}</b>
+	}
+}
+
+const cleanup_read_owned: Array<WeakRef<object>> = [];
+
+// A cleanup that reads a computed of its own component.
+function CleanupReadsOwnPart() @{
+	const data = shallowRef({ size: 1 });
+	cleanup_read_owned.push(new WeakRef(data.value));
+	const size = computed(() => data.value.size);
+	onScopeDispose(() => void size.value);
+	<i>{'own'}</i>
+}
+
+function CleanupReadsOwn() @{
+	@try {
+		<div>
+			<CleanupReadsOwnPart />
+			<CleanupReadsThrows />
+		</div>
+	} @catch (err, reset) {
+		<b>{keep_cleanup_read(reset) + 'caught'}</b>
+	}
+}
+
+// As where Vue replaces a block, what a cleanup reads isn't what the @try follows.
+describe('tsrx-vue a @try that removes a component whose cleanup reads a ref', () => {
+	it.each([
+		['a @try', CleanupReadsPlain, false],
+		['a @try, where the cleanup writes it too', CleanupReadsPlain, true],
+		['a @try with @pending', CleanupReadsPending, false],
+		['a @try with @pending, where the cleanup writes it too', CleanupReadsPending, true],
+		['a VDOM component in a fragment', CleanupReadsFragment, false],
+		['a VDOM component in a fragment, where the cleanup writes it too', CleanupReadsFragment, true],
+	])('sets up what it shows once, %s', async (_name, component, writes) => {
+		cleanup_read_failed.value = false;
+		cleanup_read_open.value = 10;
+		cleanup_read_writes = writes;
+		cleanup_read_log = [];
+		const app = createVaporApp(component as never);
+		app.mount(container);
+		await flush();
+		expect(cleanup_read_log).toEqual(['setup body']);
+
+		cleanup_read_failed.value = true;
+		await flush();
+		cleanup_read_open.value += 5;
+		await flush();
+		expect(text('.caught')).toBe('caught');
+		expect(cleanup_read_log).toEqual(['setup body', 'setup caught']);
+
+		cleanup_read_failed.value = false;
+		cleanup_read_reset();
+		await flush();
+		cleanup_read_open.value += 5;
+		await flush();
+		expect(text('.body')).toBe('body');
+		expect(cleanup_read_log).toEqual(['setup body', 'setup caught', 'setup body']);
+		app.unmount();
+	});
+
+	// Until the @try removes something again, as when its render followed it.
+	it('keeps the value of a computed that only the cleanup read', async () => {
+		cleanup_read_failed.value = false;
+		const held = cleanup_read_held.value;
+		const app = createVaporApp(CleanupReadsComputed as never);
+		app.mount(container);
+		await flush();
+
+		cleanup_read_failed.value = true;
+		await flush();
+		expect(text('b')).toBe('caught');
+		expect(cleanup_read_held.value).toBe(held);
+		app.unmount();
+	});
+
+	it('lets go of the components it removed', async () => {
+		v8.setFlagsFromString('--expose_gc');
+		const collect = vm.runInNewContext('gc') as () => void;
+		cleanup_read_failed.value = false;
+		cleanup_read_owned.length = 0;
+		const app = createVaporApp(CleanupReadsOwn as never);
+		app.mount(container);
+		await flush();
+		for (let i = 0; i < 8; i++) {
+			cleanup_read_failed.value = true;
+			await flush();
+			cleanup_read_failed.value = false;
+			cleanup_read_reset();
+			await flush();
+		}
+		expect(text('i')).toBe('own');
+		for (let i = 0; i < 5; i++) {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			collect();
+		}
+		expect(cleanup_read_owned).toHaveLength(9);
+		// The one on the page, and at most the last one removed.
+		expect(cleanup_read_owned.filter((owned) => owned.deref()).length).toBeLessThanOrEqual(2);
+		app.unmount();
+	});
+});
 
 describe("tsrx-vue a @try body's inline code", () => {
 	async function mount(component: unknown) {
