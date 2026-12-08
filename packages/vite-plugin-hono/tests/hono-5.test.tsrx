@@ -55,6 +55,56 @@ function SwitchingClass() @{
 	</>
 }
 
+let follows = 0;
+// A signal that counts the times Hono starts to follow it.
+const counted_tone = {
+	...tone,
+	get value() {
+		return tone.value;
+	},
+	subscribe(fn: (value: string | undefined) => void) {
+		follows++;
+		return tone.subscribe(fn);
+	},
+};
+
+let rerender: (count: number) => void;
+function RendersAgain() @{
+	const [count, set] = useState(0);
+	rerender = set;
+	<>
+		<style>
+			.red {
+				color: red;
+			}
+		</style>
+		<p class={counted_tone}>{count}</p>
+	</>
+}
+
+// `any`: the types see a class with a scope class as a string.
+function WritesClass(props: { class: any }) @{
+	<button class={props.class} onClick={() => (props.class.value = 'blue')}>
+		{'write'}
+	</button>
+}
+
+// Type-checked too: the attributes of a dynamic tag take a signal as a static tag's do.
+function DynamicTags(props: { tag: 'p' | 'b' }) @{
+	const Part = WritesClass;
+	<>
+		<style>
+			.red {
+				color: red;
+			}
+		</style>
+		<{props.tag} class={tone} title={label}>
+			{label}
+		</{props.tag}>
+		<{Part} class={tone} />
+	</>
+}
+
 function ControlFlow() @{
 	<section>
 		@if (label.value === 'one') {
@@ -134,6 +184,30 @@ describe('Hono 5 signals in TSRX', () => {
 		set_plain(false);
 		await flush();
 		expect(class_names()).toBe('blue tsrx-hash');
+	});
+
+	it('keeps following the same signal class when the component renders again', async () => {
+		follows = 0;
+		render(<RendersAgain />, root);
+		rerender(1);
+		await flush();
+		expect(root.textContent).toBe('1');
+		expect(follows).toBe(1);
+		tone.value = 'blue';
+		await flush();
+		expect(class_names()).toBe('blue tsrx-hash');
+	});
+
+	it('follows signals on dynamic tags, and lets a component write the class it gets', async () => {
+		render(<DynamicTags tag="p" />, root);
+		expect(class_names()).toBe('red tsrx-hash');
+		expect(root.querySelector('p')!.title).toBe('one');
+
+		root.querySelector('button')!.click();
+		await flush();
+		expect(tone.value).toBe('blue');
+		expect(class_names()).toBe('blue tsrx-hash');
+		expect(root.querySelector('button')!.className).toMatch(/^blue tsrx-/);
 	});
 
 	it('follows signals in @if, @for and @try', async () => {

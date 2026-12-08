@@ -1,6 +1,16 @@
-import type { FC, JSX } from 'hono/jsx';
+import type { FC } from 'hono/jsx';
+import type { JSX } from 'hono/jsx/jsx-runtime';
 
-type DynamicIntrinsicElements = JSX.IntrinsicElements;
+/**
+ * The elements Hono defines, with the attributes a static tag takes: since
+ * Hono 5, those of `JSX` from `hono/jsx` don't take a signal. This `JSX` also
+ * has an index signature for any other tag, left out here.
+ */
+type DynamicIntrinsicElements = {
+	[
+		K in keyof JSX.IntrinsicElements as string extends K ? never : number extends K ? never : K
+	]: JSX.IntrinsicElements[K];
+};
 type DynamicIntrinsicElement = Extract<keyof DynamicIntrinsicElements, string>;
 export type DynamicElementType = DynamicIntrinsicElement | FC<any> | (string & {});
 type DynamicTarget<T> = Exclude<T, null | undefined | false>;

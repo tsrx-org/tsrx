@@ -2388,6 +2388,8 @@ describe('join_scope_class', () => {
 
 		const server = /** @type {any} */ (join_scope_class(signal, 'tsrx-a', 'text-both'));
 		expect(server.value).toBe('true tsrx-a');
+		expect(join_scope_class(signal, 'tsrx-a')).toBe(joined);
+		expect(join_scope_class(signal, 'tsrx-b')).not.toBe(joined);
 	});
 
 	it('joins any other thenable class as text, through its own toString', () => {

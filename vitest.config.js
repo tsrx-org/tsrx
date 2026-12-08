@@ -96,8 +96,8 @@ const hono_runtime_dependency_resolver = create_test_dependency_resolver(
 	['@tsrx/hono', 'hono'],
 );
 
-// The oldest Hono that `@tsrx/hono` supports. The tests that render with Hono run
-// on it too, except those of Hono 5's signals.
+// The oldest Hono that `@tsrx/hono` supports. The tests that import Hono run on it
+// too, except those of what is new in Hono 5 (`hono-5*`).
 const hono_4_dependency_resolver = create_test_dependency_resolver(
 	'tsrx-hono-4-dependencies',
 	'./packages/vite-plugin-hono/package.json',

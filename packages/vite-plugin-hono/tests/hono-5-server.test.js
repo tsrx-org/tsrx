@@ -20,6 +20,13 @@ export function Scoped() @{
 	</>
 }
 
+export function ScopedPromise(props) @{
+	<>
+		<style>.red { color: red; }</style>
+		<p class={props.class}>{'text'}</p>
+	</>
+}
+
 export function Pending() @{
 	const label = signal('one');
 	@try {
@@ -58,12 +65,26 @@ afterAll(async () => {
 	await rm(directory, { recursive: true, force: true });
 });
 
-describe('Hono 5 signals on the server', () => {
+describe('Hono 5 on the server', () => {
 	it('joins a signal class with the scope class', async () => {
 		const html = String(await jsx(mod.Scoped, {}).toString());
 		expect(html.replace(/tsrx-\w+/g, 'tsrx-hash')).toBe(
 			'<p class="red tsrx-hash">one</p><b class="red tsrx-hash">one</b>',
 		);
+	});
+
+	// Hono 5 escapes what JSX rendered where it's an attribute, as its quotes would
+	// end the attribute.
+	it.each([
+		['a JSX node', () => jsx('i', { title: 'a' }, 'b')],
+		['rendered async JSX', () => jsx(async () => jsx('i', { title: 'a' }, 'b'), {}).toString()],
+	])('escapes a class that settles to %s as plain Hono does', async (_, settled) => {
+		const render = (/** @type {any} */ node) => Promise.resolve(node.toString()).then(String);
+		const plain = await render(jsx('p', { class: Promise.resolve(settled()) }, 'text'));
+		expect(plain).toBe('<p class="&lt;i title=&quot;a&quot;&gt;b&lt;/i&gt;">text</p>');
+
+		const scoped = await render(jsx(mod.ScopedPromise, { class: Promise.resolve(settled()) }));
+		expect(scoped.replace(/ tsrx-\w+/, '')).toBe(plain);
 	});
 
 	it('renders signals in a @try with @pending', async () => {

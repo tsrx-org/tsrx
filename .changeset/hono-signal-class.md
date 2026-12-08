@@ -1,5 +1,6 @@
 ---
 '@tsrx/runtime': patch
+'@tsrx/hono': patch
 ---
 
 With Hono 5, a signal from `hono/jsx/signal` now works as the `class` of an

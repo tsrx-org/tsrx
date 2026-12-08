@@ -967,19 +967,28 @@ function join_class(value, scope_class, kind) {
  * The key of a Hono 5 signal (`hono/jsx/signal`). Hono 4 has no signals, so
  * the runtime can't import it.
  */
-const HONO_SIGNAL = Symbol.for('hono.signal');
+const HONO_SIGNAL = /* @__PURE__ */ Symbol.for('hono.signal');
 
 /**
  * @typedef {{
- *   readonly value: unknown,
+ *   value: unknown,
  *   peek(): unknown,
  *   subscribe(fn: (value: unknown) => void): () => void,
  * }} HonoSignal
  */
 
 /**
+ * The joined signals, by the signal they follow and then by what they join.
+ *
+ * @type {WeakMap<HonoSignal, Map<string, HonoSignal>>}
+ */
+const joined_signals = /* @__PURE__ */ new WeakMap();
+
+/**
  * Join a signal class as a signal that follows it. Hono then updates the
  * attribute alone when the signal changes, as it does for the signal itself.
+ * The same signal and scope classes give the same joined signal, so that Hono
+ * doesn't follow it anew each time the component renders.
  *
  * @param {HonoSignal} signal
  * @param {unknown} scope_class
@@ -987,16 +996,28 @@ const HONO_SIGNAL = Symbol.for('hono.signal');
  * @returns {HonoSignal}
  */
 function join_signal_class(signal, scope_class, kind) {
-	/** @param {unknown} value */
-	const join = (value) => join_class(value, scope_class, kind);
-	return /** @type {HonoSignal} */ ({
-		[HONO_SIGNAL]: true,
-		get value() {
-			return join(signal.value);
-		},
-		peek: () => join(signal.peek()),
-		subscribe: (fn) => signal.subscribe((value) => fn(join(value))),
-	});
+	let joined_by_scope = joined_signals.get(signal);
+	if (!joined_by_scope) joined_signals.set(signal, (joined_by_scope = new Map()));
+	const key = `${kind} ${scope_class}`;
+	let joined = joined_by_scope.get(key);
+	if (!joined) {
+		/** @param {unknown} value */
+		const join = (value) => join_class(value, scope_class, kind);
+		joined = /** @type {HonoSignal} */ ({
+			[HONO_SIGNAL]: true,
+			get value() {
+				return join(signal.value);
+			},
+			// A dynamic tag can pass it to a component, which may write it.
+			set value(value) {
+				signal.value = value;
+			},
+			peek: () => join(signal.peek()),
+			subscribe: (fn) => signal.subscribe((value) => fn(join(value))),
+		});
+		joined_by_scope.set(key, joined);
+	}
+	return joined;
 }
 
 /** @type {Record<string, string>} */
@@ -1006,7 +1027,9 @@ const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'
  * Join the value a thenable class settles to. Hono's server `css` settles to
  * an escaped `String` whose `callbacks` add its rule to `<Style />`; the
  * joined class stays escaped and keeps those callbacks, so Hono still prints
- * it as written and adds the rule.
+ * it as written and adds the rule. What JSX rendered is escaped as HTML, not as
+ * an attribute: Hono 5 marks it with a symbol and escapes it there, so the
+ * joined class keeps that too. It escapes a JSX node there as well.
  *
  * @param {unknown} settled
  * @param {unknown} scope_class
@@ -1015,7 +1038,7 @@ const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'
  */
 function join_settled_class(settled, scope_class, kind) {
 	const escaped = /** @type {{ isEscaped?: unknown, callbacks?: unknown } | null} */ (settled);
-	if (typeof settled !== 'object' || escaped === null || !escaped.isEscaped) {
+	if (!(settled instanceof String) || !escaped?.isEscaped) {
 		return join_class(settled, scope_class, kind);
 	}
 	const scope = String(scope_class).replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]);
@@ -1025,5 +1048,8 @@ function join_settled_class(settled, scope_class, kind) {
 	);
 	joined.isEscaped = true;
 	joined.callbacks = escaped.callbacks;
+	for (const mark of Object.getOwnPropertySymbols(settled)) {
+		/** @type {any} */ (joined)[mark] = /** @type {any} */ (settled)[mark];
+	}
 	return joined;
 }
