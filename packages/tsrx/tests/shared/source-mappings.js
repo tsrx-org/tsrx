@@ -4057,6 +4057,38 @@ export function App() @{
 		});
 	});
 
+	describe(`[${name}] the start of the editor output`, () => {
+		it('keeps static JSX in its place in the editor output (#1064)', () => {
+			// TypeScript 7 adds an import at the top of a file only where the output
+			// starts with the source's own code.
+			const source =
+				"export function App(props: { on: boolean }) @{\n\t<div title={props.on}><p />{props.on ? <b>{'on'}</b> : <i />}</div>\n}\n" +
+				'export function Static() @{\n\t<p />\n}\n' +
+				'export function Returned() {\n\treturn <p><b /></p>;\n}\n';
+			const { code } = compile_to_volar_mappings(source, 'App.tsrx', { loose: true });
+			expect(code).not.toContain('__static');
+			expect(code).toContain('<b /></p>');
+		});
+
+		it('maps the `;` of a directive with every feature, as the text around it (#1064)', () => {
+			const source = "'use client';\n\nexport function App() @{\n\t<p />\n}\n";
+			const { code, mappings } = compile_to_volar_mappings(source, 'App.tsrx', { loose: true });
+			expect(code).toContain("'use client';\n");
+			const semicolon = source.indexOf(';');
+			const data = mappings
+				.filter((/** @type {CodeMapping} */ mapping) => mapping.sourceOffsets[0] === semicolon)
+				.map((/** @type {CodeMapping} */ mapping) => mapping.data);
+			expect(data).toEqual([expect.objectContaining({ navigation: true, semantic: true })]);
+		});
+
+		it('ends a statement before a `<style>` block without ; when the source does (#1064)', () => {
+			const source =
+				'export function App() @{\n\tconst m = useMem\n\t<><style>.a { color: red; }</style><p class="a" /></>\n}\n';
+			const { code } = compile_to_volar_mappings(source, 'App.tsrx', { loose: true });
+			expect(code).toContain('const m = useMem\n');
+		});
+	});
+
 	describe(`[${name}] statement ends as written`, () => {
 		it('ends a statement without ; in the editor output when the source does (#1064)', () => {
 			// TypeScript 7 offers a completion at the end of a name only inside text

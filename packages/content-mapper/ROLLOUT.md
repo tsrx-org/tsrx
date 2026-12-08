@@ -122,7 +122,7 @@ The default flips to native (CLI documentation and the language server) when all
 of the following hold; each is tracked in `COMPATIBILITY.md`:
 
 1. TypeScript 7 ships a stable release with the content-mapper protocol.
-2. microsoft/TypeScript#64119 (auto-import needing a new import statement) and
+2. microsoft/TypeScript#64119 (auto-import in a file without imports) and
    microsoft/TypeScript#63879 (rename on `Atom` spans) are fixed, or TSRX accepts
    them as permanent.
 3. ~~`--watch` recompiles (microsoft/TypeScript#64351).~~ Done from
@@ -212,9 +212,9 @@ long as TypeScript 5.9 and 6 are supported.
    `.tsrx`, which returns no edits.
 
 What changes for the user is listed under "What differs from the classic backend"
-in the extension README: `tsrx`-sourced compile errors, no auto-import that needs
-a new import statement, no rename on punctuation-only spans, and keyword
-highlights hidden while several `.tsrx` editors are visible.
+in the extension README: `tsrx`-sourced compile errors, no auto-import in a file
+without imports where the compiler adds one, no rename on punctuation-only spans,
+and keyword highlights hidden while several `.tsrx` editors are visible.
 
 ### Other editors
 
@@ -254,7 +254,7 @@ Copied from the README so this note stands alone; `COMPATIBILITY.md` has the
 classification and evidence for each.
 
 - `--runExternalCode` is required and never enabled by the mapper.
-- No auto-import when a new import statement is needed
+- No auto-import in a file without imports where the compiler adds one
   (microsoft/TypeScript#64119); no rename on `Atom` spans
   (microsoft/TypeScript#63879).
 - Unused variables in `<script>` bodies are reported as TS6133 hints.

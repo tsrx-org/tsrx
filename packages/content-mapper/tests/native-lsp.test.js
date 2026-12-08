@@ -39,11 +39,31 @@ const FRESH_TSRX = `export function Fresh() @{
 	<div>{n}</div>
 }
 `;
-/** The output is static, so the generated file starts with it, hoisted. */
+/** The generated file starts with an import for the `@for`. */
+const FRESH_FOR_TSRX = `export function FreshFor(props: { items: string[] }) @{
+	helperB
+	<ul>@for (const item of props.items; key item) { <li>{item}</li> }</ul>
+}
+`;
 const FRESH_STATIC_TSRX = `export function FreshStatic() @{
 	const n = 1;
-	helperB;
+	helperB
 	<div />
+}
+`;
+const FRESH_CLIENT_TSRX = `'use client';
+
+export function FreshClient() {
+	helperB
+	return <div />;
+}
+`;
+const FRESH_STYLE_TSRX = `export function FreshStyle() @{
+	helperB
+	<>
+		<style>.a { color: red; }</style>
+		<div class="a" />
+	</>
 }
 `;
 const MEMO_TSRX = `import { useState } from 'react';
@@ -133,7 +153,10 @@ function workspace_files() {
 	files['Statement.tsrx'] = STATEMENT_TSRX;
 	files['Extend.tsrx'] = EXTEND_TSRX;
 	files['Fresh.tsrx'] = FRESH_TSRX;
+	files['FreshFor.tsrx'] = FRESH_FOR_TSRX;
 	files['FreshStatic.tsrx'] = FRESH_STATIC_TSRX;
+	files['FreshClient.tsrx'] = FRESH_CLIENT_TSRX;
+	files['FreshStyle.tsrx'] = FRESH_STYLE_TSRX;
 	files['Memo.tsrx'] = MEMO_TSRX;
 	files['sub/tsconfig.json'] = JSON.stringify(
 		{ ...tsconfig, include: ['*.ts', '*.tsrx'] },
@@ -394,14 +417,14 @@ describe('native language server on a configured project', () => {
 		expect(resolved.additionalTextEdits).toEqual(item.additionalTextEdits);
 	});
 
-	it('offers no auto-import when a new import statement would be needed (microsoft/TypeScript#64119)', async () => {
-		// The generated file starts with hoisted static JSX, so the insertion point of a new
-		// import lies in synthesized code and the server drops the candidate rather than
-		// inserting at a bogus location. Tracked upstream; a plain `.ts` file gets the edit.
-		client.open('FreshStatic.tsrx', files['FreshStatic.tsrx']);
-		await client.diagnostics('FreshStatic.tsrx').catch(() => undefined);
+	it('offers no auto-import in a file without imports where the compiler adds one (microsoft/TypeScript#64119)', async () => {
+		// The insertion point of a new import is beside the generated one, in synthesized
+		// code, and the server drops the candidate rather than inserting at a bogus
+		// location. Tracked upstream.
+		client.open('FreshFor.tsrx', files['FreshFor.tsrx']);
+		await client.diagnostics('FreshFor.tsrx').catch(() => undefined);
 		const completion = await client.request('textDocument/completion', {
-			...at(client, files, 'FreshStatic.tsrx', 'helperB', 'helperB'.length),
+			...at(client, files, 'FreshFor.tsrx', 'helperB', 'helperB'.length),
 			context: { triggerKind: 1 },
 		});
 		expect(
@@ -409,7 +432,7 @@ describe('native language server on a configured project', () => {
 				(/** @type {{ label: string }} */ entry) => entry.label === 'helperB',
 			),
 		).toEqual([]);
-		client.close('FreshStatic.tsrx');
+		client.close('FreshFor.tsrx');
 	});
 
 	it.each([
@@ -421,6 +444,36 @@ describe('native language server on a configured project', () => {
 			{
 				range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
 				newText: 'import { helperB } from "./lib";\n\n',
+			},
+		],
+		[
+			'on a new line above a component with static output',
+			'FreshStatic.tsrx',
+			'helperB',
+			'./lib',
+			{
+				range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+				newText: 'import { helperB } from "./lib";\n\n',
+			},
+		],
+		[
+			'on a new line above a component with a <style> block',
+			'FreshStyle.tsrx',
+			'helperB',
+			'./lib',
+			{
+				range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+				newText: 'import { helperB } from "./lib";\n\n',
+			},
+		],
+		[
+			"on a new line after 'use client'",
+			'FreshClient.tsrx',
+			'helperB',
+			'./lib',
+			{
+				range: { start: { line: 1, character: 0 }, end: { line: 1, character: 0 } },
+				newText: '\nimport { helperB } from "./lib";\n',
 			},
 		],
 		[

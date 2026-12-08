@@ -1021,7 +1021,9 @@ function starts_with_word(node) {
 			expression_starts_with_word(node.expression)
 		);
 	}
-	return WORD_STATEMENTS.has(node.type);
+	// The `void <style></style>` of a scoped block is an expression in a
+	// statement's place.
+	return WORD_STATEMENTS.has(node.type) || expression_starts_with_word(node);
 }
 
 /**

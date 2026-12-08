@@ -1407,9 +1407,10 @@ export function convert_source_map_to_mappings(
 	 * `after`, where the statement is printed, is the statement's (#1324).
 	 * @param {AST.Node} node
 	 * @param {number} [after] A generated offset the statement's `;` comes after
+	 * @param {Partial<CodeMapping['data']>} [data]
 	 * @returns {void}
 	 */
-	function push_statement_end_mapping(node, after = -1) {
+	function push_statement_end_mapping(node, after = -1, data = mapping_data_verify_only) {
 		if (!has_location(node)) return;
 		const authored = source[node.end - 1] === ';';
 		const { line, column } = node.loc.end;
@@ -1427,7 +1428,7 @@ export function convert_source_map_to_mappings(
 				lengths: [authored ? 1 : 0],
 				generatedOffsets: [semicolon],
 				generatedLengths: [1],
-				data: { ...mapping_data_verify_only, customData: {} },
+				data: { ...data, customData: {} },
 			});
 		}
 	}
@@ -2996,7 +2997,10 @@ export function convert_source_map_to_mappings(
 				if (node.expression) {
 					visit(node.expression);
 				}
-				push_statement_end_mapping(node);
+				// TypeScript 7 adds an import after a `'use client';` only inside spans
+				// of the same text whose features match (see
+				// `add_re_export_source_mappings`).
+				push_statement_end_mapping(node, -1, 'directive' in node ? mapping_data : undefined);
 				return;
 			} else if (node.type === 'BlockStatement' || node.type === 'Program') {
 				// Visit body statements in order
