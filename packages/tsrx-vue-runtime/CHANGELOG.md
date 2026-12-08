@@ -1,5 +1,44 @@
 # @tsrx/vue-runtime
 
+## 0.3.5
+
+### Patch Changes
+
+- [#1610](https://github.com/tsrx-org/tsrx/pull/1610)
+  [`dec99c0`](https://github.com/tsrx-org/tsrx/commit/dec99c015ef740c5dae56b211452a3e5719c78ef)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - Two fixes for later
+  release candidates of Vue 3.6.
+
+  - With Vue 3.6.0-rc.15 and later, an error that a component in the old body of a
+    `@try` with `@pending` throws late no longer replaces the new body after a
+    reset, or the error that the `@catch` shows
+    ([#1421](https://github.com/tsrx-org/tsrx/issues/1421)). Examples are a loader
+    that rejects, and an async event handler or a watcher of that component. As
+    with earlier versions of Vue, such an error is dropped. Vue no longer calls
+    the error hooks of a component that is gone, and one of those did this. What
+    the body's own code throws late still shows in the `@catch`, as before.
+  - An `@if` branch or `@switch` case whose statements call `useInstanceInfo`,
+    which replaced `useInstanceOption` in Vue 3.6.0-rc.17, or
+    `resolveOwnerComponent` runs them in its component, as with Vue's other calls
+    that read the component they run in. The compiler goes by the name, so this
+    includes a function of your own with one of these names, with any version of
+    Vue: the statements of a branch that calls it run again when what they read
+    changes.
+
+- [#1612](https://github.com/tsrx-org/tsrx/pull/1612)
+  [`f2b1075`](https://github.com/tsrx-org/tsrx/commit/f2b1075649485da2a2eb74f580efbb96fc1aebe7)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - A `@try` no longer
+  follows what a cleanup of the content it removes reads, as with `v-if`.
+
+  - With `onScopeDispose(() => open.value--)` in a component in the `@catch`, a
+    reset set up the new body twice. With it in a component in the body, the
+    `@catch` was set up twice.
+  - With it in both, a body that failed set up the `@catch` again and again. In
+    development Vue stopped that with "Maximum recursive updates exceeded", and
+    `reset` did nothing afterwards. A production build has no such limit.
+  - A cleanup that only read a ref made what the `@try` shows render again when
+    that ref changed later.
+
 ## 0.3.4
 
 ### Patch Changes
