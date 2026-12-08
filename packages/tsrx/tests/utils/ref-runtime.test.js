@@ -2353,6 +2353,43 @@ describe('join_scope_class', () => {
 		);
 	});
 
+	it('joins a Hono 5 signal as a signal that follows it', () => {
+		/** @type {Set<(value: unknown) => void>} */
+		const listeners = new Set();
+		let current = /** @type {unknown} */ ('a');
+		const signal = {
+			[Symbol.for('hono.signal')]: true,
+			get value() {
+				return current;
+			},
+			peek: () => current,
+			/** @param {(value: unknown) => void} fn */
+			subscribe(fn) {
+				listeners.add(fn);
+				fn(current);
+				return () => listeners.delete(fn);
+			},
+		};
+		const joined = /** @type {any} */ (join_scope_class(signal, 'tsrx-a'));
+		expect(joined[Symbol.for('hono.signal')]).toBe(true);
+		expect(joined.value).toBe('a tsrx-a');
+
+		/** @type {unknown[]} */
+		const seen = [];
+		const stop = joined.subscribe((/** @type {unknown} */ value) => seen.push(value));
+		for (const value of ['b', null, true]) {
+			current = value;
+			for (const listener of listeners) listener(value);
+		}
+		expect(seen).toEqual(['a tsrx-a', 'b tsrx-a', 'tsrx-a', 'tsrx-a']);
+		expect(joined.peek()).toBe('tsrx-a');
+		stop();
+		expect(listeners.size).toBe(0);
+
+		const server = /** @type {any} */ (join_scope_class(signal, 'tsrx-a', 'text-both'));
+		expect(server.value).toBe('true tsrx-a');
+	});
+
 	it('joins any other thenable class as text, through its own toString', () => {
 		// Like Hono DOM's `css` promise, whose toString inserts its rule.
 		const css_promise = Object.assign(Promise.resolve('ignored'), { toString: () => 'css-1' });

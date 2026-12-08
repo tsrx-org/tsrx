@@ -6,6 +6,8 @@ Compile TSRX to Hono JSX for server rendering or the browser DOM renderer.
 pnpm add hono @tsrx/hono
 ```
 
+Works with Hono `^4.13.7` and `^5.0.0`.
+
 ## Choose a compiler mode
 
 | Mode   | Compiler         | JSX import source |

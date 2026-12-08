@@ -29,7 +29,7 @@
   },
   "peerDependencies": {
     "bun": ">=1",
-    "hono": "^4.13.7"
+    "hono": "^4.13.7 || ^5.0.0"
   },
   "devDependencies": {
     "@types/bun": "catalog:default",

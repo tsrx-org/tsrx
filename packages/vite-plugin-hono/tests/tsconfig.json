@@ -9,7 +9,7 @@
     "compiler": "@tsrx/hono/dom"
   },
   "contentMappers": [{ "package": "@tsrx/content-mapper", "extensions": [".tsrx"] }],
-  "include": ["runtime.test.tsrx"],
+  "include": ["runtime.test.tsrx", "signals.test.tsrx"],
   // Override the parent exclusion of this folder.
   "exclude": []
 }

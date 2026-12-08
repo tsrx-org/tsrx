@@ -902,6 +902,7 @@ export function merge_spread_class(props, scope_class, key, alias, kind = 'text'
  *   left out.
  *
  * On Hono's server, a promise class (its `css` helper's) joins once it settles.
+ * A Hono 5 signal joins as a signal that follows it.
  *
  * @param {unknown} value the authored class
  * @param {unknown} scope_class the element's scope hashes and applied classes
@@ -956,7 +957,46 @@ function join_class(value, scope_class, kind) {
 	if (kind === 'text-both' && value instanceof Promise) {
 		return value.then((settled) => join_settled_class(settled, scope_class, kind));
 	}
+	if (typeof value === 'object' && HONO_SIGNAL in value) {
+		return join_signal_class(/** @type {any} */ (value), scope_class, kind);
+	}
 	return `${value} ${scope_class}`;
+}
+
+/**
+ * The key of a Hono 5 signal (`hono/jsx/signal`). Hono 4 has no signals, so
+ * the runtime can't import it.
+ */
+const HONO_SIGNAL = Symbol.for('hono.signal');
+
+/**
+ * @typedef {{
+ *   readonly value: unknown,
+ *   peek(): unknown,
+ *   subscribe(fn: (value: unknown) => void): () => void,
+ * }} HonoSignal
+ */
+
+/**
+ * Join a signal class as a signal that follows it. Hono then updates the
+ * attribute alone when the signal changes, as it does for the signal itself.
+ *
+ * @param {HonoSignal} signal
+ * @param {unknown} scope_class
+ * @param {ClassValueKind} kind
+ * @returns {HonoSignal}
+ */
+function join_signal_class(signal, scope_class, kind) {
+	/** @param {unknown} value */
+	const join = (value) => join_class(value, scope_class, kind);
+	return /** @type {HonoSignal} */ ({
+		[HONO_SIGNAL]: true,
+		get value() {
+			return join(signal.value);
+		},
+		peek: () => join(signal.peek()),
+		subscribe: (fn) => signal.subscribe((value) => fn(join(value))),
+	});
 }
 
 /** @type {Record<string, string>} */

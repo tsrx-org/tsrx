@@ -49,7 +49,7 @@ const vue_scoped_styles_alias = [
 	},
 ];
 
-function create_test_dependency_resolver(name, package_json, package_names) {
+function create_test_dependency_resolver(name, package_json, package_names, aliases = {}) {
 	const importer = fileURLToPath(new URL(package_json, import.meta.url));
 
 	return {
@@ -57,11 +57,11 @@ function create_test_dependency_resolver(name, package_json, package_names) {
 		enforce: 'pre',
 		/** @param {string} source */
 		async resolveId(source) {
-			if (!package_names.some((pkg) => source === pkg || source.startsWith(`${pkg}/`))) {
-				return null;
-			}
+			const pkg = package_names.find((pkg) => source === pkg || source.startsWith(`${pkg}/`));
+			if (pkg === undefined) return null;
 
-			return this.resolve(source, importer, { skipSelf: true });
+			const aliased = (aliases[pkg] ?? pkg) + source.slice(pkg.length);
+			return this.resolve(aliased, importer, { skipSelf: true });
 		},
 	};
 }
@@ -94,6 +94,15 @@ const hono_runtime_dependency_resolver = create_test_dependency_resolver(
 	'tsrx-hono-runtime-dependencies',
 	'./packages/vite-plugin-hono/package.json',
 	['@tsrx/hono', 'hono'],
+);
+
+// The oldest Hono that `@tsrx/hono` supports. The tests that render with Hono run
+// on it too, except those of Hono 5's signals.
+const hono_4_dependency_resolver = create_test_dependency_resolver(
+	'tsrx-hono-4-dependencies',
+	'./packages/vite-plugin-hono/package.json',
+	['@tsrx/hono', 'hono'],
+	{ hono: 'hono-4' },
 );
 
 const vue_runtime_alias_plugin = {
@@ -293,6 +302,27 @@ export default defineConfig({
 					css: true,
 				},
 				plugins: [hono_runtime_dependency_resolver, tsrxHono({ mode: 'dom' })],
+			},
+			{
+				test: {
+					name: 'vite-plugin-hono-4',
+					include: [
+						'packages/vite-plugin-hono/tests/{basic,pending-server,pending-server-dom,request-context,review}.test.js',
+					],
+					environment: 'node',
+					globals: true,
+				},
+				plugins: [hono_4_dependency_resolver],
+			},
+			{
+				test: {
+					name: 'tsrx-hono-4-runtime',
+					include: ['packages/vite-plugin-hono/tests/runtime.test.tsrx'],
+					environment: 'jsdom',
+					globals: true,
+					css: true,
+				},
+				plugins: [hono_4_dependency_resolver, tsrxHono({ mode: 'dom' })],
 			},
 			{
 				test: {

@@ -10,7 +10,7 @@
     "typecheck": "tsc --runExternalCode --noEmit"
   },
   "dependencies": {
-    "hono": "^4.13.7"
+    "hono": "^5.0.0"
   },
   "devDependencies": {
     "@tsrx/hono": "workspace:*",

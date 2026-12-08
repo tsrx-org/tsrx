@@ -232,7 +232,7 @@ their TSRX compilation and install the target compiler package.
 
 ### Hono setup
 
-Requires Hono `^4.13.7`. The Vite integration requires Vite `^8.0.0`.
+Requires Hono `^4.13.7` or `^5.0.0`. The Vite integration requires Vite `^8.0.0`.
 
 `@tsrx/hono` provides two compiler modes: the server target emits `hono/jsx`,
 and the DOM target emits `hono/jsx/dom`. Select the mode explicitly in the Vite
