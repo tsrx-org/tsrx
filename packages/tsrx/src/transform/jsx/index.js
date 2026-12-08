@@ -4271,7 +4271,7 @@ function find_own_yields(node, found = []) {
  *   whichever the body reads (`.call(this)`, or `.call(this, arguments)` with
  *   the body reading its `arguments` from a parameter). The type-only print
  *   keeps the plain call, the form TypeScript types the delegated `yield`
- *   results from;
+ *   results from, and the body reads `this` from a parameter around it;
  * - a `map_iterable` call given an async callback becomes
  *   `await map_iterable_async(…)`, which settles one item before the next,
  *   like a `for...of` loop with an `await` in its body.
@@ -4320,10 +4320,6 @@ function suspend_generated_closures(program, transform_context) {
 	let arguments_name;
 	/** A name for the enclosing `arguments` that no identifier in the module uses. */
 	const get_arguments_name = () => (arguments_name ??= unused_name('__arguments', program));
-	/** @type {string | undefined} */
-	let this_name;
-	/** The same for the enclosing `this`, in the type-only output. */
-	const get_this_name = () => (this_name ??= unused_name('__this', program));
 
 	/**
 	 * Returns the node with its generated closures made async or generators,
@@ -4448,12 +4444,7 @@ function suspend_generated_closures(program, transform_context) {
 				// `yield*` also settles a delegated async generator, so a closure
 				// made both async and a generator is not awaited as well.
 				const delegation = b.yield(
-					delegate_to_generated_generator(
-						call,
-						transform_context,
-						get_arguments_name,
-						get_this_name,
-					),
+					delegate_to_generated_generator(call, transform_context, get_arguments_name),
 					true,
 				);
 				// It stands for the authored `yield`s in the generated generator,
@@ -4503,7 +4494,9 @@ function suspend_generated_closures(program, transform_context) {
 		transform_context.needs_for_of_iterable = sync_iterable_calls > 0;
 		transform_context.needs_for_of_iterable_async = true;
 	}
-	return lowered;
+	return transform_context.typeOnly && made_generator.size > 0
+		? type_this_in_generated_generators(lowered, unused_name('__this', program))
+		: lowered;
 }
 
 /**
@@ -4539,7 +4532,199 @@ function to_generator_function(fn, make_async) {
 		async: fn.async || make_async,
 		generator: true,
 		body: fn.body.type === 'BlockStatement' ? fn.body : b.block([b.return(fn.body)]),
+		metadata: { ...fn.metadata, generated_generator: true },
 	});
+}
+
+/**
+ * Gives `this` its type in the generated generators of the type-only output.
+ * TypeScript types the delegated `yield` results only for a direct call, and a
+ * function called directly has no type for its `this`. An arrow around the call
+ * does share the enclosing `this`, so the generator reads it from a parameter
+ * of one:
+ *
+ *   yield* ((__this: typeof this) => (function* () { … __this.label … })())(null!)
+ *
+ * The parameter needs the annotation: TypeScript calls an assertion method, or
+ * one that returns `never`, as such only on a name that has one. A generated
+ * generator inside another reads the parameter of the outer one.
+ *
+ * @template {AST.Node} T
+ * @param {T} program
+ * @param {string} name the parameter's name, which nothing in the module uses
+ * @returns {T}
+ */
+function type_this_in_generated_generators(program, name) {
+	/** @typedef {EnclosingThis | null} State */
+	/**
+	 * @param {AST.Node} node
+	 * @param {{ path: AST.Node[], next: (state?: State) => AST.Node | void }} context
+	 * @returns {AST.Node | void}
+	 */
+	const visit_function = (node, { path, next }) =>
+		next(
+			node.metadata?.generated_generator
+				? null
+				: get_enclosing_this(/** @type {AST.Function} */ (node), path.at(-1)),
+		);
+	return /** @type {T} */ (
+		walk(/** @type {AST.Node} */ (program), /** @type {State} */ (null), {
+			FunctionDeclaration: visit_function,
+			FunctionExpression: visit_function,
+			YieldExpression(node, { state, next }) {
+				if (!node.metadata?.generated_delegation || !state) return next();
+				const delegation = /** @type {AST.YieldExpression} */ (next(null) ?? node);
+				const call = /** @type {AST.CallExpression} */ (delegation.argument);
+				return { ...delegation, argument: read_this_from_parameter(call, state, name) };
+			},
+		})
+	);
+}
+
+/**
+ * What TypeScript knows about `this` in an authored function: a `value` can
+ * have a type, and an `instance` has the `this` type too.
+ * @typedef {'value' | 'instance'} EnclosingThis
+ */
+
+/**
+ * `null` is a function whose `this` has no type. TypeScript reports each `this`
+ * there (TS2683), as it does in a generated generator.
+ *
+ * @param {AST.Function} fn
+ * @param {AST.Node | undefined} parent
+ * @returns {EnclosingThis | null}
+ */
+function get_enclosing_this(fn, parent) {
+	if (parent?.type === 'MethodDefinition') return parent.static ? 'value' : 'instance';
+	const [first] = fn.params;
+	if (first?.type === 'Identifier' && first.name === 'this') return 'value';
+	// Another function expression can get the type of its `this` from where it is.
+	return fn.type === 'FunctionDeclaration' ||
+		(parent?.type === 'VariableDeclarator' && !parent.id.typeAnnotation)
+		? null
+		: 'value';
+}
+
+/**
+ * `call`, a call of a generated generator, in an arrow whose parameter `name`
+ * the generator reads the enclosing `this` from, or `call` itself when it
+ * doesn't read `this`.
+ *
+ * The parameter's annotation has the place of the first authored `this`:
+ * TypeScript reports on it when the enclosing `this` has no type after all.
+ *
+ * @param {AST.CallExpression} call
+ * @param {EnclosingThis} enclosing
+ * @param {string} name
+ * @returns {AST.CallExpression}
+ */
+function read_this_from_parameter(call, enclosing, name) {
+	/** @type {AST.Node[]} */
+	const replaced = [];
+	/**
+	 * @param {AST.Node} node
+	 * @param {'Identifier' | 'JSXIdentifier'} type
+	 * @returns {any}
+	 */
+	const parameter = (node, type) => {
+		replaced.push(node);
+		return {
+			type,
+			name,
+			start: node.start,
+			end: node.end,
+			loc: node.loc,
+			metadata: { ...node.metadata, source_name: 'this', this_parameter: true },
+		};
+	};
+	/** @type {(node: AST.Node, context: { path: AST.Node[], next: () => AST.Node | void }) => AST.Node | void} */
+	const visit_function = (node, { next }) => (node.metadata?.generated_generator ? next() : node);
+	/** @type {(node: AST.Node) => AST.Node} */
+	const keep = (node) => node;
+	const generator = /** @type {AST.Node} */ (
+		walk(/** @type {AST.Node} */ (call), null, {
+			ThisExpression: (node) => parameter(node, 'Identifier'),
+			// `<this.Widget />`, and not `<icons.this />` or `<a on:this="" />`
+			JSXIdentifier(node, { path }) {
+				const parent = path.at(-1);
+				const is_tag =
+					parent?.type === 'JSXMemberExpression'
+						? parent.object === node
+						: parent?.type === 'JSXOpeningElement' || parent?.type === 'JSXClosingElement';
+				return node.name === 'this' && is_tag ? parameter(node, 'JSXIdentifier') : node;
+			},
+			// `typeof this.label`, and not `typeof icons.this` or a `this` parameter
+			Identifier(node, { path, next }) {
+				const parent = path.at(-1);
+				return node.name === 'this' &&
+					(parent?.type === 'TSTypeQuery' ||
+						(parent?.type === 'TSQualifiedName' && /** @type {AST.Node} */ (parent.left) === node))
+					? parameter(node, 'Identifier')
+					: next();
+			},
+			TSThisType(node, { path }) {
+				const parent = path.at(-1);
+				if (
+					enclosing !== 'instance' ||
+					(parent?.type === 'TSTypePredicate' &&
+						/** @type {AST.Node} */ (parent.parameterName) === node)
+				) {
+					return node;
+				}
+				return /** @type {any} */ ({
+					type: 'TSTypeQuery',
+					exprName: parameter(node, 'Identifier'),
+					start: node.start,
+					end: node.end,
+					loc: node.loc,
+					metadata: { path: [], this_parameter: true },
+				});
+			},
+			// These have a `this` of their own, or TypeScript allows none there.
+			FunctionDeclaration: visit_function,
+			FunctionExpression: visit_function,
+			TSInterfaceDeclaration: keep,
+			TSTypeLiteral: keep,
+			TSEnumDeclaration: keep,
+			TSDeclareFunction: keep,
+			// So do a class's members, apart from their decorators.
+			ClassBody: (node, { visit }) => ({
+				...node,
+				body: node.body.map((member) => {
+					const decorators = /** @type {any} */ (member).decorators;
+					return decorators?.length > 0
+						? { ...member, decorators: decorators.map((/** @type {any} */ child) => visit(child)) }
+						: member;
+				}),
+			}),
+		})
+	);
+	if (replaced.length === 0) return call;
+
+	const first = replaced.reduce((a, c) =>
+		/** @type {number} */ (c.start) < /** @type {number} */ (a.start) ? c : a,
+	);
+	const annotated = b.id(name);
+	const enclosing_this = b.id('this');
+	enclosing_this.metadata = { ...enclosing_this.metadata, verify_only: true };
+	annotated.typeAnnotation = /** @type {any} */ ({
+		type: 'TSTypeAnnotation',
+		typeAnnotation: {
+			type: 'TSTypeQuery',
+			exprName: has_location(first) ? b.set_location(enclosing_this, first) : enclosing_this,
+			metadata: { path: [] },
+		},
+		metadata: { path: [] },
+	});
+	return b.call(
+		b.arrow([annotated], /** @type {AST.Expression} */ (generator)),
+		/** @type {any} */ ({
+			type: 'TSNonNullExpression',
+			expression: b.literal(null),
+			metadata: { path: [] },
+		}),
+	);
 }
 
 /**
@@ -4553,16 +4738,9 @@ function to_generator_function(fn, make_async) {
  * @param {AST.CallExpression} call
  * @param {TransformContext} transform_context
  * @param {() => string} get_arguments_name the name of that parameter
- * @param {() => string} get_this_name the name of the parameter for `this` in the
- *   type-only output
  * @returns {AST.CallExpression}
  */
-function delegate_to_generated_generator(
-	call,
-	transform_context,
-	get_arguments_name,
-	get_this_name,
-) {
+function delegate_to_generated_generator(call, transform_context, get_arguments_name) {
 	const generator = /** @type {AST.FunctionExpression} */ (call.callee);
 	/** @type {{ this: boolean, arguments: boolean, super: AST.Node | null }} */
 	const found = { this: false, arguments: false, super: null };
@@ -4580,7 +4758,8 @@ function delegate_to_generated_generator(
 		);
 	}
 
-	if (transform_context.typeOnly) return pass_this_as_argument(call, generator, get_this_name);
+	// TypeScript types the delegated `yield` results only for a direct call.
+	if (transform_context.typeOnly) return call;
 	if (found.arguments) {
 		const name = get_arguments_name();
 		const receives_arguments = {
@@ -4596,102 +4775,6 @@ function delegate_to_generated_generator(
 		return b.call(b.member(generator, 'call'), b.this, ...call.arguments);
 	}
 	return call;
-}
-
-/**
- * The type-only form of a call to a generated generator. TypeScript types the
- * delegated `yield` results only for a direct call, and a function called
- * directly has no type for its `this`. It does take the types of its parameters
- * from the arguments, so the body reads the enclosing `this` from one.
- *
- * The argument has the place of the first authored `this`: TypeScript reports
- * an enclosing `this` without a type on it (TS2683).
- *
- * @param {AST.CallExpression} call
- * @param {AST.FunctionExpression} generator
- * @param {() => string} get_name
- * @returns {AST.CallExpression}
- */
-function pass_this_as_argument(call, generator, get_name) {
-	/** @type {AST.Node | null} */
-	let first = null;
-	const body = replace_function_context_references(generator.body, (node, parent) => {
-		const replacement = this_parameter_reference(node, parent, get_name);
-		if (
-			replacement &&
-			(!first || /** @type {number} */ (node.start) < /** @type {number} */ (first.start))
-		) {
-			first = node;
-		}
-		return replacement;
-	});
-	if (!first) return call;
-
-	/** @type {AST.ThisExpression} */
-	const argument = { ...b.this, metadata: { path: [], verify_only: true } };
-	return {
-		...call,
-		callee: {
-			...generator,
-			params: [b.id(get_name()), ...generator.params],
-			body: /** @type {AST.BlockStatement} */ (body),
-		},
-		arguments: [
-			has_location(first) ? b.set_location(argument, first) : argument,
-			...call.arguments,
-		],
-	};
-}
-
-/**
- * What reads the parameter for the enclosing `this` in place of `node`: `this`
- * itself, a JSX tag (`<this.Widget />`), or a type (`typeof this.label`, and
- * `this`, which is `typeof` the parameter). A node that binds its own `this`
- * stays as it is, and `null` leaves `node` to its children.
- *
- * @param {AST.Node} node
- * @param {AST.Node | null} parent
- * @param {() => string} get_name
- * @returns {AST.Node | null}
- */
-function this_parameter_reference(node, parent, get_name) {
-	/** @param {'Identifier' | 'JSXIdentifier'} type */
-	const reference = (type) =>
-		/** @type {AST.Node} */ ({
-			type,
-			name: get_name(),
-			start: node.start,
-			end: node.end,
-			loc: node.loc,
-			metadata: { ...node.metadata, source_name: 'this', this_parameter: true },
-		});
-	switch (/** @type {string} */ (node.type)) {
-		case 'ThisExpression':
-			return reference('Identifier');
-		case 'JSXIdentifier':
-			return /** @type {ESTreeJSX.JSXIdentifier} */ (node).name === 'this' &&
-				parent?.type !== 'JSXAttribute'
-				? reference('JSXIdentifier')
-				: null;
-		case 'Identifier':
-			// Not the `this` parameter of a function type
-			return /** @type {AST.Identifier} */ (node).name === 'this' &&
-				(parent?.type === 'TSTypeQuery' || parent?.type === 'TSQualifiedName')
-				? reference('Identifier')
-				: null;
-		case 'TSThisType':
-			return parent?.type === 'TSTypePredicate' && parent.parameterName === node
-				? null
-				: /** @type {AST.Node} */ (
-						/** @type {unknown} */ ({
-							type: 'TSTypeQuery',
-							exprName: reference('Identifier'),
-							metadata: { path: [] },
-						})
-					);
-		default:
-			return null;
-	}
 }
 
 /**
@@ -4726,66 +4809,37 @@ function find_function_context_references(node, found) {
 		return;
 	}
 
-	for (const child of child_nodes(node, is_class_property(node) ? 'value' : undefined)) {
+	for (const child of child_nodes(node, node.type === 'PropertyDefinition' ? 'value' : undefined)) {
 		find_function_context_references(child, found);
 	}
 }
 
 /**
- * Whether `node` is a class field or an `accessor`, abstract or not.
- *
- * @param {AST.Node} node
- * @returns {boolean}
- */
-function is_class_property(node) {
-	return /^(?:TSAbstract)?(?:PropertyDefinition|AccessorProperty)$/.test(node.type);
-}
-
-/**
  * `node` with each `arguments` it reads from the function a generated closure
- * sits in renamed to the parameter the closure receives that object as.
+ * sits in renamed to the parameter the closure receives that object as. The
+ * same functions bind their own `arguments` as in
+ * `find_function_context_references`.
  *
  * @param {AST.Node} node
  * @param {string} name the parameter's name
- * @returns {AST.Node}
- */
-function rename_function_context_arguments(node, name) {
-	return replace_function_context_references(node, (child, parent) => {
-		if (child.type === 'Identifier') {
-			return child.name === 'arguments' && is_reference(child, parent) ? { ...child, name } : child;
-		}
-		if (
-			child.type === 'JSXMemberExpression' &&
-			child.object.type === 'JSXIdentifier' &&
-			child.object.name === 'arguments'
-		) {
-			return { ...child, object: { ...child.object, name } };
-		}
-		return null;
-	});
-}
-
-/**
- * `node` with what `replace` returns in place of each node that runs in, or
- * names a type from, the function a generated closure sits in. A node it
- * returns `null` for is visited. The same functions bind their own `this` and
- * `arguments` as in `find_function_context_references`.
- *
- * @param {AST.Node} node
- * @param {(node: AST.Node, parent: AST.Node | null) => AST.Node | null} replace
  * @param {AST.Node | null} [parent]
  * @returns {AST.Node}
  */
-function replace_function_context_references(node, replace, parent = null) {
-	const replacement = replace(node, parent);
-	if (replacement) return replacement;
+function rename_function_context_arguments(node, name, parent = null) {
+	if (node.type === 'Identifier') {
+		return node.name === 'arguments' && is_reference(node, parent) ? { ...node, name } : node;
+	}
+	if (
+		node.type === 'JSXMemberExpression' &&
+		node.object.type === 'JSXIdentifier' &&
+		node.object.name === 'arguments'
+	) {
+		return { ...node, object: { ...node.object, name } };
+	}
 	if (
 		node.type === 'FunctionExpression' ||
 		node.type === 'FunctionDeclaration' ||
-		node.type === 'StaticBlock' ||
-		node.type === 'TSDeclareFunction' ||
-		node.type === 'TSInterfaceDeclaration' ||
-		node.type === 'TSIndexSignature'
+		node.type === 'StaticBlock'
 	) {
 		return node;
 	}
@@ -4794,8 +4848,7 @@ function replace_function_context_references(node, replace, parent = null) {
 	let out = /** @type {AST.TraversableAstNode} */ (node);
 	for (const key of Object.keys(node)) {
 		if (key === 'loc' || key === 'start' || key === 'end' || key === 'metadata') continue;
-		// A class member's value and type have the class's own `this`
-		if ((key === 'value' || key === 'typeAnnotation') && is_class_property(node)) continue;
+		if (key === 'value' && node.type === 'PropertyDefinition') continue;
 		// Names, not references: a key that is not computed (a shorthand
 		// property's key can be its value node too), and an enum member's name
 		if (key === 'key' && !(/** @type {any} */ (node).computed)) continue;
@@ -4804,25 +4857,20 @@ function replace_function_context_references(node, replace, parent = null) {
 		/** @type {unknown} */
 		let next = value;
 		if (Array.isArray(value)) {
-			const replaced = value.map((child) =>
-				is_ast_node(child) ? replace_function_context_references(child, replace, node) : child,
+			const renamed = value.map((child) =>
+				is_ast_node(child) ? rename_function_context_arguments(child, name, node) : child,
 			);
-			if (replaced.some((child, index) => child !== value[index])) next = replaced;
+			if (renamed.some((child, index) => child !== value[index])) next = renamed;
 		} else if (is_ast_node(value)) {
-			next = replace_function_context_references(value, replace, node);
+			next = rename_function_context_arguments(value, name, node);
 		}
 		if (next !== value) {
 			if (out === node) out = { ...out };
 			out[key] = next;
 		}
 	}
-	if (out !== node && node.type === 'Property' && node.shorthand) {
-		// `{ arguments }` keeps its key and reads the parameter
-		const value = /** @type {AST.Property} */ (/** @type {unknown} */ (out)).value;
-		const read = value.type === 'AssignmentPattern' ? value.left : value;
-		out.shorthand =
-			read.type === 'Identifier' && node.key.type === 'Identifier' && read.name === node.key.name;
-	}
+	// `{ arguments }` keeps its key and reads the parameter
+	if (out !== node && node.type === 'Property') out.shorthand = false;
 	return /** @type {AST.Node} */ (out);
 }
 

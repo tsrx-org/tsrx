@@ -658,7 +658,7 @@ import Button from './Button.tsrx';`;
 			'export class Field {',
 			"\tlabel = 'a';",
 			'\t*render(bag: object): Generator<unknown, unknown, string> {',
-			'\t\treturn bag ? <input {...bag} ref={() => {}} title={yield this.label} /> : null;',
+			'\t\treturn bag ? <input {...bag} ref={() => {}} title={yield this.label} id={this.label} /> : null;',
 			'\t}',
 			'}',
 			'',
@@ -676,6 +676,11 @@ import Button from './Button.tsrx';`;
 		expect(hover.contents.value).toContain(': this');
 		const label = await client.request('textDocument/hover', request_at('this.'.length));
 		expect(label.contents.value).toContain('(property) Field.label: string');
+
+		const highlights = await client.request('textDocument/documentHighlight', request_at(0));
+		expect(
+			highlights.map((/** @type {{ range: any }} */ { range }) => range.start.character),
+		).toEqual([...source.split('\n')[3].matchAll(/\bthis\b/g)].map(({ index }) => index));
 
 		// The parameter that stands for `this` has no place in the source.
 		expect(

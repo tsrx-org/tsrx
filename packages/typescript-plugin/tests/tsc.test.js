@@ -1205,6 +1205,7 @@ it('reports errors on this in a generated generator in place in .tsrx files (#26
 		"export class Field { label = 'a'; *render(bag: object): Output { return bag ? <input {...bag} ref={() => {}} title={yield this.label} /> : null; } }",
 		"export class Wrong { label = 'a'; *render(bag: object): Output { return bag ? <input {...bag} ref={() => {}} tabIndex={this.label} title={yield this.other} /> : null; } }",
 		'export function* untyped(bag: object): Output { return bag ? <input {...bag} ref={() => {}} title={(yield this.label) + this.other} /> : null; }',
+		"export class Typed { *render(kind: number): Output { return @switch (kind) { @case 1: { yield 1; let a: this['missing']; <p /> } }; } }",
 	];
 	fs.appendFileSync(path.join(workspace, 'layout.tsrx'), `${lines.join('\n')}\n`);
 	const result = run_cli('native');
@@ -1217,6 +1218,8 @@ it('reports errors on this in a generated generator in place in .tsrx files (#26
 		`layout.tsrx(6,${lines[2].indexOf('tabIndex') + 1}): error TS2322`,
 		`layout.tsrx(6,${lines[2].indexOf('other') + 1}): error TS2339`,
 		`layout.tsrx(7,${lines[3].indexOf('this') + 1}): error TS2683`,
+		`layout.tsrx(7,${lines[3].lastIndexOf('this') + 1}): error TS2683`,
+		`layout.tsrx(8,${lines[4].indexOf("this['missing']") + 1}): error TS2536`,
 	]);
 });
 
