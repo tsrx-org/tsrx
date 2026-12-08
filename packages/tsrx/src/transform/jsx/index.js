@@ -889,12 +889,9 @@ export function createJsxTransform(platform) {
 		// so the ones an authored `await` or `yield` landed in are made async or
 		// generators last. Imports come after, because that can swap which
 		// iterable helper is used.
-		const final_program = end_template_statements(
-			contain_reported_jumps_without_target(
-				suspend_generated_closures(
-					lower_remaining_jsx_code_blocks(expanded, transform_context),
-					transform_context,
-				),
+		const final_program = contain_reported_jumps_without_target(
+			suspend_generated_closures(
+				lower_remaining_jsx_code_blocks(expanded, transform_context),
 				transform_context,
 			),
 			transform_context,
@@ -907,9 +904,11 @@ export function createJsxTransform(platform) {
 		} else {
 			inject_try_imports(final_program, transform_context, effective_platform, suspense_source);
 		}
+		// Last, because a platform's `injectImports` can still rewrite bodies.
+		const printed_program = end_expression_statements(final_program, transform_context);
 
 		const result = print(
-			final_program,
+			printed_program,
 			// typeOnly output is real TS input: re-emit preserved leading comments
 			// (@jsxImportSource / @ts-nocheck / triple-slash references) so TS
 			// semantics survive the comment-stripping print.
@@ -930,7 +929,7 @@ export function createJsxTransform(platform) {
 
 		const { css, cssHash } = render_css_result(stylesheets);
 
-		return { ast: final_program, code: result.code, map: result.map, css, cssHash };
+		return { ast: printed_program, code: result.code, map: result.map, css, cssHash };
 	}
 
 	return transform;
@@ -6980,61 +6979,75 @@ function contain_reported_jumps_without_target(program, transform_context) {
 }
 
 /**
- * Whether `node` is template output that stands where a statement does: an
- * element or a fragment, or the `void` stand-in for a `<style>` block.
- * @param {AST.Node | null | undefined} node
- * @returns {boolean}
- */
-function is_template_statement(node) {
-	return (
-		node?.type === 'JSXElement' || node?.type === 'JSXFragment' || node?.type === 'UnaryExpression'
-	);
-}
-
-/**
  * The properties that hold a statement, or a list of them, in the nodes that
- * `end_template_statements` visits.
+ * `end_expression_statements` visits.
  */
 const STATEMENT_SLOTS = ['body', 'consequent', 'alternate'];
 
 /**
- * Makes each template element or fragment left in a statement's place an
- * expression statement, so it prints with its `;`. The parser returns such an
- * element as the statement itself, and the printer writes no `;` after it: two
- * in a row would read as siblings without a parent (TS2657), and
+ * @param {AST.Node | null | undefined} node
+ * @returns {boolean}
+ */
+function is_bare_expression(node) {
+	return (
+		node?.type === 'JSXElement' ||
+		node?.type === 'JSXFragment' ||
+		!!node?.type?.endsWith('Expression')
+	);
+}
+
+/**
+ * Makes each expression left in a statement's place an expression statement, so
+ * it prints with its `;`. The parser returns a template element that starts a
+ * statement as the statement itself, which a dynamic tag or a `<style>` block
+ * lowers to another expression, and the printer writes no `;` after one: two
+ * elements in a row would read as siblings without a parent (TS2657), and
  * `if (x) <div /> else <b />` lacks the `;` before its `else` (TS1005).
  *
- * Its output is unused, which is an error already, except at module level. So
- * only a compile that collected errors, or a module with such an element, has
- * any.
+ * Its output is unused, which is an error in a function and not at module
+ * level. So a compile without errors has none in a function, and skips them.
  * @param {AST.Program} program
  * @param {TransformContext} transform_context
  * @returns {AST.Program}
  */
-function end_template_statements(program, transform_context) {
-	if (!transform_context.errors?.length && !program.body.some(is_template_statement)) {
-		return program;
-	}
+function end_expression_statements(program, transform_context) {
 	/**
+	 * The statement has the expression's location, for a diagnostic on the whole
+	 * statement (TS7027) and for the comments after it.
 	 * @param {AST.Node} node
 	 * @returns {AST.Node}
 	 */
-	const end = (node) =>
-		is_template_statement(node) ? b.stmt(/** @type {AST.Expression} */ (node)) : node;
+	const end = (node) => {
+		if (!is_bare_expression(node)) return node;
+		const statement = b.stmt(/** @type {AST.Expression} */ (node));
+		return has_location(node) ? b.set_location(statement, node) : statement;
+	};
 	/**
 	 * @param {AST.Node} node
 	 * @param {{ next: () => AST.Node | void }} context
-	 * @returns {AST.Node}
+	 * @returns {AST.Node | undefined}
 	 */
 	const end_slots = (node, { next }) => {
-		let visited = /** @type {Record<string, any>} */ (next() ?? node);
+		const visited = /** @type {Record<string, any>} */ (next() ?? node);
+		/** @type {Record<string, any> | null} */
+		let ended = null;
 		for (const slot of STATEMENT_SLOTS) {
 			const value = visited[slot];
-			if (Array.isArray(value) ? value.some(is_template_statement) : is_template_statement(value)) {
-				visited = { ...visited, [slot]: Array.isArray(value) ? value.map(end) : end(value) };
+			if (Array.isArray(value) ? value.some(is_bare_expression) : is_bare_expression(value)) {
+				ended ??= { ...visited };
+				ended[slot] = Array.isArray(value) ? value.map(end) : end(value);
 			}
 		}
-		return /** @type {AST.Node} */ (visited);
+		const result = /** @type {AST.Node} */ (ended ?? visited);
+		return result === node ? undefined : result;
+	};
+	/**
+	 * @param {AST.Node} _
+	 * @param {{ next: () => AST.Node | void }} context
+	 * @returns {AST.Node | void}
+	 */
+	const visit_function = (_, { next }) => {
+		if (transform_context.errors?.length) return next();
 	};
 	return /** @type {AST.Program} */ (
 		walk(/** @type {AST.Node} */ (program), null, {
@@ -7050,6 +7063,9 @@ function end_template_statements(program, transform_context) {
 			WhileStatement: end_slots,
 			DoWhileStatement: end_slots,
 			LabeledStatement: end_slots,
+			FunctionDeclaration: visit_function,
+			FunctionExpression: visit_function,
+			ArrowFunctionExpression: visit_function,
 		})
 	);
 }
