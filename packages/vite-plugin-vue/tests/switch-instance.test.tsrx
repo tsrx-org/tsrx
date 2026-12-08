@@ -1,6 +1,8 @@
 import * as Vue from 'vue';
 import {
+	computed,
 	createVaporApp,
+	getCurrentScope,
 	inject,
 	onScopeDispose,
 	onMounted,
@@ -408,6 +410,36 @@ function TryBoth() @{
 	</div>
 }
 
+const users = ref(0);
+const users_source = ref(1);
+let users_made = 0;
+const users_held = computed(() => ({ made: ++users_made, of: users_source.value }));
+let cleanup_reads: () => void = () => {};
+let user_runs = 0;
+
+// A composable that counts its users, say.
+function use_counted(value: number) {
+	user_runs++;
+	onScopeDispose(() => cleanup_reads());
+	return value;
+}
+
+let cleanup_scope: ReturnType<typeof getCurrentScope>;
+
+function CleanupReads() @{
+	cleanup_scope = getCurrentScope();
+	<p>
+		@switch (use_counted(n.value)) {
+			@case 1: {
+				<i>{'one'}</i>
+			}
+			@default: {
+				<b>{'other'}</b>
+			}
+		}
+	</p>
+}
+
 let failing: { value: unknown } | null = null;
 
 function Failing() @{
@@ -509,6 +541,64 @@ describe('tsrx-vue @switch whose discriminant or case test needs the component',
 		tick.value++;
 		await flush();
 		expect(calls).toEqual([1]);
+	});
+
+	it.each([
+		['reads', () => void users.value, 0],
+		['writes', () => void users.value--, -1],
+	])("doesn't follow a ref that the last run's cleanup %s", async (_, cleanup, change) => {
+		n.value = 1;
+		users.value = 10;
+		user_runs = 0;
+		cleanup_reads = cleanup;
+		await render(CleanupReads);
+		expect(user_runs).toBe(1);
+		n.value = 2;
+		await flush();
+		expect(container.textContent).toBe('other');
+		expect(user_runs).toBe(2);
+		expect(users.value).toBe(10 + change);
+		users.value = 20;
+		await flush();
+		expect(user_runs).toBe(2);
+		n.value = 1;
+		await flush();
+		expect(container.textContent).toBe('one');
+		expect(user_runs).toBe(3);
+		expect(users.value).toBe(20 + change);
+	});
+
+	it("keeps the value of a computed that only the last run's cleanup reads", async () => {
+		n.value = 1;
+		users_made = 0;
+		cleanup_reads = () => void users_held.value;
+		await render(CleanupReads);
+		for (const value of [2, 3, 4]) {
+			n.value = value;
+			await flush();
+		}
+		expect(users_made).toBe(1);
+	});
+
+	it("keeps one effect for the last run's cleanup, however often it runs", async () => {
+		n.value = 1;
+		cleanup_reads = () => void users.value;
+		await render(CleanupReads);
+		const held = () => {
+			let count = 0;
+			let link = (cleanup_scope as unknown as { deps?: { nextDep?: unknown } }).deps;
+			for (; link; link = link.nextDep as typeof link) count++;
+			return count;
+		};
+		n.value = 2;
+		await flush();
+		const after_one = held();
+		expect(after_one).toBeGreaterThan(0);
+		for (let value = 3; value < 20; value++) {
+			n.value = value;
+			await flush();
+		}
+		expect(held()).toBe(after_one);
 	});
 
 	it("handles a throw from the last run's cleanup as a throw in the switch", async () => {

@@ -2,7 +2,7 @@
 /** @import { VaporRuntime } from '../types/vapor-runtime' */
 
 import * as Vue from 'vue';
-import { computed, EffectScope, getCurrentScope, handleError, warn } from 'vue';
+import { computed, EffectScope, getCurrentScope, handleError, ReactiveEffect, warn } from 'vue';
 
 // Vue's instance internals are read off the namespace by static member access
 // (`Vue.setCurrentInstance`), never through a binding that holds the
@@ -27,6 +27,13 @@ let warned = false;
  * that read it checks whether to run, before that effect makes its instance
  * current, so a plain `computed`'s getter then runs with no current instance:
  * `inject()` warns and reads `undefined`, and `useAttrs()` throws.
+ *
+ * The `computed` doesn't follow what a cleanup of the last run reads, such as a
+ * count that an `onScopeDispose` callback lowers: it would run again when that
+ * changes, and without end when the cleanup writes it. An effect that never runs
+ * again follows it instead, as where a `@try` removes its content (`untracked` in
+ * `error-boundary.js`), until the next run's has read the same: a `computed` that
+ * nothing else follows loses its value when the last effect that read it stops.
  *
  * A cleanup of the last run that throws (an `onScopeDispose` the discriminant
  * registered) is returned as the getter returns a throw in the `switch`, a
@@ -74,6 +81,8 @@ export function instance_computed(getter) {
 	const parent = getCurrentScope();
 	/** @type {EffectScope | undefined} */
 	let scope;
+	/** @type {ReactiveEffect | undefined} */
+	let removal;
 	return computed((previous) => {
 		const prev = set(instance, parent);
 		try {
@@ -81,10 +90,18 @@ export function instance_computed(getter) {
 			scope = new EffectScope();
 			/** @type {{ error: unknown } | null} */
 			let cleanup = null;
-			try {
-				last?.stop();
-			} catch (error) {
-				cleanup = { error };
+			if (last) {
+				const before = removal;
+				removal = new ReactiveEffect(() => last.stop());
+				removal.notify = () => {};
+				try {
+					removal.run();
+				} catch (error) {
+					cleanup = { error };
+				}
+				// It would keep the last run's scope.
+				removal.fn = () => {};
+				before?.stop();
 			}
 			const value = /** @type {number | SwitchThrow} */ (scope.run(() => getter(previous)));
 			if (!cleanup) return value;
