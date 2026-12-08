@@ -93,19 +93,15 @@ export function prepare_style_scopes(program, ctx) {
 		ctx,
 		class_attr_name:
 			ctx.platform.jsx.classAttrName ?? (ctx.platform.jsx.rewriteClassAttr ? 'className' : 'class'),
-		// Types don't depend on a spread's class, so the type-only print keeps
-		// spreads as written.
 		spread_class:
-			!ctx.typeOnly && ctx.platform.imports.refProp && ctx.platform.jsx.hostSpreadClassProps
+			ctx.platform.imports.refProp && ctx.platform.jsx.hostSpreadClassProps
 				? {
 						props: ctx.platform.jsx.hostSpreadClassProps,
 						kind: ctx.platform.jsx.classValue ?? null,
 						printed_apart: ctx.platform.jsx.classPropsPrintedApart === true,
 					}
 				: null,
-		// The type-only print keeps the template literal, which types as a string.
-		class_join:
-			!ctx.typeOnly && ctx.platform.imports.refProp ? (ctx.platform.jsx.classValue ?? null) : null,
+		class_join: ctx.platform.imports.refProp ? (ctx.platform.jsx.classValue ?? null) : null,
 		static_classes: new Map(),
 		ref_sink: [],
 	};
@@ -781,6 +777,9 @@ function prepare_assigned_style(node, state) {
  */
 function stamp(node, scope, state) {
 	if (scope.hash === null && scope.applied.length === 0) return node;
+	// The type-only print keeps each class as written, so it's checked as in an
+	// element without scoped styles. `type_only_style` reads the applied themes.
+	if (state.ctx.typeOnly) return node;
 	return /** @type {T} */ (stamp_node(node, scope, state));
 }
 

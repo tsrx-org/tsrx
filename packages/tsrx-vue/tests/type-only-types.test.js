@@ -223,4 +223,26 @@ describe('@tsrx/vue type-only output type-checks', () => {
 	])('%s', (_name, source) => {
 		expect(type_only_diagnostics(source)).toEqual([]);
 	});
+
+	it('checks a class in an element with scoped styles as in any other', () => {
+		const app = (style) => `function Part(props: { class: { red: boolean } }) @{
+			<p>{String(props.class.red)}</p>
+		}
+		function Bare(props: { id: string }) @{
+			<p>{props.id}</p>
+		}
+		export function App() @{
+			<>
+				${style}
+				<{Part} class={{ red: true }} />
+				<{Bare} id="a" />
+				<p class={{ red: true }} />
+				<p class={5} />
+			</>
+		}`;
+		const plain = type_only_diagnostics(app(''));
+		expect(plain).toHaveLength(1);
+		expect(plain[0]).toContain("'number' is not assignable");
+		expect(type_only_diagnostics(app('<style>p { color: red; }</style>'))).toEqual(plain);
+	});
 });

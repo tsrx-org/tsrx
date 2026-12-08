@@ -434,11 +434,12 @@ describe('@tsrx/react basic', () => {
 		);
 		// A `$class` read is a string.
 		expect(code).toContain(`<span className={\`\${theme.$class} ${cssHash} \${theme.$class}\`} />`);
-		// Types don't depend on how the class joins, so the type-only print keeps
-		// the template literal.
+		// The type-only print keeps the class as written, so its type is checked.
 		const type_only = compile_to_volar_mappings(source, 'App.tsrx').code;
 		expect(type_only).not.toContain('join_scope_class');
-		expect(type_only).toContain(`className={\`\${props.c} ${cssHash} \${theme.$class}\`}`);
+		expect(type_only).toContain('<span className={props.c} />');
+		expect(type_only).toContain('<span className={theme.$class} />');
+		expect(type_only).not.toContain(cssHash);
 	});
 
 	it('imports no spread class helper when the class attribute follows every spread', () => {

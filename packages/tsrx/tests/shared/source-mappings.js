@@ -169,6 +169,38 @@ export function runSharedSourceMappingTests({
 		});
 	});
 
+	describe(`[${name}] classes in an element with scoped styles`, () => {
+		it('keeps each class as written, so it is checked as in any other element', () => {
+			const source = `import { theme } from './theme.tsrx';
+export function App(props) @{
+	const Part = props.part;
+	<>
+		<style apply={theme}>p { color: red; }</style>
+		<p class={props.value} />
+		<{Part} class={{ red: props.on }} />
+		<{Part} id="bare" />
+	</>
+}
+`;
+			const { code, errors, mappings } = compile_to_volar_mappings(source, 'App.tsrx');
+			expect(errors).toEqual([]);
+			expect(code).not.toMatch(/tsrx-[0-9a-f]{8}/);
+			expect(code).toContain('<p class={props.value} />');
+			expect(code).toContain('class={{ red: props.on }}');
+			expect(code).toMatch(/id="bare"\s*\/>/);
+			// The applied theme is still checked, in the block.
+			expect(code).toContain('theme.$class');
+			const value = 'value';
+			const mapping = find_exact_mapping(
+				mappings,
+				source.indexOf('props.value') + 'props.'.length,
+				code.indexOf('props.value') + 'props.'.length,
+				value.length,
+			);
+			expect(mapping?.data.verification).toBe(true);
+		});
+	});
+
 	describe(`[${name}] template text mappings`, () => {
 		it.each([
 			'const style = css`color: ${theme+size}; padding: ${size}px;`;',
