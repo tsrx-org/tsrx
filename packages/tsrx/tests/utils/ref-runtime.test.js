@@ -2348,7 +2348,9 @@ describe('join_scope_class', () => {
 			isEscaped: true,
 			[mark]: true,
 		});
-		const joined_rendered = await join_scope_class(Promise.resolve(rendered), 'a&b', 'text-both');
+		const joined_rendered = /** @type {any} */ (
+			await join_scope_class(Promise.resolve(rendered), 'a&b', 'text-both')
+		);
 		expect(String(joined_rendered)).toBe('<i title="a">b</i> a&b');
 		expect(joined_rendered[mark]).toBe(true);
 
