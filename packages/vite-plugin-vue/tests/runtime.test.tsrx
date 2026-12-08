@@ -7366,6 +7366,50 @@ function RetryFromBodyHook() @{
 	}
 }
 
+const earlier_throws: Array<() => void> = [];
+let earlier_reset: () => void = () => {};
+let earlier_hook_resets = false;
+
+function keep_earlier(reset: () => void) {
+	earlier_reset = reset;
+	return '';
+}
+
+// What the second one does as it goes away makes the first one, which is gone, throw.
+function EarlierThrower() @{
+	const index = earlier_throws.length;
+	const target = new EventTarget();
+	(Vue as unknown as { on: (el: EventTarget, event: string, handler: () => void) => void }).on(
+		target,
+		'fail',
+		() => {
+			throw new Error('body ' + index);
+		},
+	);
+	earlier_throws.push(() => target.dispatchEvent(new Event('fail')));
+	onBeforeUnmount(() => {
+		if (index !== 1) return;
+		earlier_hook_resets = true;
+		earlier_throws[0]();
+	});
+	<RetryLoading />
+}
+
+function EarlierBodyHook() @{
+	@try {
+		onErrorCaptured((err) => {
+			if (earlier_hook_resets && String(err) === 'Error: body 0') earlier_reset();
+		});
+		<div>
+			<EarlierThrower />
+		</div>
+	} @pending {
+		<i class="pending-loading">{'loading'}</i>
+	} @catch (err, reset) {
+		<b class="pending-caught">{keep_earlier(reset) + String(err)}</b>
+	}
+}
+
 const late_async_shown = ref(false);
 let finish_late: (component: unknown) => void = () => {};
 
@@ -7579,6 +7623,25 @@ describe('tsrx-vue a @try whose body throws while its Suspense is pending', () =
 		expect(text('.pending-loading')).toBe('loading');
 		expect(container.querySelector('.pending-caught')).toBeNull();
 		expect(handled).toEqual(['Error: cleanup failed']);
+		app.unmount();
+	});
+
+	// Vue before 3.6.0-rc.15 calls the hooks of the first body, which is gone, so
+	// one of them can reset the @try. Later versions don't call them.
+	it('treats an error of an earlier body as Vue reports it, when its error hook resets the @try', async () => {
+		earlier_throws.length = 0;
+		earlier_hook_resets = false;
+		const { app, handled } = await mount(EarlierBodyHook);
+		earlier_throws[0]();
+		await flush();
+		expect(text('.pending-caught')).toBe('Error: body 0');
+		earlier_reset();
+		await flush();
+		expect(text('.pending-loading')).toBe('loading');
+		earlier_throws[1]();
+		await flush();
+		expect(earlier_hook_resets).toBe(true);
+		expect(handled).toEqual(['Error: body 0']);
 		app.unmount();
 	});
 
