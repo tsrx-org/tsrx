@@ -81,6 +81,18 @@ export const mapping_data_string_span = {
 };
 
 /**
+ * An authored `this` that reads a generated parameter in the editor output.
+ * Without rename, which would edit the keyword, and with the keyword's own
+ * coloring.
+ * @type {Partial<VolarCodeMapping['data']>}
+ */
+export const mapping_data_this_parameter = {
+	...mapping_data,
+	navigation: { shouldRename: () => false },
+	semantic: { shouldHighlight: () => false },
+};
+
+/**
  * Convert byte offset to line/column
  * @param {number} offset
  * @param {LineOffsets} line_offsets

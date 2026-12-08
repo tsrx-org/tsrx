@@ -4271,7 +4271,7 @@ function find_own_yields(node, found = []) {
  *   whichever the body reads (`.call(this)`, or `.call(this, arguments)` with
  *   the body reading its `arguments` from a parameter). The type-only print
  *   keeps the plain call, the form TypeScript types the delegated `yield`
- *   results from;
+ *   results from, and the body reads `this` from a parameter around it;
  * - a `map_iterable` call given an async callback becomes
  *   `await map_iterable_async(…)`, which settles one item before the next,
  *   like a `for...of` loop with an `await` in its body.
@@ -4494,7 +4494,9 @@ function suspend_generated_closures(program, transform_context) {
 		transform_context.needs_for_of_iterable = sync_iterable_calls > 0;
 		transform_context.needs_for_of_iterable_async = true;
 	}
-	return lowered;
+	return transform_context.typeOnly && made_generator.size > 0
+		? type_this_in_generated_generators(lowered, unused_name('__this', program))
+		: lowered;
 }
 
 /**
@@ -4530,7 +4532,180 @@ function to_generator_function(fn, make_async) {
 		async: fn.async || make_async,
 		generator: true,
 		body: fn.body.type === 'BlockStatement' ? fn.body : b.block([b.return(fn.body)]),
+		metadata: { ...fn.metadata, generated_generator: true },
 	});
+}
+
+/**
+ * Gives `this` its type in the generated generators of the type-only output.
+ * TypeScript types the delegated `yield` results only for a direct call, and a
+ * function called directly has no type for its `this`. An arrow around the call
+ * does share the enclosing `this`, so the generator reads it from a parameter
+ * of one:
+ *
+ *   yield* ((__this: typeof this) => (function* () { … __this.label … })())(this)
+ *
+ * The parameter needs the annotation: TypeScript calls an assertion method, or
+ * one that returns `never`, as such only on a name that has one. A generated
+ * generator inside another reads the parameter of the outer one.
+ *
+ * @template {AST.Node} T
+ * @param {T} program
+ * @param {string} name the parameter's name, which nothing in the module uses
+ * @returns {T}
+ */
+function type_this_in_generated_generators(program, name) {
+	/** @typedef {EnclosingThis | null} State */
+	/**
+	 * @param {AST.Node} node
+	 * @param {{ path: AST.Node[], next: (state?: State) => AST.Node | void }} context
+	 * @returns {AST.Node | void}
+	 */
+	const visit_function = (node, { path, next }) =>
+		next(
+			node.metadata?.generated_generator
+				? null
+				: get_enclosing_this(/** @type {AST.Function} */ (node), path.at(-1)),
+		);
+	return /** @type {T} */ (
+		walk(/** @type {AST.Node} */ (program), /** @type {State} */ (null), {
+			FunctionDeclaration: visit_function,
+			FunctionExpression: visit_function,
+			YieldExpression(node, { state, next }) {
+				if (!node.metadata?.generated_delegation || !state) return next();
+				const delegation = /** @type {AST.YieldExpression} */ (next(null) ?? node);
+				const call = /** @type {AST.CallExpression} */ (delegation.argument);
+				return { ...delegation, argument: read_this_from_parameter(call, state, name) };
+			},
+		})
+	);
+}
+
+/**
+ * What TypeScript knows about `this` in an authored function: the type of a
+ * `value`, and for an `instance` the `this` type too.
+ * @typedef {'value' | 'instance'} EnclosingThis
+ */
+
+/**
+ * `null` is a function whose `this` can have no type. There, TypeScript reports
+ * each `this` (TS2683) in a generated generator as well, where a
+ * `@ts-expect-error` comment covers it. A function that is an argument, for
+ * example, gets one only from the type of the parameter.
+ *
+ * @param {AST.Function} fn
+ * @param {AST.Node | undefined} parent
+ * @returns {EnclosingThis | null}
+ */
+function get_enclosing_this(fn, parent) {
+	const [first] = fn.params;
+	if (first?.type === 'Identifier' && first.name === 'this') return 'value';
+	if (parent?.type === 'MethodDefinition') return parent.static ? 'value' : 'instance';
+	return parent?.type === 'Property' ? 'value' : null;
+}
+
+/**
+ * `call`, a call of a generated generator, in an arrow whose parameter `name`
+ * the generator reads the enclosing `this` from, or `call` itself when it
+ * doesn't read `this`.
+ *
+ * The argument is `this`, because TypeScript 7 gives a function the `this` of
+ * its contextual type only if it has a `this` expression.
+ *
+ * @param {AST.CallExpression} call
+ * @param {EnclosingThis} enclosing
+ * @param {string} name
+ * @returns {AST.CallExpression}
+ */
+function read_this_from_parameter(call, enclosing, name) {
+	let reads_this = false;
+	/**
+	 * @param {AST.Node} node
+	 * @param {'Identifier' | 'JSXIdentifier'} type
+	 * @returns {any}
+	 */
+	const parameter = (node, type) => {
+		reads_this = true;
+		return {
+			type,
+			name,
+			start: node.start,
+			end: node.end,
+			loc: node.loc,
+			metadata: { ...node.metadata, source_name: 'this', this_parameter: true },
+		};
+	};
+	/** @type {(node: AST.Node, context: { path: AST.Node[], next: () => AST.Node | void }) => AST.Node | void} */
+	const visit_function = (node, { next }) => (node.metadata?.generated_generator ? next() : node);
+	/** @type {(node: AST.Node) => AST.Node} */
+	const keep = (node) => node;
+	const generator = /** @type {AST.Node} */ (
+		walk(/** @type {AST.Node} */ (call), null, {
+			ThisExpression: (node) => parameter(node, 'Identifier'),
+			// `<this.Widget />`, and not `<icons.this />` or `<a on:this="" />`
+			JSXIdentifier(node, { path }) {
+				const parent = path.at(-1);
+				const is_tag =
+					parent?.type === 'JSXMemberExpression'
+						? parent.object === node
+						: parent?.type === 'JSXOpeningElement' || parent?.type === 'JSXClosingElement';
+				return node.name === 'this' && is_tag ? parameter(node, 'JSXIdentifier') : node;
+			},
+			// `typeof this.label`, and not `typeof icons.this` or a `this` parameter
+			Identifier(node, { path, next }) {
+				const parent = path.at(-1);
+				return node.name === 'this' &&
+					(parent?.type === 'TSTypeQuery' ||
+						(parent?.type === 'TSQualifiedName' && /** @type {AST.Node} */ (parent.left) === node))
+					? parameter(node, 'Identifier')
+					: next();
+			},
+			TSThisType(node, { path }) {
+				const parent = path.at(-1);
+				if (
+					enclosing !== 'instance' ||
+					(parent?.type === 'TSTypePredicate' &&
+						/** @type {AST.Node} */ (parent.parameterName) === node)
+				) {
+					return node;
+				}
+				return /** @type {any} */ ({
+					type: 'TSTypeQuery',
+					exprName: parameter(node, 'Identifier'),
+					start: node.start,
+					end: node.end,
+					loc: node.loc,
+					metadata: { path: [], this_parameter: true },
+				});
+			},
+			// These have a `this` of their own, or TypeScript allows none there.
+			FunctionDeclaration: visit_function,
+			FunctionExpression: visit_function,
+			TSInterfaceBody: keep,
+			TSTypeLiteral: keep,
+			TSEnumDeclaration: keep,
+			TSDeclareFunction: keep,
+			// So do a class's members, apart from their decorators.
+			ClassBody: (node, { visit }) => ({
+				...node,
+				body: node.body.map((member) => {
+					const decorators = /** @type {any} */ (member).decorators;
+					return decorators?.length > 0
+						? { ...member, decorators: decorators.map((/** @type {any} */ child) => visit(child)) }
+						: member;
+				}),
+			}),
+		})
+	);
+	if (!reads_this) return call;
+
+	const annotated = b.id(name);
+	annotated.typeAnnotation = /** @type {any} */ ({
+		type: 'TSTypeAnnotation',
+		typeAnnotation: { type: 'TSTypeQuery', exprName: b.id('this'), metadata: { path: [] } },
+		metadata: { path: [] },
+	});
+	return b.call(b.arrow([annotated], /** @type {AST.Expression} */ (generator)), b.this);
 }
 
 /**

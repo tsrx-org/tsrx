@@ -31,6 +31,7 @@ import {
 	mapping_data,
 	mapping_data_verify_only,
 	mapping_data_verify_complete,
+	mapping_data_this_parameter,
 	mapping_data_reference_directive,
 	mapping_data_completion_only,
 	mapping_data_string_span,
@@ -903,6 +904,32 @@ export function convert_source_map_to_mappings(
 		mappings.push(
 			get_mapping_from_node(node, src_to_gen_map, gen_line_offsets, mapping_data_verify_only),
 		);
+	}
+
+	/**
+	 * Map a `typeof __this` that stands for an authored `this` type (see
+	 * `type_this_in_generated_generators`) from its `typeof`, where TypeScript
+	 * reports on a type that starts with it (TS2536 on `this['missing']`).
+	 * @param {AST.Node} node
+	 * @returns {void}
+	 */
+	function push_this_type_mapping(node) {
+		if (!has_location(node)) return;
+		const { line, column } = node.loc.start;
+		const text = `typeof ${/** @type {any} */ (node).exprName.name}`;
+		for (const position of src_to_gen_map.get(`${line}:${column}`) ?? []) {
+			const start =
+				loc_to_offset(position.line, position.column, gen_line_offsets) - 'typeof '.length;
+			if (start < 0 || !generated_code.startsWith(text, start)) continue;
+			mappings.push({
+				sourceOffsets: [node.start],
+				generatedOffsets: [start],
+				lengths: [node.end - node.start],
+				generatedLengths: [text.length],
+				data: { ...mapping_data_verify_only, customData: {} },
+			});
+			return;
+		}
 	}
 
 	/**
@@ -1863,6 +1890,11 @@ export function convert_source_map_to_mappings(
 					if (node.metadata?.string_literal_source_span) {
 						token.mappingData = mapping_data_string_span;
 					}
+					// An authored `this` that reads a generated parameter (see
+					// `type_this_in_generated_generators`)
+					if (node.metadata?.this_parameter) {
+						token.mappingData = mapping_data_this_parameter;
+					}
 					tokens.push(token);
 					add_extra_source_mapping_tokens(node);
 				}
@@ -1882,6 +1914,9 @@ export function convert_source_map_to_mappings(
 					};
 					if (node.metadata?.disable_verification) {
 						token.mappingData = { ...mapping_data, verification: false };
+					}
+					if (node.metadata?.this_parameter) {
+						token.mappingData = mapping_data_this_parameter;
 					}
 					tokens.push(token);
 					add_extra_source_mapping_tokens(node);
@@ -3664,6 +3699,7 @@ export function convert_source_map_to_mappings(
 				return;
 			} else if (node.type === 'TSTypeQuery') {
 				// Type query: typeof x
+				if (node.metadata?.this_parameter) push_this_type_mapping(node);
 				if (node.exprName) {
 					visit(node.exprName);
 				}

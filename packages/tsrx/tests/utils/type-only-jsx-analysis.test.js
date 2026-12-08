@@ -563,13 +563,251 @@ describe('type-only JSX analysis', () => {
 				expect(with_this.errors).toEqual([]);
 				expect(with_arguments.errors).toEqual([]);
 				// The type-only print keeps the direct call, which TypeScript types the
-				// delegated `yield` results from; nothing runs it.
-				expect(with_this.code).toMatch(type_only ? /\}\)\(\)/ : /\}\)\.call\(this\)/);
+				// delegated `yield` results from; nothing runs it. An arrow around it has a
+				// parameter for `this`.
+				expect(with_this.code).toMatch(
+					type_only ? /\(__this: typeof this\) => \(function\* \(\) \{/ : /\}\)\.call\(this\)/,
+				);
 				expect(with_arguments.code).toMatch(
 					type_only ? /\}\)\(\)/ : /\}\)\.call\(this, arguments\)/,
 				);
 			},
 		);
+
+		it('types this as the enclosing function does (#261)', () => {
+			const HEAD =
+				'declare const text: (value: string) => string;\n' +
+				'declare const number: (value: number) => string;\n' +
+				'type Output = Generator<unknown, unknown, string>;\n';
+			/** @param {string} body statements of a `@switch` case, the last its output */
+			const method = (body) =>
+				`${HEAD}export class Field {\n` +
+				"\tlabel = 'a';\n\t#hidden = 'b';\n\tprotected kept = 'c';\n" +
+				'\tWidget = (props: { title: string }) => null;\n' +
+				'\tready(value: unknown): asserts value {}\n\tfail(): never { throw 1; }\n' +
+				`\t*render(kind: number): Output {\n\t\treturn @switch (kind) { @case 1: { ${body} } };\n\t}\n}\n`;
+			/** @type {Array<[name: string, source: string, errors: string[]]>} */
+			const CASES = [
+				['a member', method('const a = yield this.label; <p title={text(this.label) + a} />'), []],
+				[
+					'a member of another type',
+					method('yield 1; <p title={number(this.label)} />'),
+					['TS2345 __this.label'],
+				],
+				['a missing member', method('yield 1; <p title={this.missing} />'), ['TS2339 missing']],
+				[
+					'the value a yield resumes with',
+					method('const a = yield this.label; <p title={text(a) + number(a)} />'),
+					['TS2345 a'],
+				],
+				[
+					'a private and a protected member',
+					method('yield 1; <p title={text(this.#hidden) + text(this.kept)} />'),
+					[],
+				],
+				[
+					'a tag',
+					method("yield 1; <><this.Widget title='a' /><this.Widget title={1}></this.Widget></>"),
+					['TS2322 title'],
+				],
+				[
+					'types',
+					method(
+						"yield 1; const a: this = this; const b: typeof this.label = a.label; const c: typeof this = a; const d: this['label'] = 1; <p title={b + c.label + d} />",
+					),
+					['TS2322 d'],
+				],
+				[
+					'a type only',
+					method('yield 1; const a: typeof this.label = 1; <p title={a} />'),
+					['TS2322 a'],
+				],
+				[
+					'a closure in a closure',
+					method(
+						'yield 1; <p>{@if (kind) { const a = yield this.label; <b title={number(a)}>{text(this.label)}</b> }}</p>',
+					),
+					['TS2345 a'],
+				],
+				[
+					'a function or class with its own this',
+					method(
+						'yield this.label; class Own { a = 1; b = number(this.a); accessor c = this.a; d?: this; e() { return number(this.a); } static { text(this.name); } } ' +
+							'const own = { a: 1, b() { return number(this.a); }, c: () => text(this.label) }; <p title={own.b() + own.c() + new Own().d?.b} />',
+					),
+					[],
+				],
+				[
+					'a class with an overload and an abstract method that return this',
+					method(
+						'yield this.label; abstract class Own { a = 1; abstract b(): this; c(value: string): this; c(value: number): this; c(value: unknown): this { return this; } } ' +
+							"const own = (value: Own) => number(value.b().c('').c(1).a); <p title={own.name} />",
+					),
+					[],
+				],
+				[
+					'the heritage and the type parameters of a class, which have the enclosing this',
+					method(
+						'yield this.label; const base = <T,>() => class { got!: T; }; class Own<T = this> extends base<this>() { value!: T; } ' +
+							'const own = new Own(); <p title={text(own.got.label) + number(own.value.label)} />',
+					),
+					['TS2345 own.value.label'],
+				],
+				[
+					'an assertion method and one that returns never',
+					method(
+						'const a = (yield 1) as string | undefined; this.ready(a); const b = (yield 1) as string | undefined; if (!b) this.fail(); <p title={text(a) + text(b)} />',
+					),
+					[],
+				],
+				[
+					'a property and an attribute named this',
+					method(
+						"yield this.label; const own = { this: (props: { 'on:this': string }) => null }; const same: typeof own.this = own.this; <own.this on:this={same.name} />",
+					),
+					[],
+				],
+				[
+					'a place where TypeScript allows no this',
+					method(
+						'yield this.label; let a: { b: this }; let c: { d: typeof this.label }; class Own { [this.label]() {} } enum E { A = this.label.length } <p />',
+					),
+					[
+						'TS2526 this',
+						'TS2683 this',
+						'TS2465 this',
+						'TS2339 label',
+						'TS2683 this',
+						'TS2332 this',
+					],
+				],
+				[
+					'a static method',
+					`${HEAD}export class Field {\n\tstatic label = 1;\n\tstatic *render(bag: object): Output {\n\t\treturn bag ? <input {...bag} ref={() => {}} title={text(this.label) + (yield 1)} /> : null;\n\t}\n}\n`,
+					['TS2345 __this.label'],
+				],
+				[
+					'a this parameter',
+					`${HEAD}export function* render(this: { label: number }, bag: object): Output {\n\treturn bag ? <input {...bag} ref={() => {}} title={text(this.label) + (yield 1)} /> : null;\n}\n`,
+					['TS2345 __this.label'],
+				],
+				[
+					'no type for the enclosing this',
+					`${HEAD}export function* render(bag: object): Output {\n\treturn bag ? <input {...bag} ref={() => {}} title={this.label + (yield this.other)} /> : null;\n}\n`,
+					['TS2683 this', 'TS2683 this'],
+				],
+				[
+					'no type for the enclosing this, with a directive',
+					`${HEAD}export function* render(kind: number): Output {\n\treturn @switch (kind) { @case 1: {\n\t\tyield 1;\n\t\t// @ts-expect-error the caller sets it\n\t\tconst a = this.label;\n\t\t<p title={a} />\n\t} };\n}\n`,
+					[],
+				],
+				[
+					'a function that can have no type for this, with a directive',
+					`${HEAD}declare const run: (fn: (kind: number) => Output) => void;\nrun(function* (kind) {\n\treturn @switch (kind) { @case 1: {\n\t\tyield 1;\n\t\t// @ts-expect-error the caller sets it\n\t\tconst a = this.label;\n\t\t<p title={a} />\n\t} };\n});\n`,
+					[],
+				],
+				[
+					'a method with a this parameter',
+					`${HEAD}export class Field {\n\t*render(this: { label: number }, kind: number): Output {\n\t\treturn @switch (kind) { @case 1: { yield 1; <p title={text(this.label)} /> } };\n\t}\n}\n`,
+					['TS2345 __this.label'],
+				],
+				[
+					'the heritage of an interface, which has the enclosing this',
+					method(
+						'yield this.label; interface Box<T> { got: T } interface Own extends Box<this> { own: this } let own!: Own; <p title={number(own.got.label) + text(own.own.got.label)} />',
+					),
+					['TS2345 own.got.label'],
+				],
+				[
+					'a this type in a static method',
+					`${HEAD}export class Field {\n\tstatic *render(kind: number): Output {\n\t\treturn @switch (kind) { @case 1: { yield this.name; let a: this; <p /> } };\n\t}\n}\n`,
+					['TS2526 this'],
+				],
+				[
+					'a function that gets the type of this from where it is',
+					`${HEAD}export const field: { label: number; render(kind: number): Output } = {\n\tlabel: 1,\n\trender: function* (kind) {\n\t\treturn @switch (kind) { @case 1: { yield 1; <p title={text(this.label)} /> } };\n\t},\n};\n`,
+					['TS2345 __this.label'],
+				],
+			];
+			const root = mkdtempSync(join(tmpdir(), 'tsrx-generator-this-'));
+			try {
+				const files = CASES.map(([name, source], index) => {
+					const compiled = compile_source(source, true, IN_PLACE_PLATFORM);
+					expect(compiled.errors, name).toEqual([]);
+					const file = join(root, `Field${index}.tsx`);
+					writeFileSync(file, compiled.code);
+					return file;
+				});
+				const program = ts.createProgram({
+					rootNames: files,
+					options: {
+						jsx: ts.JsxEmit.Preserve,
+						module: ts.ModuleKind.ESNext,
+						moduleResolution: ts.ModuleResolutionKind.Bundler,
+						noEmit: true,
+						skipLibCheck: true,
+						strict: true,
+						target: ts.ScriptTarget.ESNext,
+						types: [],
+					},
+				});
+				// Without the target's packages, these are about modules and JSX types.
+				const UNRELATED = new Set([2307, 2875, 7026]);
+				const reported = files.map((file) => {
+					const source_file = /** @type {ts.SourceFile} */ (program.getSourceFile(file));
+					return [
+						...program.getSyntacticDiagnostics(source_file),
+						...program.getSemanticDiagnostics(source_file),
+					]
+						.filter((diagnostic) => !UNRELATED.has(diagnostic.code))
+						.map(({ code, start = 0, length = 0 }) => {
+							return `TS${code} ${source_file.text.slice(start, start + length)}`;
+						})
+						.toSorted();
+				});
+				expect(CASES.map(([name], index) => [name, reported[index]])).toEqual(
+					CASES.map(([name, , errors]) => [name, errors.toSorted()]),
+				);
+			} finally {
+				rmSync(root, { recursive: true, force: true });
+			}
+		});
+
+		it('names the parameter for this as nothing in the module is named (#261)', () => {
+			const source =
+				'const __this = 1;\n' +
+				'export class Field {\n\tlabel = 1;\n' +
+				'\t*render(kind: number) {\n' +
+				'\t\treturn @switch (kind) { @case 1: { yield this.label; <p title={__this} /> } };\n' +
+				'\t}\n}\n';
+			const { code } = compile_source(source);
+			expect(code).toContain('yield __this1.label');
+			expect(code).toContain('title={__this}');
+		});
+
+		it('maps this to the parameter for it, without rename or coloring (#261)', () => {
+			const source =
+				'export class Field {\n\tWidget = () => null;\n' +
+				'\t*render(kind: number) {\n' +
+				'\t\treturn @switch (kind) { @case 1: { const a: this = yield this; <this.Widget /> } };\n' +
+				'\t}\n}\n';
+			const { code, mappings } = compile_source(source);
+			const authored = [...source.matchAll(/\bthis\b/g)].map(({ index }) => index);
+			expect(authored).toHaveLength(3);
+			for (const offset of authored) {
+				const features = mappings.filter(
+					(mapping) => mapping.sourceOffsets[0] === offset && mapping.data.completion,
+				);
+				expect(features).toHaveLength(1);
+				const [{ generatedOffsets, generatedLengths, lengths, data }] = features;
+				expect(lengths).toEqual([4]);
+				expect(code.slice(generatedOffsets[0]).startsWith('__this')).toBe(true);
+				expect(generatedLengths).toEqual(['__this'.length]);
+				const { navigation, semantic } = /** @type {any} */ (data);
+				expect(navigation.shouldRename()).toBe(false);
+				expect(semantic.shouldHighlight()).toBe(false);
+			}
+		});
 
 		it('keeps the receiver of a JSX tag that reads this (#502)', () => {
 			const { View } = run_module(
