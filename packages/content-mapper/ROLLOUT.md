@@ -45,12 +45,12 @@ TypeScript 7 plain `tsc --runExternalCode` can be used directly instead.
 - **Editor guides** for Zed, Neovim (`setup(plugin, { typescript_backend })`),
   IntelliJ and Sublime Text describe the native setup per editor.
 - **TypeScript 6** on the classic path: the `typescript` peer range of
-  `@tsrx/typescript-plugin` and `@tsrx/language-server` is
-  `^5.9.3 || ^6.0.0 || ^7.1.0-dev.20260923.1` (the whole suite passes on 6.0.3;
-  the TypeScript 7 part is for `tsrx-tsc` and the native backend). The
-  `typescript@7` package has no JavaScript API: the classic language server stops
-  with an explanation when it resolves one, and `tsrx-tsc` runs the native path
-  instead (next bullet).
+  `@tsrx/typescript-plugin` and `@tsrx/language-server` is 5.9.3 and newer, 6, and
+  7 from `7.1.0-dev.20260923.1` (`ts_supported` in `pnpm-workspace.yaml`; the
+  whole suite passes on 6.0.3; the TypeScript 7 part is for `tsrx-tsc` and the
+  native backend). The `typescript@7` package has no JavaScript API: the classic
+  language server stops with an explanation when it resolves one, and `tsrx-tsc`
+  runs the native path instead (next bullet).
 - **`tsrx-tsc` on TypeScript 7.** When the installed `typescript` is a 7.1 nightly
   with the content-mapper protocol, `tsrx-tsc` finds the native binary through the
   launcher's platform package and runs it with `--runExternalCode` for the
@@ -78,7 +78,8 @@ TypeScript 7 plain `tsc --runExternalCode` can be used directly instead.
   (TS5023) and ignores `contentMappers`. The 7.1 beta works: with
   `TSRX_NATIVE_TSC` pointing at `7.1.0-beta`, the `content-mapper` tests pass as
   they do on the pinned nightly, and the TypeScript 7 extension 1.0.2 serves
-  `.tsrx` files with it. There is no 7.1 release candidate yet.
+  `.tsrx` files with it. The same tests pass on `7.1.1-rc` and on
+  `7.2.0-dev.20261208.1` (2026-12-08).
 - The marketplace VS Code **TypeScript 7** extension
   (`TypeScriptTeam.native-preview`) supports content mappers since 1.0.1
   (2026-09-30), but its built-in compiler is `tsc` 7.0.2, which cannot run them.
