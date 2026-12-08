@@ -7813,6 +7813,99 @@ function InlinePendingInElement() @{
 	}
 }
 
+const cleanup_read_failed = ref(false);
+const cleanup_read_open = ref(0);
+let cleanup_read_writes = false;
+let cleanup_read_log: string[] = [];
+let cleanup_read_reset: () => void = () => {};
+
+function keep_cleanup_read(reset: () => void) {
+	cleanup_read_reset = reset;
+	return '';
+}
+
+function CleanupReadsPart(props: { name: string }) @{
+	cleanup_read_log.push('setup ' + props.name);
+	onScopeDispose(() => {
+		if (cleanup_read_writes) cleanup_read_open.value--;
+		else void cleanup_read_open.value;
+	});
+	<span class={props.name}>{props.name}</span>
+}
+
+function CleanupReadsThrows() @{
+	<>{cleanup_read_failed.value ? fail_cleanup_read() : 'fine'}</>
+}
+
+function fail_cleanup_read(): string {
+	throw new Error('cleanup read test');
+}
+
+function CleanupReadsPlain() @{
+	@try {
+		<div>
+			<CleanupReadsPart name="body" />
+			<CleanupReadsThrows />
+		</div>
+	} @catch (err, reset) {
+		<div>
+			{keep_cleanup_read(reset)}
+			<CleanupReadsPart name="caught" />
+		</div>
+	}
+}
+
+function CleanupReadsPending() @{
+	@try {
+		<div>
+			<CleanupReadsPart name="body" />
+			<CleanupReadsThrows />
+		</div>
+	} @pending {
+		<i>{'loading'}</i>
+	} @catch (err, reset) {
+		<div>
+			{keep_cleanup_read(reset)}
+			<CleanupReadsPart name="caught" />
+		</div>
+	}
+}
+
+// As where Vue replaces a block, what a cleanup reads isn't what the @try follows.
+describe('tsrx-vue a @try that removes a component whose cleanup reads a ref', () => {
+	it.each([
+		['a @try', CleanupReadsPlain, false],
+		['a @try, where the cleanup writes it too', CleanupReadsPlain, true],
+		['a @try with @pending', CleanupReadsPending, false],
+		['a @try with @pending, where the cleanup writes it too', CleanupReadsPending, true],
+	])('sets up what it shows once, %s', async (_name, component, writes) => {
+		cleanup_read_failed.value = false;
+		cleanup_read_open.value = 10;
+		cleanup_read_writes = writes;
+		cleanup_read_log = [];
+		const app = createVaporApp(component as never);
+		app.mount(container);
+		await flush();
+		expect(cleanup_read_log).toEqual(['setup body']);
+
+		cleanup_read_failed.value = true;
+		await flush();
+		cleanup_read_open.value += 5;
+		await flush();
+		expect(text('.caught')).toBe('caught');
+		expect(cleanup_read_log).toEqual(['setup body', 'setup caught']);
+
+		cleanup_read_failed.value = false;
+		cleanup_read_reset();
+		await flush();
+		cleanup_read_open.value += 5;
+		await flush();
+		expect(text('.body')).toBe('body');
+		expect(cleanup_read_log).toEqual(['setup body', 'setup caught', 'setup body']);
+		app.unmount();
+	});
+});
+
 describe("tsrx-vue a @try body's inline code", () => {
 	async function mount(component: unknown) {
 		const handled: string[] = [];

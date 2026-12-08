@@ -12,6 +12,7 @@ import {
 	onErrorCaptured,
 	onMounted,
 	onScopeDispose,
+	ReactiveEffect,
 	shallowRef,
 	warn,
 } from 'vue';
@@ -974,7 +975,26 @@ let stopping_content = null;
 let reporting = null;
 
 /**
- * Runs `remove` as `instance`'s removal of what it showed before.
+ * Runs `run` without the render around it following what that reads. Vue does
+ * so as it replaces a block, with `setActiveSub`, which it doesn't export: here
+ * an effect of its own follows the reads, and is stopped.
+ *
+ * @param {() => void} run
+ */
+function untracked(run) {
+	const effect = new ReactiveEffect(run);
+	effect.notify = () => {};
+	try {
+		effect.run();
+	} finally {
+		effect.stop();
+	}
+}
+
+/**
+ * Runs `remove` as `instance`'s removal of what it showed before. The render
+ * doesn't follow what that reads, such as a count that an `onScopeDispose`
+ * callback lowers: it would render what it shows again when that changes.
  *
  * What it throws, such as an `onScopeDispose` callback that throws as a
  * component's scope stops, ends Vue's teardown of that component but not the
@@ -991,7 +1011,7 @@ function dropping_for(instance, remove) {
 	const outer = dropping;
 	dropping = instance;
 	try {
-		remove();
+		untracked(remove);
 	} catch (error) {
 		if (!instance) throw error;
 		// Logged, not thrown, in development when nothing takes it, as Vue
