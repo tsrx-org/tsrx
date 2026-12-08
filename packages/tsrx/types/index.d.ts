@@ -275,6 +275,8 @@ export interface BaseNodeMetaData {
 	disable_verification?: boolean;
 	/** Map this synthesized identifier's borrowed source span for diagnostics only (no hover/navigation). */
 	verify_only?: boolean;
+	/** An authored `this` that reads the parameter of a generated generator in the editor output. */
+	this_parameter?: boolean;
 	/** Identifiers whose source ranges also map to this generated identifier. */
 	extra_source_mappings?: Array<(AST.Identifier | AST.PrivateIdentifier) & AST.NodeWithLocation>;
 	generated_setup_declarations?: AST.Statement[];

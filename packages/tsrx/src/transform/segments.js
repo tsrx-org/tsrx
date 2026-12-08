@@ -31,6 +31,7 @@ import {
 	mapping_data,
 	mapping_data_verify_only,
 	mapping_data_verify_complete,
+	mapping_data_this_parameter,
 	mapping_data_reference_directive,
 	mapping_data_completion_only,
 	mapping_data_string_span,
@@ -1863,6 +1864,11 @@ export function convert_source_map_to_mappings(
 					if (node.metadata?.string_literal_source_span) {
 						token.mappingData = mapping_data_string_span;
 					}
+					// An authored `this` that reads a generated parameter (see
+					// `pass_this_as_argument`)
+					if (node.metadata?.this_parameter && !node.metadata.verify_only) {
+						token.mappingData = mapping_data_this_parameter;
+					}
 					tokens.push(token);
 					add_extra_source_mapping_tokens(node);
 				}
@@ -1882,6 +1888,9 @@ export function convert_source_map_to_mappings(
 					};
 					if (node.metadata?.disable_verification) {
 						token.mappingData = { ...mapping_data, verification: false };
+					}
+					if (node.metadata?.this_parameter) {
+						token.mappingData = mapping_data_this_parameter;
 					}
 					tokens.push(token);
 					add_extra_source_mapping_tokens(node);
@@ -3176,7 +3185,13 @@ export function convert_source_map_to_mappings(
 				// so map it like an identifier.
 				if (has_location(node)) {
 					const keyword = source.slice(node.start, node.end);
-					tokens.push({ source: keyword, generated: keyword, loc: node.loc, metadata: {} });
+					tokens.push({
+						source: keyword,
+						generated: keyword,
+						loc: node.loc,
+						metadata: {},
+						mappingData: node.metadata?.verify_only ? mapping_data_verify_only : undefined,
+					});
 				}
 				return;
 			} else if (node.type === 'MetaProperty') {

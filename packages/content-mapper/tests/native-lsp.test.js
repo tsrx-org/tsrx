@@ -653,6 +653,41 @@ import Button from './Button.tsrx';`;
 		client.close('UnusedPattern.tsrx');
 	});
 
+	it('types this in a generated generator and does not rename it (#261)', async () => {
+		const source = [
+			'export class Field {',
+			"\tlabel = 'a';",
+			'\t*render(bag: object): Generator<unknown, unknown, string> {',
+			'\t\treturn bag ? <input {...bag} ref={() => {}} title={yield this.label} /> : null;',
+			'\t}',
+			'}',
+			'',
+		].join('\n');
+		client.open('GeneratedThis.tsrx', source);
+		expect(await client.diagnostics('GeneratedThis.tsrx')).toEqual([]);
+		/** @param {number} skip */
+		const request_at = (skip) => ({
+			textDocument: { uri: client.uri('GeneratedThis.tsrx') },
+			position: position_of(source, 'this.label', skip),
+		});
+
+		const hover = await client.request('textDocument/hover', request_at(0));
+		expect(range_text(source, hover.range)).toBe('this');
+		expect(hover.contents.value).toContain(': this');
+		const label = await client.request('textDocument/hover', request_at('this.'.length));
+		expect(label.contents.value).toContain('(property) Field.label: string');
+
+		// The parameter that stands for `this` has no place in the source.
+		expect(
+			await client.request('textDocument/prepareRename', request_at(0)).catch(() => null),
+		).toBeNull();
+		const edit = await client
+			.request('textDocument/rename', { ...request_at(0), newName: 'self' })
+			.catch(() => null);
+		expect(edit?.changes ?? edit?.documentChanges ?? null).toBeNull();
+		client.close('GeneratedThis.tsrx');
+	});
+
 	it('hovers the names in a braceless if or else body', async () => {
 		const source = [
 			'export function Braceless(c: number, b: number) {',

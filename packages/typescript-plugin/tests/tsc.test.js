@@ -1199,6 +1199,27 @@ it('reports no duplicate for a static and an instance index signature in .tsrx f
 	]);
 });
 
+it('reports errors on this in a generated generator in place in .tsrx files (#261)', () => {
+	const lines = [
+		'type Output = Generator<unknown, unknown, string>;',
+		"export class Field { label = 'a'; *render(bag: object): Output { return bag ? <input {...bag} ref={() => {}} title={yield this.label} /> : null; } }",
+		"export class Wrong { label = 'a'; *render(bag: object): Output { return bag ? <input {...bag} ref={() => {}} tabIndex={this.label} title={yield this.other} /> : null; } }",
+		'export function* untyped(bag: object): Output { return bag ? <input {...bag} ref={() => {}} title={(yield this.label) + this.other} /> : null; }',
+	];
+	fs.appendFileSync(path.join(workspace, 'layout.tsrx'), `${lines.join('\n')}\n`);
+	const result = run_cli('native');
+	expect(result.status).toBe(2);
+	const at = result.output
+		.split('\n')
+		.filter((line) => /^layout\.tsrx\((?:[4-9])/.test(line))
+		.map((line) => line.replace(/^(.*?: error TS\d+):.*$/, '$1'));
+	expect(at).toEqual([
+		`layout.tsrx(6,${lines[2].indexOf('tabIndex') + 1}): error TS2322`,
+		`layout.tsrx(6,${lines[2].indexOf('other') + 1}): error TS2339`,
+		`layout.tsrx(7,${lines[3].indexOf('this') + 1}): error TS2683`,
+	]);
+});
+
 it('reports errors on a bare this in .tsrx files', () => {
 	const line =
 		'export function readValue() { return this; } class Base {} export class Derived extends Base { constructor() { this; super(); } }';
