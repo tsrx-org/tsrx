@@ -1,5 +1,6 @@
 import type { MockInstance } from 'vitest';
 import {
+	computed,
 	createVaporApp,
 	createVaporSSRApp,
 	defineComponent,
@@ -7871,6 +7872,53 @@ function CleanupReadsPending() @{
 	}
 }
 
+// A VDOM component in a fragment goes as the @try removes the fragment's nodes,
+// after it has rendered what it shows next.
+const CleanupReadsVdomPart = defineComponent({
+	props: { name: { type: String, required: true } },
+	setup(props) {
+		cleanup_read_log.push('setup ' + props.name);
+		onScopeDispose(() => {
+			if (cleanup_read_writes) cleanup_read_open.value--;
+			else void cleanup_read_open.value;
+		});
+		return () => Vue.h('span', { class: props.name }, props.name);
+	},
+});
+
+function CleanupReadsFragment() @{
+	@try {
+		<>
+			<CleanupReadsVdomPart name="body" />
+			<CleanupReadsThrows />
+		</>
+	} @catch (err, reset) {
+		<>
+			{keep_cleanup_read(reset)}
+			<CleanupReadsVdomPart name="caught" />
+		</>
+	}
+}
+
+const cleanup_read_source = ref(1);
+const cleanup_read_held = computed(() => ({ of: cleanup_read_source.value }));
+
+function CleanupReadsHeld() @{
+	onScopeDispose(() => void cleanup_read_held.value);
+	<i>{'held'}</i>
+}
+
+function CleanupReadsComputed() @{
+	@try {
+		<div>
+			<CleanupReadsHeld />
+			<CleanupReadsThrows />
+		</div>
+	} @catch (err, reset) {
+		<b>{keep_cleanup_read(reset) + 'caught'}</b>
+	}
+}
+
 // As where Vue replaces a block, what a cleanup reads isn't what the @try follows.
 describe('tsrx-vue a @try that removes a component whose cleanup reads a ref', () => {
 	it.each([
@@ -7878,6 +7926,8 @@ describe('tsrx-vue a @try that removes a component whose cleanup reads a ref', (
 		['a @try, where the cleanup writes it too', CleanupReadsPlain, true],
 		['a @try with @pending', CleanupReadsPending, false],
 		['a @try with @pending, where the cleanup writes it too', CleanupReadsPending, true],
+		['a VDOM component in a fragment', CleanupReadsFragment, false],
+		['a VDOM component in a fragment, where the cleanup writes it too', CleanupReadsFragment, true],
 	])('sets up what it shows once, %s', async (_name, component, writes) => {
 		cleanup_read_failed.value = false;
 		cleanup_read_open.value = 10;
@@ -7902,6 +7952,26 @@ describe('tsrx-vue a @try that removes a component whose cleanup reads a ref', (
 		await flush();
 		expect(text('.body')).toBe('body');
 		expect(cleanup_read_log).toEqual(['setup body', 'setup caught', 'setup body']);
+		app.unmount();
+	});
+
+	it('keeps the value of a computed that only the cleanup read', async () => {
+		cleanup_read_failed.value = false;
+		const held = cleanup_read_held.value;
+		const app = createVaporApp(CleanupReadsComputed as never);
+		app.mount(container);
+		await flush();
+
+		cleanup_read_failed.value = true;
+		await flush();
+		expect(text('b')).toBe('caught');
+		expect(cleanup_read_held.value).toBe(held);
+
+		cleanup_read_failed.value = false;
+		cleanup_read_reset();
+		await flush();
+		expect(text('i')).toBe('held');
+		expect(cleanup_read_held.value).toBe(held);
 		app.unmount();
 	});
 });

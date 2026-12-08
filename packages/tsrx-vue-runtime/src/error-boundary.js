@@ -12,9 +12,9 @@ import {
 	onErrorCaptured,
 	onMounted,
 	onScopeDispose,
-	ReactiveEffect,
 	shallowRef,
 	warn,
+	watch,
 } from 'vue';
 import { define_vapor_flag, own_instance, renders_on_server } from './vapor-component.js';
 
@@ -975,20 +975,29 @@ let stopping_content = null;
 let reporting = null;
 
 /**
- * Runs `run` without the render around it following what that reads. Vue does
- * so as it replaces a block, with `setActiveSub`, which it doesn't export: here
- * an effect of its own follows the reads, and is stopped.
+ * Runs `run` without the render around it following what that reads, as Vue
+ * does where it replaces a block (`setActiveSub`, which it doesn't export). Vue
+ * also runs a watcher's callback that way, here at once. An effect of its own
+ * around `run` would follow the reads, and as it stopped, a `computed` that
+ * nothing else follows would lose its value, to be made again at the next read.
  *
  * @param {() => void} run
  */
 function untracked(run) {
-	const effect = new ReactiveEffect(run);
-	effect.notify = () => {};
-	try {
-		effect.run();
-	} finally {
-		effect.stop();
-	}
+	let thrown = /** @type {{ error: unknown } | null} */ (null);
+	const stop = watch(
+		() => {},
+		() => {
+			try {
+				run();
+			} catch (error) {
+				thrown = { error };
+			}
+		},
+		{ immediate: true },
+	);
+	stop();
+	if (thrown) throw thrown.error;
 }
 
 /**
