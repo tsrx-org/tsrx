@@ -2342,6 +2342,16 @@ describe('join_scope_class', () => {
 		expect(joined.isEscaped).toBe(true);
 		expect(joined.callbacks).toBe(callbacks);
 
+		// What JSX rendered, as Hono 5 marks it: Hono escapes the whole class.
+		const mark = Symbol('RENDERED_JSX');
+		const rendered = Object.assign(new String('<i title="a">b</i>'), {
+			isEscaped: true,
+			[mark]: true,
+		});
+		const joined_rendered = await join_scope_class(Promise.resolve(rendered), 'a&b', 'text-both');
+		expect(String(joined_rendered)).toBe('<i title="a">b</i> a&b');
+		expect(joined_rendered[mark]).toBe(true);
+
 		expect(join_scope_class(Promise.resolve('css-2'), 'tsrx-a', 'text-both')).toBeInstanceOf(
 			Promise,
 		);

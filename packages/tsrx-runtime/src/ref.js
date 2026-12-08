@@ -1029,7 +1029,8 @@ const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'
  * joined class stays escaped and keeps those callbacks, so Hono still prints
  * it as written and adds the rule. What JSX rendered is escaped as HTML, not as
  * an attribute: Hono 5 marks it with a symbol and escapes it there, so the
- * joined class keeps that too. It escapes a JSX node there as well.
+ * joined class keeps that too, and its scope class isn't escaped here as well.
+ * Hono escapes a JSX node there too.
  *
  * @param {unknown} settled
  * @param {unknown} scope_class
@@ -1041,14 +1042,18 @@ function join_settled_class(settled, scope_class, kind) {
 	if (!(settled instanceof String) || !escaped?.isEscaped) {
 		return join_class(settled, scope_class, kind);
 	}
-	const scope = String(scope_class).replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]);
+	const marks = Object.getOwnPropertySymbols(settled);
+	// `css` has symbols of its own, without a description.
+	const scope = marks.some((mark) => mark.description === 'RENDERED_JSX')
+		? String(scope_class)
+		: String(scope_class).replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]);
 	const text = String(settled);
 	const joined = /** @type {String & { isEscaped?: boolean, callbacks?: unknown }} */ (
 		new String(text ? `${text} ${scope}` : scope)
 	);
 	joined.isEscaped = true;
 	joined.callbacks = escaped.callbacks;
-	for (const mark of Object.getOwnPropertySymbols(settled)) {
+	for (const mark of marks) {
 		/** @type {any} */ (joined)[mark] = /** @type {any} */ (settled)[mark];
 	}
 	return joined;
