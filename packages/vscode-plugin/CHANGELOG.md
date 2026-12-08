@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.32
+
+### Patch Changes
+
+- Updated dependencies
+  [[`78e2b26`](https://github.com/tsrx-org/tsrx/commit/78e2b26f60ab9cf6a550f1cf462ff7952ceb034f)]:
+  - @tsrx/language-server@0.7.27
+  - @tsrx/typescript-plugin@0.7.27
+
 ## 2.2.31
 
 ### Patch Changes

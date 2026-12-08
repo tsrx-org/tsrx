@@ -1,5 +1,20 @@
 # @tsrx/vue-runtime
 
+## 0.3.6
+
+### Patch Changes
+
+- [#1615](https://github.com/tsrx-org/tsrx/pull/1615)
+  [`eaa81a3`](https://github.com/tsrx-org/tsrx/commit/eaa81a3d989a888fd49fe3658e9af4a2233da913)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - A `@switch` in an
+  element no longer follows what only a cleanup of its last run reads. A
+  discriminant can register one, such as a composable that calls
+  `onScopeDispose(() => changes.value++)`. When the `@switch` ran again, `changes`
+  became something it follows. It then ran again when `changes` changed later, and
+  because the cleanup writes it, it could run over and over, until Vue stopped it
+  with "Maximum recursive updates exceeded". A ref that the discriminant itself
+  reads is still followed, also by `count.value++`.
+
 ## 0.3.5
 
 ### Patch Changes

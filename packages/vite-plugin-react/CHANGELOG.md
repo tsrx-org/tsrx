@@ -1,5 +1,18 @@
 # @tsrx/vite-plugin-react
 
+## 0.0.141
+
+### Patch Changes
+
+- Updated dependencies
+  [[`51bc3ce`](https://github.com/tsrx-org/tsrx/commit/51bc3ce324af43b5255de4ff6c3d82bc8a090096),
+  [`058bf9d`](https://github.com/tsrx-org/tsrx/commit/058bf9dc6c5913365a6d0a603fc71a0eaf7ad386),
+  [`096b87b`](https://github.com/tsrx-org/tsrx/commit/096b87b75c0e21dc337d0a67e8858d0866c5c69e),
+  [`e94905a`](https://github.com/tsrx-org/tsrx/commit/e94905ae395c2c535b2700a50d9bab61d1adf07a),
+  [`44e8461`](https://github.com/tsrx-org/tsrx/commit/44e84615324c1461f1d2b3c6b07a962770ed5e65)]:
+  - @tsrx/core@0.13.2
+  - @tsrx/react@0.5.20
+
 ## 0.0.140
 
 ### Patch Changes

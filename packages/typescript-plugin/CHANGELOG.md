@@ -1,5 +1,22 @@
 # @tsrx/typescript-plugin
 
+## 0.7.27
+
+### Patch Changes
+
+- [#1621](https://github.com/tsrx-org/tsrx/pull/1621)
+  [`78e2b26`](https://github.com/tsrx-org/tsrx/commit/78e2b26f60ab9cf6a550f1cf462ff7952ceb034f)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - Accept the prereleases
+  of TypeScript 7.1 and 7.2 as the `typescript` peer dependency: `typescript@next`
+  (now a 7.2 nightly), `typescript@rc` and `typescript@beta`. npm refused to
+  install them beside these packages (`ERESOLVE`), although they work.
+- Updated dependencies []:
+  - @tsrx/content-mapper@0.1.6
+  - @tsrx/preact@0.4.20
+  - @tsrx/react@0.5.20
+  - @tsrx/solid@0.4.20
+  - @tsrx/vue@0.7.3
+
 ## 0.7.26
 
 ### Patch Changes
