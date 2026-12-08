@@ -1,5 +1,57 @@
 # @tsrx/core
 
+## 0.13.2
+
+### Patch Changes
+
+- [#1620](https://github.com/tsrx-org/tsrx/pull/1620)
+  [`51bc3ce`](https://github.com/tsrx-org/tsrx/commit/51bc3ce324af43b5255de4ff6c3d82bc8a090096)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - In the editor and in
+  `tsrx-tsc`, `this` now has the enclosing method's type in an element or template
+  block of a generator that the compiler moves into a generator of its own because
+  it has a `yield`. It had no type there: `this` reported TS2683 ("'this'
+  implicitly has type 'any'"), and the `this` type reported TS2526.
+
+- [#1617](https://github.com/tsrx-org/tsrx/pull/1617)
+  [`058bf9d`](https://github.com/tsrx-org/tsrx/commit/058bf9dc6c5913365a6d0a603fc71a0eaf7ad386)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - In the editor and in
+  `tsrx-tsc`, the `class` of an element with scoped styles is now checked as in
+  any other element. Before, it was always a string there. So a component that
+  takes another `class` got a false error through a dynamic tag
+  (`<{Part} class={{ red: true }} />`), and a wrong `class` wasn't reported. Code
+  such as `className={on && 'red'}` can get a new error in an element with scoped
+  styles, as it already did in any other: write `on ? 'red' : undefined`.
+
+- [#1622](https://github.com/tsrx-org/tsrx/pull/1622)
+  [`096b87b`](https://github.com/tsrx-org/tsrx/commit/096b87b75c0e21dc337d0a67e8858d0866c5c69e)
+  Thanks [@trueadm](https://github.com/trueadm)! - `JsxPlatform.serverModule` also
+  accepts a list, so a platform can lower several file-local block kinds for types
+  in one file, such as `module server { … }` beside `module worker { … }`. Each
+  block's colliding imports hoist under names derived from the block name
+  (`__tsrx_<block>_import$<n>`), so two blocks never hoist the same name. The new
+  `JsxServerModule` type describes one entry.
+
+- [#1623](https://github.com/tsrx-org/tsrx/pull/1623)
+  [`e94905a`](https://github.com/tsrx-org/tsrx/commit/e94905ae395c2c535b2700a50d9bab61d1adf07a)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On TypeScript 7, the
+  editor now offers an import that needs a new import line (such as `useMemo` from
+  `react`) in a component with static output or a `<style>` block, and in a file
+  that starts with `'use client';`. It left the name out of the completion list. A
+  file without imports where the compiler adds one of its own, for `@for` for
+  example, still waits for microsoft/TypeScript#64119.
+
+  Static output after a `throw` or `return` is now reported as unreachable, as
+  other output already was.
+
+- [#1619](https://github.com/tsrx-org/tsrx/pull/1619)
+  [`44e8461`](https://github.com/tsrx-org/tsrx/commit/44e84615324c1461f1d2b3c6b07a962770ed5e65)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - In the editor and in
+  `tsrx-tsc`, a template element whose output isn't used no longer gets a
+  TypeScript syntax error beside its own error (TS2657 after another such element,
+  or TS1005 before an `else`). At module level, where such an element compiles
+  without an error, two in a row or one before an `else` no longer give output
+  that the next tool can't parse.
+
 ## 0.13.1
 
 ### Patch Changes

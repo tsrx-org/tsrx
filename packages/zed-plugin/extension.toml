@@ -1,14 +1,14 @@
 id = "tsrx"
 name = "TSRX"
 description = "TSRX language support with LSP and Tree-sitter syntax highlighting for Ripple, React, Preact, Solid, Vue, Octane, and additional compiler targets."
-version = "0.1.31"
+version = "0.1.32"
 schema_version = 1
 authors = ["Dominic Gannaway <trueadm@users.noreply.github.com>"]
 repository = "https://github.com/tsrx-org/tsrx"
 
 [grammars.tsrx]
 repository = "https://github.com/tsrx-org/tsrx"
-rev = "f2b1075649485da2a2eb74f580efbb96fc1aebe7"
+rev = "096b87b75c0e21dc337d0a67e8858d0866c5c69e"
 path = "grammars/tree-sitter"
 
 [language_servers.tsrx-language-server]

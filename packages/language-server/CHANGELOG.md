@@ -1,5 +1,25 @@
 # @tsrx/language-server
 
+## 0.7.27
+
+### Patch Changes
+
+- [#1621](https://github.com/tsrx-org/tsrx/pull/1621)
+  [`78e2b26`](https://github.com/tsrx-org/tsrx/commit/78e2b26f60ab9cf6a550f1cf462ff7952ceb034f)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - Accept the prereleases
+  of TypeScript 7.1 and 7.2 as the `typescript` peer dependency: `typescript@next`
+  (now a 7.2 nightly), `typescript@rc` and `typescript@beta`. npm refused to
+  install them beside these packages (`ERESOLVE`), although they work.
+- Updated dependencies
+  [[`51bc3ce`](https://github.com/tsrx-org/tsrx/commit/51bc3ce324af43b5255de4ff6c3d82bc8a090096),
+  [`058bf9d`](https://github.com/tsrx-org/tsrx/commit/058bf9dc6c5913365a6d0a603fc71a0eaf7ad386),
+  [`096b87b`](https://github.com/tsrx-org/tsrx/commit/096b87b75c0e21dc337d0a67e8858d0866c5c69e),
+  [`e94905a`](https://github.com/tsrx-org/tsrx/commit/e94905ae395c2c535b2700a50d9bab61d1adf07a),
+  [`78e2b26`](https://github.com/tsrx-org/tsrx/commit/78e2b26f60ab9cf6a550f1cf462ff7952ceb034f),
+  [`44e8461`](https://github.com/tsrx-org/tsrx/commit/44e84615324c1461f1d2b3c6b07a962770ed5e65)]:
+  - @tsrx/core@0.13.2
+  - @tsrx/typescript-plugin@0.7.27
+
 ## 0.7.26
 
 ### Patch Changes
