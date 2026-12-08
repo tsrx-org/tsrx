@@ -422,6 +422,28 @@ describe('server-module type-only lowering', () => {
 			expect(result.errors).toEqual([]);
 			expect(check_types(result.code)).toEqual({ errors: [], types: { versions: 'string[]' } });
 		});
+
+		it("leaves a block's import of another block's specifier unresolved, as the build does", () => {
+			// Only the page imports through a boundary. Inside a block, `'worker'`
+			// is an ordinary module name, which the build cannot resolve either.
+			const source =
+				'module server {\n' +
+				"\timport { sum as add } from 'worker';\n" +
+				'\texport const total = () => add([1, 2]);\n' +
+				'}\n' +
+				'module worker {\n' +
+				'\texport function sum(values: number[]) {\n' +
+				'\t\treturn values.length;\n' +
+				'\t}\n' +
+				'}\n' +
+				"import { total } from 'server';\n" +
+				'export const value = total();\n';
+			const result = compile_to_volar_mappings(source, { platform: TWO_BLOCK_PLATFORM });
+			expect(result.errors).toEqual([]);
+			expect(check_types(result.code).errors).toEqual([
+				expect.stringContaining("Cannot find module 'worker'"),
+			]);
+		});
 	});
 
 	describe('degenerate inputs pass through verbatim', () => {

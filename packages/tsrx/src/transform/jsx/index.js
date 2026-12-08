@@ -65,7 +65,7 @@ import {
 	capture_jsx_child as captureJsxChild,
 } from '../jsx-interleave.js';
 import { is_hoist_safe_jsx_node, is_static_literal } from '../jsx-hoist.js';
-import { lower_server_module_for_types } from './server-module.js';
+import { lower_server_modules_for_types } from './server-module.js';
 import { get_hashbang } from '../../comment-utils.js';
 import { get_source_tokens } from '../../parse/source-tokens.js';
 import {
@@ -639,9 +639,7 @@ export function createJsxTransform(platform) {
 		// The copy-on-write passes below hand back a new program object.
 		const source_ast = ast;
 		if (transform_context.typeOnly && platform.serverModule) {
-			for (const server_module of [platform.serverModule].flat()) {
-				ast = lower_server_module_for_types(ast, server_module);
-			}
+			ast = lower_server_modules_for_types(ast, [platform.serverModule].flat());
 		}
 
 		// Before style scopes stamp it, an authored `className` becomes `class`
