@@ -702,6 +702,23 @@ describe('type-only JSX analysis', () => {
 					[],
 				],
 				[
+					'a function that can have no type for this, with a directive',
+					`${HEAD}declare const run: (fn: (kind: number) => Output) => void;\nrun(function* (kind) {\n\treturn @switch (kind) { @case 1: {\n\t\tyield 1;\n\t\t// @ts-expect-error the caller sets it\n\t\tconst a = this.label;\n\t\t<p title={a} />\n\t} };\n});\n`,
+					[],
+				],
+				[
+					'a method with a this parameter',
+					`${HEAD}export class Field {\n\t*render(this: { label: number }, kind: number): Output {\n\t\treturn @switch (kind) { @case 1: { yield 1; <p title={text(this.label)} /> } };\n\t}\n}\n`,
+					['TS2345 __this.label'],
+				],
+				[
+					'the heritage of an interface, which has the enclosing this',
+					method(
+						'yield this.label; interface Box<T> { got: T } interface Own extends Box<this> { own: this } let own!: Own; <p title={number(own.got.label) + text(own.own.got.label)} />',
+					),
+					['TS2345 own.got.label'],
+				],
+				[
 					'a this type in a static method',
 					`${HEAD}export class Field {\n\tstatic *render(kind: number): Output {\n\t\treturn @switch (kind) { @case 1: { yield this.name; let a: this; <p /> } };\n\t}\n}\n`,
 					['TS2526 this'],

@@ -4543,7 +4543,7 @@ function to_generator_function(fn, make_async) {
  * does share the enclosing `this`, so the generator reads it from a parameter
  * of one:
  *
- *   yield* ((__this: typeof this) => (function* () { … __this.label … })())(null!)
+ *   yield* ((__this: typeof this) => (function* () { … __this.label … })())(this)
  *
  * The parameter needs the annotation: TypeScript calls an assertion method, or
  * one that returns `never`, as such only on a name that has one. A generated
@@ -4582,28 +4582,26 @@ function type_this_in_generated_generators(program, name) {
 }
 
 /**
- * What TypeScript knows about `this` in an authored function: a `value` can
- * have a type, and an `instance` has the `this` type too.
+ * What TypeScript knows about `this` in an authored function: the type of a
+ * `value`, and for an `instance` the `this` type too.
  * @typedef {'value' | 'instance'} EnclosingThis
  */
 
 /**
- * `null` is a function whose `this` has no type. TypeScript reports each `this`
- * there (TS2683), as it does in a generated generator.
+ * `null` is a function whose `this` can have no type. There, TypeScript reports
+ * each `this` (TS2683) in a generated generator as well, where a
+ * `@ts-expect-error` comment covers it. A function that is an argument, for
+ * example, gets one only from the type of the parameter.
  *
  * @param {AST.Function} fn
  * @param {AST.Node | undefined} parent
  * @returns {EnclosingThis | null}
  */
 function get_enclosing_this(fn, parent) {
-	if (parent?.type === 'MethodDefinition') return parent.static ? 'value' : 'instance';
 	const [first] = fn.params;
 	if (first?.type === 'Identifier' && first.name === 'this') return 'value';
-	// Another function expression can get the type of its `this` from where it is.
-	return fn.type === 'FunctionDeclaration' ||
-		(parent?.type === 'VariableDeclarator' && !parent.id.typeAnnotation)
-		? null
-		: 'value';
+	if (parent?.type === 'MethodDefinition') return parent.static ? 'value' : 'instance';
+	return parent?.type === 'Property' ? 'value' : null;
 }
 
 /**
@@ -4611,8 +4609,8 @@ function get_enclosing_this(fn, parent) {
  * the generator reads the enclosing `this` from, or `call` itself when it
  * doesn't read `this`.
  *
- * The parameter's annotation has the place of the first authored `this`:
- * TypeScript reports on it when the enclosing `this` has no type after all.
+ * The argument is `this`, because TypeScript 7 gives a function the `this` of
+ * its contextual type only if it has a `this` expression.
  *
  * @param {AST.CallExpression} call
  * @param {EnclosingThis} enclosing
@@ -4620,15 +4618,14 @@ function get_enclosing_this(fn, parent) {
  * @returns {AST.CallExpression}
  */
 function read_this_from_parameter(call, enclosing, name) {
-	/** @type {AST.Node[]} */
-	const replaced = [];
+	let reads_this = false;
 	/**
 	 * @param {AST.Node} node
 	 * @param {'Identifier' | 'JSXIdentifier'} type
 	 * @returns {any}
 	 */
 	const parameter = (node, type) => {
-		replaced.push(node);
+		reads_this = true;
 		return {
 			type,
 			name,
@@ -4684,7 +4681,7 @@ function read_this_from_parameter(call, enclosing, name) {
 			// These have a `this` of their own, or TypeScript allows none there.
 			FunctionDeclaration: visit_function,
 			FunctionExpression: visit_function,
-			TSInterfaceDeclaration: keep,
+			TSInterfaceBody: keep,
 			TSTypeLiteral: keep,
 			TSEnumDeclaration: keep,
 			TSDeclareFunction: keep,
@@ -4700,31 +4697,15 @@ function read_this_from_parameter(call, enclosing, name) {
 			}),
 		})
 	);
-	if (replaced.length === 0) return call;
+	if (!reads_this) return call;
 
-	const first = replaced.reduce((a, c) =>
-		/** @type {number} */ (c.start) < /** @type {number} */ (a.start) ? c : a,
-	);
 	const annotated = b.id(name);
-	const enclosing_this = b.id('this');
-	enclosing_this.metadata = { ...enclosing_this.metadata, verify_only: true };
 	annotated.typeAnnotation = /** @type {any} */ ({
 		type: 'TSTypeAnnotation',
-		typeAnnotation: {
-			type: 'TSTypeQuery',
-			exprName: has_location(first) ? b.set_location(enclosing_this, first) : enclosing_this,
-			metadata: { path: [] },
-		},
+		typeAnnotation: { type: 'TSTypeQuery', exprName: b.id('this'), metadata: { path: [] } },
 		metadata: { path: [] },
 	});
-	return b.call(
-		b.arrow([annotated], /** @type {AST.Expression} */ (generator)),
-		/** @type {any} */ ({
-			type: 'TSNonNullExpression',
-			expression: b.literal(null),
-			metadata: { path: [] },
-		}),
-	);
+	return b.call(b.arrow([annotated], /** @type {AST.Expression} */ (generator)), b.this);
 }
 
 /**
