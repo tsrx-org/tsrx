@@ -1,5 +1,13 @@
 # @tsrx/turbopack-plugin-react
 
+## 0.2.21
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @tsrx/core@0.13.3
+  - @tsrx/react@0.5.21
+
 ## 0.2.20
 
 ### Patch Changes

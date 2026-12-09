@@ -1,5 +1,13 @@
 # @tsrx/bun-plugin-vue
 
+## 0.1.28
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @tsrx/core@0.13.3
+  - @tsrx/vue@0.7.4
+
 ## 0.1.27
 
 ### Patch Changes

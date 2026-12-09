@@ -1,5 +1,22 @@
 # @tsrx/bun-plugin-hono
 
+## 0.1.37
+
+### Patch Changes
+
+- [#1616](https://github.com/tsrx-org/tsrx/pull/1616)
+  [`18e0d83`](https://github.com/tsrx-org/tsrx/commit/18e0d832ee67be288b953687d4c40374a73fbf9b)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - Support Hono 5. The
+  `hono` peer range is now `^4.13.7 || ^5.0.0`. With Hono 5, the attributes of a
+  dynamic tag (`<{tag} title={signal}>`) take a signal in the types, as a static
+  tag's do.
+- Updated dependencies
+  [[`18e0d83`](https://github.com/tsrx-org/tsrx/commit/18e0d832ee67be288b953687d4c40374a73fbf9b),
+  [`18e0d83`](https://github.com/tsrx-org/tsrx/commit/18e0d832ee67be288b953687d4c40374a73fbf9b),
+  [`18e0d83`](https://github.com/tsrx-org/tsrx/commit/18e0d832ee67be288b953687d4c40374a73fbf9b)]:
+  - @tsrx/hono@0.3.22
+  - @tsrx/core@0.13.3
+
 ## 0.1.36
 
 ### Patch Changes

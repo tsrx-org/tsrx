@@ -1,5 +1,13 @@
 # @tsrx/bun-plugin-preact
 
+## 0.0.132
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @tsrx/core@0.13.3
+  - @tsrx/preact@0.4.21
+
 ## 0.0.131
 
 ### Patch Changes

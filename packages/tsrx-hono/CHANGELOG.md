@@ -1,5 +1,32 @@
 # @tsrx/hono
 
+## 0.3.22
+
+### Patch Changes
+
+- [#1616](https://github.com/tsrx-org/tsrx/pull/1616)
+  [`18e0d83`](https://github.com/tsrx-org/tsrx/commit/18e0d832ee67be288b953687d4c40374a73fbf9b)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - Support Hono 5. The
+  `hono` peer range is now `^4.13.7 || ^5.0.0`. With Hono 5, the attributes of a
+  dynamic tag (`<{tag} title={signal}>`) take a signal in the types, as a static
+  tag's do.
+
+- [#1616](https://github.com/tsrx-org/tsrx/pull/1616)
+  [`18e0d83`](https://github.com/tsrx-org/tsrx/commit/18e0d832ee67be288b953687d4c40374a73fbf9b)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - On the server with Hono
+  5, a `class` promise that settles to JSX is now escaped in an element with
+  scoped styles, as Hono 5 does in any other element. Before, the JSX's markup was
+  printed into the attribute as it was, so a quote in it ended the attribute.
+
+- [#1616](https://github.com/tsrx-org/tsrx/pull/1616)
+  [`18e0d83`](https://github.com/tsrx-org/tsrx/commit/18e0d832ee67be288b953687d4c40374a73fbf9b)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - With Hono 5, a signal
+  from `hono/jsx/signal` now works as the `class` of an element with scoped
+  styles, also when a spread passes it. Before, the element got the class
+  `[object Object]` beside its scope class and didn't follow the signal.
+- Updated dependencies []:
+  - @tsrx/core@0.13.3
+
 ## 0.3.21
 
 ### Patch Changes

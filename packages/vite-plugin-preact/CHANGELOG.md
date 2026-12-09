@@ -1,5 +1,13 @@
 # @tsrx/vite-plugin-preact
 
+## 0.0.134
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @tsrx/core@0.13.3
+  - @tsrx/preact@0.4.21
+
 ## 0.0.133
 
 ### Patch Changes

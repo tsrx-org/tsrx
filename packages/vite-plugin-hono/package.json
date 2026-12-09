@@ -3,7 +3,7 @@
   "description": "Vite plugin for the TSRX Hono JSX targets",
   "license": "MIT",
   "author": "Dominic Gannaway",
-  "version": "0.1.36",
+  "version": "0.1.37",
   "type": "module",
   "publishConfig": {
     "access": "public"

@@ -1,5 +1,13 @@
 # @tsrx/react
 
+## 0.5.21
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @tsrx/core@0.13.3
+  - @tsrx/react-runtime@0.2.1
+
 ## 0.5.20
 
 ### Patch Changes
