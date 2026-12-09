@@ -14,6 +14,7 @@
 /**
  * @typedef {object} TsrxTransformOptions
  * @property {'web' | 'ios' | 'android'} [platform] Platform selected for `import.meta.env.platform` flags.
+ * @property {boolean} [strict] Enable strict template canonicality checks (`tsrx.strict`).
  */
 
 /**
@@ -64,6 +65,7 @@ export function transform_tsrx(compiler, file_name, content, options = {}) {
 		transpiled = compiler.compile_to_volar_mappings(content, file_name, {
 			loose: true,
 			platform: options.platform,
+			...(options.strict !== undefined ? { strict: options.strict } : {}),
 		});
 	} catch (e) {
 		const error = /** @type {CompileError} */ (e);

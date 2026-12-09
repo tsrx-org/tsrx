@@ -53,7 +53,11 @@ export function createCompiler(transform, settings = {}) {
 		const analysis = analyzeTsrx(
 			ast,
 			filename,
-			collect ? { collect: true, loose: !!options?.loose, errors, comments } : undefined,
+			collect
+				? { collect: true, loose: !!options?.loose, strict: !!options?.strict, errors, comments }
+				: options?.strict
+					? { strict: true }
+					: undefined,
 		);
 		settings.validate?.(ast, filename, {
 			source,
@@ -94,6 +98,7 @@ export function createCompiler(transform, settings = {}) {
 		const analysis = analyzeTsrx(ast, filename, {
 			collect: true,
 			loose: !!options?.loose,
+			strict: !!options?.strict,
 			typeOnly: true,
 			errors,
 			comments,

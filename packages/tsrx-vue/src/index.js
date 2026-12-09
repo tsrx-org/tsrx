@@ -55,7 +55,11 @@ export function compile(source, filename, options) {
 	const analysis = analyzeTsrx(
 		ast,
 		filename,
-		collect ? { collect: true, loose: !!options?.loose, errors, comments } : undefined,
+		collect
+			? { collect: true, loose: !!options?.loose, strict: !!options?.strict, errors, comments }
+			: options?.strict
+				? { strict: true }
+				: undefined,
 	);
 	const { ast: _ast, ...result } = transform(
 		ast,
@@ -93,6 +97,7 @@ export function compile_to_volar_mappings(source, filename, options) {
 	analyzeTsrx(ast, filename, {
 		collect: true,
 		loose: !!options?.loose,
+		strict: !!options?.strict,
 		typeOnly: true,
 		errors,
 		comments,

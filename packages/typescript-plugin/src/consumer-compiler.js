@@ -17,6 +17,14 @@
  */
 
 /**
+ * @typedef {
+ * 	| {state: 'absent'}
+ * 	| {state: 'declared', value: boolean}
+ * 	| ({state: 'invalid', target: 'tsrx' | 'strict'} & InvalidConfigValueDetails)
+ * } StrictDeclaration
+ */
+
+/**
  * @typedef {object} CompilerResolutionOptions
  * @property {typeof import('typescript')} [ts] Accepted for the classic callers; config resolution no longer uses it.
  * @property {string} [configFileName]
@@ -150,6 +158,32 @@ function get_platform_declaration(config) {
 		return { state: 'declared', value: platform };
 	}
 	return { state: 'invalid', target: 'platform', ...describe_config_value(platform) };
+}
+
+/**
+ * @param {unknown} config
+ * @returns {StrictDeclaration}
+ */
+function get_strict_declaration(config) {
+	const tsrx_result = get_own_config_value(config, ['tsrx']);
+	if (tsrx_result.state === 'absent') {
+		return { state: 'absent' };
+	}
+
+	const tsrx_value = tsrx_result.value;
+	if (tsrx_value === null || typeof tsrx_value !== 'object' || Array.isArray(tsrx_value)) {
+		return { state: 'invalid', target: 'tsrx', ...describe_config_value(tsrx_value) };
+	}
+	const strict_result = get_own_config_value(tsrx_value, ['strict']);
+	if (strict_result.state === 'absent') {
+		return { state: 'absent' };
+	}
+
+	const strict = strict_result.value;
+	if (typeof strict === 'boolean') {
+		return { state: 'declared', value: strict };
+	}
+	return { state: 'invalid', target: 'strict', ...describe_config_value(strict) };
 }
 
 /**
@@ -478,6 +512,69 @@ export function resolve_consumer_platform_for_file(normalized_file_name, options
 		const message = `Unable to resolve tsconfig extends entry ${JSON.stringify(failure.extends_value)} in ${failure.config_path} while resolving TSRX platform${detail}`;
 		logError(message);
 		throw new Error(message);
+	}
+
+	return declaration.state === 'declared' ? declaration.value : undefined;
+}
+
+/**
+ * Resolve `tsrx.strict` selected by the active TypeScript project.
+ *
+ * @param {string} normalized_file_name
+ * @param {CompilerResolutionOptions} [options]
+ * @returns {boolean | undefined}
+ */
+export function resolve_consumer_strict_for_file(normalized_file_name, options = {}) {
+	const config_host = options.configHost ?? NODE_CONFIG_HOST;
+	const host_cache = get_config_host_cache(config_host);
+	const root_config_path =
+		options.configFileName ??
+		get_nearest_root_tsconfig(path.dirname(normalized_file_name), config_host, host_cache);
+	if (root_config_path === null) {
+		return undefined;
+	}
+
+	const resolved_layers = get_tsconfig_layers(config_host, root_config_path, host_cache);
+	for (const dependency of resolved_layers.dependencies) {
+		options.dependencies?.add(dependency);
+	}
+
+	const unreadable_layer = resolved_layers.layers.find((layer) => layer.raw_source === undefined);
+	if (unreadable_layer) {
+		const message = `Unable to read tsconfig layer while resolving TSRX strict setting: ${unreadable_layer.path}`;
+		logError(message);
+		throw new Error(message);
+	}
+
+	const malformed_layers = resolved_layers.layers.filter(
+		(layer) => layer.parse_diagnostics.length > 0,
+	);
+	if (malformed_layers.length > 0) {
+		const has_tsrx_intent = resolved_layers.layers.some((layer) => {
+			if (get_own_config_value(layer.config, ['tsrx']).state === 'found') return true;
+			return (
+				layer.parse_diagnostics.length > 0 &&
+				layer.raw_source !== undefined &&
+				tsrx_key_pattern.test(layer.raw_source)
+			);
+		});
+		if (!has_tsrx_intent) return undefined;
+
+		const layer = malformed_layers[0];
+		const detail = layer.parse_diagnostics[0].message;
+		const message = `Unable to parse tsconfig layer while resolving TSRX strict setting: ${layer.path}: ${detail}`;
+		logError(message);
+		throw new Error(message);
+	}
+
+	const declaration = resolve_inherited_config_value(resolved_layers.layers, (layer) =>
+		get_strict_declaration(layer.config),
+	);
+	if (declaration.state === 'invalid') {
+		const expected = declaration.target === 'strict' ? ' Expected a boolean.' : '';
+		const message = `Invalid TSRX ${declaration.target} declaration: ${declaration.actual_type} ${declaration.actual_value} in ${declaration.config_path}.${expected}`;
+		logError(message);
+		throw new TypeError(message);
 	}
 
 	return declaration.state === 'declared' ? declaration.value : undefined;
