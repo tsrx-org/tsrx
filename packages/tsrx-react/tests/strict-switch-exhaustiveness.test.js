@@ -173,6 +173,58 @@ export function View() @{
 		expect(diagnostics[0].message).toContain(`'"b"'`);
 	});
 
+	it('preserves discriminated-union narrowing for parenthesized and non-null discriminants', () => {
+		const wrapped = `type Result = { kind: 'ok'; value: string } | { kind: 'err'; message: string };
+export function View({ result, maybe }: { result: Result; maybe: Result | null }) @{
+	<>
+		@switch ((result.kind)) {
+			@case 'ok': {
+				<p>{result.value}</p>
+			}
+			@case 'err': {
+				<p>{result.message}</p>
+			}
+		}
+		@switch (maybe!.kind) {
+			@case 'ok': {
+				<p>{maybe!.value}</p>
+			}
+			@case 'err': {
+				<p>{maybe!.message}</p>
+			}
+		}
+	</>
+}`;
+		expect(typecheck_tsrx(wrapped, { strict: true }).diagnostics).toEqual([]);
+	});
+
+	it('skips exhaustiveness checking when a @case test is dynamic', () => {
+		const source = `type Mode = 'a' | 'b';
+export function View({ mode, target }: { mode: Mode; target: Mode }) @{
+	@switch (mode) {
+		@case target: {
+			<p>Matched</p>
+		}
+	}
+}`;
+		expect(typecheck_tsrx(source, { strict: true }).diagnostics).toEqual([]);
+	});
+
+	it('checks finite template-literal unions exhaustively', () => {
+		const missing = `type Key = \`id-\${'a' | 'b'}\`;
+export function View({ keyName }: { keyName: Key }) @{
+	@switch (keyName) {
+		@case 'id-a': {
+			<p>A</p>
+		}
+	}
+}`;
+		const { diagnostics } = typecheck_tsrx(missing, { strict: true });
+		expect(diagnostics).toHaveLength(1);
+		expect(diagnostics[0].code).toBe(2322);
+		expect(diagnostics[0].message).toContain(`'"id-b"'`);
+	});
+
 	it.each([
 		['string', 'string', `'a'`],
 		['number', 'number', '1'],
@@ -180,6 +232,18 @@ export function View() @{
 		['any', 'any', `'a'`],
 		['unknown', 'unknown', `'a'`],
 		['symbol', 'symbol', 'Symbol.iterator'],
+		['infinite template literal', '`id-${string}`', `'id-1'`],
+		['mixed literal and infinite template literal', `'a' | \`id-\${string}\``, `'a'`],
+		[
+			'branded string',
+			"string & { readonly __brand: 'id' }",
+			`'a' as string & { readonly __brand: 'id' }`,
+		],
+		[
+			'branded number',
+			"number & { readonly __brand: 'n' }",
+			`1 as number & { readonly __brand: 'n' }`,
+		],
 	])('stays silent for open discriminant type %s without @default', (_label, type, case_expr) => {
 		const source = `export function View({ value }: { value: ${type} }) @{
 	@switch (value) {

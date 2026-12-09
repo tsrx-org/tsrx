@@ -668,58 +668,47 @@ export function validate_strict_form_button(element, path, filename, errors, com
 }
 
 /**
- * Whether `node` contains template render output outside nested functions and
- * classes.
+ * Whether `node` produces direct template render output in statement position
+ * (ignoring JSX in value positions such as variable initializers or call
+ * arguments, and requiring nested template control-flow blocks to actually
+ * render output in at least one branch).
  * @param {AST.Node | null | undefined} node
- * @param {Set<AST.Node>} [visited]
  * @returns {boolean}
  */
-function contains_template_output(node, visited = new Set()) {
-	if (!node || typeof node !== 'object' || visited.has(node)) return false;
-	visited.add(node);
+function contains_template_output(node) {
+	if (!node || typeof node !== 'object') return false;
 
-	if (visited.size > 1 && STRICT_NESTED_BOUNDARY_TYPES.has(node.type)) {
-		return false;
-	}
-
-	if (node.type === 'JSXCodeBlock') {
-		return !!node.render && contains_template_output(node.render, visited);
-	}
-
-	if (is_tsrx_render_output_node(node)) {
-		return true;
-	}
-
-	for (const key of Object.keys(node)) {
-		if (
-			key === 'parent' ||
-			key === 'loc' ||
-			key === 'range' ||
-			key === 'metadata' ||
-			key === 'comments' ||
-			key === 'leadingComments' ||
-			key === 'trailingComments' ||
-			key === 'innerComments'
-		) {
-			continue;
-		}
-		const value = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (node))[key];
-		if (!value || typeof value !== 'object') continue;
-		if (Array.isArray(value)) {
-			for (const item of value) {
-				if (item && typeof item === 'object' && contains_template_output(item, visited)) {
-					return true;
-				}
-			}
-		} else if (
-			'type' in value &&
-			contains_template_output(/** @type {AST.Node} */ (value), visited)
-		) {
+	switch (node.type) {
+		case 'JSXElement':
+		case 'JSXFragment':
 			return true;
+		case 'JSXCodeBlock':
+			return !!node.render && contains_template_output(node.render);
+		case 'BlockStatement':
+			return node.body.some(contains_template_output);
+		case 'SwitchCase':
+			return node.consequent.some(contains_template_output);
+		case 'ExpressionStatement': {
+			const expr = unwrap_parens(node.expression);
+			return !!expr && expr.type !== 'JSXStyleElement' && contains_template_output(expr);
+		}
+		case 'LabeledStatement':
+			return contains_template_output(node.body);
+		case 'ForOfStatement':
+			return contains_template_output(node.body);
+		case 'SwitchStatement':
+			return node.cases.some(contains_template_output);
+		case 'TryStatement':
+			return (
+				contains_template_output(node.block) ||
+				contains_template_output(node.handler?.body) ||
+				contains_template_output(node.finalizer)
+			);
+		default: {
+			const branches = get_control_flow_branches(node);
+			return !!branches && branches.some(contains_template_output);
 		}
 	}
-
-	return false;
 }
 
 /**

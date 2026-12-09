@@ -199,16 +199,26 @@ describe('TSRX strict mode template canonicality', () => {
 			expect(strict_errors.map((e) => e.code)).toEqual([DIAGNOSTIC_CODES.STRICT_FOR_EMPTY_OUTPUT]);
 		});
 
-		it('does not count JSX inside a nested function as @for template output', () => {
-			const source = `function App({ items }) @{
-				<ul>
-					@for (const item of items) {
-						const render = () => <li>{item}</li>;
-					}
-				</ul>
-			}`;
-			const strict_errors = analyze(source, { strict: true });
-			expect(strict_errors.map((e) => e.code)).toEqual([DIAGNOSTIC_CODES.STRICT_FOR_EMPTY_OUTPUT]);
+		it('does not count JSX inside a nested function, value-position JSX, or empty directives as @for output', () => {
+			for (const body of [
+				'const render = () => <li>{item}</li>;',
+				'const el = <li>{item}</li>;',
+				'collect(<li>{item}</li>);',
+				'@if (item) { const x = item; }',
+				'@switch (item) { @case "a": { const x = item; } }',
+			]) {
+				const source = `function App({ items, collect }) @{
+					<ul>
+						@for (const item of items) {
+							${body}
+						}
+					</ul>
+				}`;
+				const strict_errors = analyze(source, { strict: true });
+				expect(strict_errors.map((e) => e.code)).toEqual([
+					DIAGNOSTIC_CODES.STRICT_FOR_EMPTY_OUTPUT,
+				]);
+			}
 		});
 
 		it('allows @for with direct or directive template output (keyed or unkeyed)', () => {
