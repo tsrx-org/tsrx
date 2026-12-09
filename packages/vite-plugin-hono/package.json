@@ -31,7 +31,8 @@
   },
   "devDependencies": {
     "@tsrx/content-mapper": "workspace:*",
-    "hono": "^4.13.7",
+    "hono": "^5.0.0",
+    "hono-4": "npm:hono@4.13.7",
     "typescript": "catalog:native",
     "vite": "catalog:default"
   },

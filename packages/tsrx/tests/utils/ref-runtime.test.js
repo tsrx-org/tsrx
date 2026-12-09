@@ -2342,6 +2342,18 @@ describe('join_scope_class', () => {
 		expect(joined.isEscaped).toBe(true);
 		expect(joined.callbacks).toBe(callbacks);
 
+		// What JSX rendered, as Hono 5 marks it: Hono escapes the whole class.
+		const mark = Symbol('RENDERED_JSX');
+		const rendered = Object.assign(new String('<i title="a">b</i>'), {
+			isEscaped: true,
+			[mark]: true,
+		});
+		const joined_rendered = /** @type {any} */ (
+			await join_scope_class(Promise.resolve(rendered), 'a&b', 'text-both')
+		);
+		expect(String(joined_rendered)).toBe('<i title="a">b</i> a&b');
+		expect(joined_rendered[mark]).toBe(true);
+
 		expect(join_scope_class(Promise.resolve('css-2'), 'tsrx-a', 'text-both')).toBeInstanceOf(
 			Promise,
 		);
@@ -2351,6 +2363,45 @@ describe('join_scope_class', () => {
 		expect(await join_scope_class(Promise.resolve(undefined), 'tsrx-a', 'text-both')).toBe(
 			'tsrx-a',
 		);
+	});
+
+	it('joins a Hono 5 signal as a signal that follows it', () => {
+		/** @type {Set<(value: unknown) => void>} */
+		const listeners = new Set();
+		let current = /** @type {unknown} */ ('a');
+		const signal = {
+			[Symbol.for('hono.signal')]: true,
+			get value() {
+				return current;
+			},
+			peek: () => current,
+			/** @param {(value: unknown) => void} fn */
+			subscribe(fn) {
+				listeners.add(fn);
+				fn(current);
+				return () => listeners.delete(fn);
+			},
+		};
+		const joined = /** @type {any} */ (join_scope_class(signal, 'tsrx-a'));
+		expect(joined[Symbol.for('hono.signal')]).toBe(true);
+		expect(joined.value).toBe('a tsrx-a');
+
+		/** @type {unknown[]} */
+		const seen = [];
+		const stop = joined.subscribe((/** @type {unknown} */ value) => seen.push(value));
+		for (const value of ['b', null, true]) {
+			current = value;
+			for (const listener of listeners) listener(value);
+		}
+		expect(seen).toEqual(['a tsrx-a', 'b tsrx-a', 'tsrx-a', 'tsrx-a']);
+		expect(joined.peek()).toBe('tsrx-a');
+		stop();
+		expect(listeners.size).toBe(0);
+
+		const server = /** @type {any} */ (join_scope_class(signal, 'tsrx-a', 'text-both'));
+		expect(server.value).toBe('true tsrx-a');
+		expect(join_scope_class(signal, 'tsrx-a')).toBe(joined);
+		expect(join_scope_class(signal, 'tsrx-b')).not.toBe(joined);
 	});
 
 	it('joins any other thenable class as text, through its own toString', () => {

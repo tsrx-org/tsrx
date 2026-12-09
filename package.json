@@ -46,7 +46,7 @@
     "@tsrx/vue": "workspace:*",
     "@types/node": "catalog:default",
     "eslint": "catalog:default",
-    "hono": "^4.13.7",
+    "hono": "^5.0.0",
     "jsdom": "catalog:default",
     "linkedom": "catalog:default",
     "prettier": "catalog:default",

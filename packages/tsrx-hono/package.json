@@ -54,7 +54,7 @@
     "@tsrx/core": "workspace:*"
   },
   "peerDependencies": {
-    "hono": "^4.13.7"
+    "hono": "^4.13.7 || ^5.0.0"
   },
   "devDependencies": {
     "@types/estree": "catalog:default",

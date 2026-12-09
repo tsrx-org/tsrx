@@ -902,6 +902,7 @@ export function merge_spread_class(props, scope_class, key, alias, kind = 'text'
  *   left out.
  *
  * On Hono's server, a promise class (its `css` helper's) joins once it settles.
+ * A Hono 5 signal joins as a signal that follows it.
  *
  * @param {unknown} value the authored class
  * @param {unknown} scope_class the element's scope hashes and applied classes
@@ -956,7 +957,67 @@ function join_class(value, scope_class, kind) {
 	if (kind === 'text-both' && value instanceof Promise) {
 		return value.then((settled) => join_settled_class(settled, scope_class, kind));
 	}
+	if (typeof value === 'object' && HONO_SIGNAL in value) {
+		return join_signal_class(/** @type {any} */ (value), scope_class, kind);
+	}
 	return `${value} ${scope_class}`;
+}
+
+/**
+ * The key of a Hono 5 signal (`hono/jsx/signal`). Hono 4 has no signals, so
+ * the runtime can't import it.
+ */
+const HONO_SIGNAL = /* @__PURE__ */ Symbol.for('hono.signal');
+
+/**
+ * @typedef {{
+ *   value: unknown,
+ *   peek(): unknown,
+ *   subscribe(fn: (value: unknown) => void): () => void,
+ * }} HonoSignal
+ */
+
+/**
+ * The joined signals, by the signal they follow and then by what they join.
+ *
+ * @type {WeakMap<HonoSignal, Map<string, HonoSignal>>}
+ */
+const joined_signals = /* @__PURE__ */ new WeakMap();
+
+/**
+ * Join a signal class as a signal that follows it. Hono then updates the
+ * attribute alone when the signal changes, as it does for the signal itself.
+ * The same signal and scope classes give the same joined signal, so that Hono
+ * doesn't follow it anew each time the component renders.
+ *
+ * @param {HonoSignal} signal
+ * @param {unknown} scope_class
+ * @param {ClassValueKind} kind
+ * @returns {HonoSignal}
+ */
+function join_signal_class(signal, scope_class, kind) {
+	let joined_by_scope = joined_signals.get(signal);
+	if (!joined_by_scope) joined_signals.set(signal, (joined_by_scope = new Map()));
+	const key = `${kind} ${scope_class}`;
+	let joined = joined_by_scope.get(key);
+	if (!joined) {
+		/** @param {unknown} value */
+		const join = (value) => join_class(value, scope_class, kind);
+		joined = /** @type {HonoSignal} */ ({
+			[HONO_SIGNAL]: true,
+			get value() {
+				return join(signal.value);
+			},
+			// A dynamic tag can pass it to a component, which may write it.
+			set value(value) {
+				signal.value = value;
+			},
+			peek: () => join(signal.peek()),
+			subscribe: (fn) => signal.subscribe((value) => fn(join(value))),
+		});
+		joined_by_scope.set(key, joined);
+	}
+	return joined;
 }
 
 /** @type {Record<string, string>} */
@@ -966,7 +1027,10 @@ const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'
  * Join the value a thenable class settles to. Hono's server `css` settles to
  * an escaped `String` whose `callbacks` add its rule to `<Style />`; the
  * joined class stays escaped and keeps those callbacks, so Hono still prints
- * it as written and adds the rule.
+ * it as written and adds the rule. What JSX rendered is escaped as HTML, not as
+ * an attribute: Hono 5 marks it with a symbol and escapes it there, so the
+ * joined class keeps that too, and its scope class isn't escaped here as well.
+ * Hono escapes a JSX node there too.
  *
  * @param {unknown} settled
  * @param {unknown} scope_class
@@ -975,15 +1039,22 @@ const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'
  */
 function join_settled_class(settled, scope_class, kind) {
 	const escaped = /** @type {{ isEscaped?: unknown, callbacks?: unknown } | null} */ (settled);
-	if (typeof settled !== 'object' || escaped === null || !escaped.isEscaped) {
+	if (!(settled instanceof String) || !escaped?.isEscaped) {
 		return join_class(settled, scope_class, kind);
 	}
-	const scope = String(scope_class).replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]);
+	const marks = Object.getOwnPropertySymbols(settled);
+	// `css` has symbols of its own, without a description.
+	const scope = marks.some((mark) => mark.description === 'RENDERED_JSX')
+		? String(scope_class)
+		: String(scope_class).replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]);
 	const text = String(settled);
 	const joined = /** @type {String & { isEscaped?: boolean, callbacks?: unknown }} */ (
 		new String(text ? `${text} ${scope}` : scope)
 	);
 	joined.isEscaped = true;
 	joined.callbacks = escaped.callbacks;
+	for (const mark of marks) {
+		/** @type {any} */ (joined)[mark] = /** @type {any} */ (settled)[mark];
+	}
 	return joined;
 }

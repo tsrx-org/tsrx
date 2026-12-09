@@ -43,7 +43,7 @@
     "@types/node": "catalog:default",
     "@types/react": "catalog:default",
     "@types/react-dom": "catalog:default",
-    "hono": "^4.13.7",
+    "hono": "^5.0.0",
     "preact": "catalog:default",
     "react": "catalog:default",
     "react-dom": "catalog:default",
