@@ -1,5 +1,13 @@
 # @tsrx/bun-plugin-solid
 
+## 0.0.103
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @tsrx/core@0.13.3
+  - @tsrx/solid@0.4.21
+
 ## 0.0.102
 
 ### Patch Changes

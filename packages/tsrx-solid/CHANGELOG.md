@@ -1,5 +1,13 @@
 # @tsrx/solid
 
+## 0.4.21
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @tsrx/core@0.13.3
+  - @tsrx/solid-runtime@0.1.14
+
 ## 0.4.20
 
 ### Patch Changes

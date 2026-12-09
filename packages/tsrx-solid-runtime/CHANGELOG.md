@@ -1,5 +1,14 @@
 # @tsrx/solid-runtime
 
+## 0.1.14
+
+### Patch Changes
+
+- Updated dependencies
+  [[`18e0d83`](https://github.com/tsrx-org/tsrx/commit/18e0d832ee67be288b953687d4c40374a73fbf9b),
+  [`18e0d83`](https://github.com/tsrx-org/tsrx/commit/18e0d832ee67be288b953687d4c40374a73fbf9b)]:
+  - @tsrx/runtime@0.2.6
+
 ## 0.1.13
 
 ### Patch Changes

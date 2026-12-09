@@ -1,5 +1,13 @@
 # @tsrx/preact
 
+## 0.4.21
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @tsrx/core@0.13.3
+  - @tsrx/preact-runtime@0.2.1
+
 ## 0.4.20
 
 ### Patch Changes

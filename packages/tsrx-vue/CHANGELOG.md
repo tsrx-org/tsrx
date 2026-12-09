@@ -1,5 +1,13 @@
 # @tsrx/vue
 
+## 0.7.4
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @tsrx/core@0.13.3
+  - @tsrx/vue-runtime@0.3.7
+
 ## 0.7.3
 
 ### Patch Changes

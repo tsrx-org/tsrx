@@ -1,5 +1,13 @@
 # @tsrx/bun-plugin-react
 
+## 0.1.132
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @tsrx/core@0.13.3
+  - @tsrx/react@0.5.21
+
 ## 0.1.131
 
 ### Patch Changes

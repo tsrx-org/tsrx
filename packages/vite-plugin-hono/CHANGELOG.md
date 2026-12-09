@@ -1,5 +1,16 @@
 # @tsrx/vite-plugin-hono
 
+## 0.1.37
+
+### Patch Changes
+
+- Updated dependencies
+  [[`18e0d83`](https://github.com/tsrx-org/tsrx/commit/18e0d832ee67be288b953687d4c40374a73fbf9b),
+  [`18e0d83`](https://github.com/tsrx-org/tsrx/commit/18e0d832ee67be288b953687d4c40374a73fbf9b),
+  [`18e0d83`](https://github.com/tsrx-org/tsrx/commit/18e0d832ee67be288b953687d4c40374a73fbf9b)]:
+  - @tsrx/hono@0.3.22
+  - @tsrx/core@0.13.3
+
 ## 0.1.36
 
 ### Patch Changes

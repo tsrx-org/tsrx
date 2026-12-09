@@ -1,5 +1,13 @@
 # @tsrx/rspack-plugin-react
 
+## 0.0.135
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @tsrx/core@0.13.3
+  - @tsrx/react@0.5.21
+
 ## 0.0.134
 
 ### Patch Changes

@@ -3,7 +3,7 @@
   "description": "Vite plugin for @tsrx/react (.tsrx modules)",
   "license": "MIT",
   "author": "Dominic Gannaway",
-  "version": "0.0.141",
+  "version": "0.0.142",
   "type": "module",
   "publishConfig": {
     "access": "public"
