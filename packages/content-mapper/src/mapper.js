@@ -7,7 +7,10 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { NODE_CONFIG_HOST } from '@tsrx/typescript-plugin/src/config-host.js';
-import { resolve_consumer_platform_for_file } from '@tsrx/typescript-plugin/src/consumer-compiler.js';
+import {
+	resolve_consumer_platform_for_file,
+	resolve_consumer_strict_for_file,
+} from '@tsrx/typescript-plugin/src/consumer-compiler.js';
 import { resolve_package_entry } from '@tsrx/typescript-plugin/src/package-resolution.js';
 import {
 	get_compiler_entry_for_file,
@@ -32,6 +35,7 @@ const bare_package_specifier_pattern =
  * @typedef {object} MapperOptions
  * @property {string} [compiler] Bare package specifier of the TSRX compiler. Takes precedence over `tsrx.compiler` in the tsconfig chain.
  * @property {'web' | 'ios' | 'android'} [platform] Platform for `import.meta.env.platform` flags. Takes precedence over `tsrx.platform`.
+ * @property {boolean} [strict] Enable strict template canonicality checks. Takes precedence over `tsrx.strict`.
  * @property {boolean} [languageFeatures] `false` clears every editor feature bit while keeping spans for diagnostics (CLI-only projects).
  * @property {boolean} [verificationMappings] `true` adds `verificationMappings` to each transform result: the transform's own diagnostics mappings, in Volar's shape and order, for command-line checkers. Off by default; TypeScript ignores the field.
  */
@@ -152,6 +156,8 @@ export function create_tsrx_content_mapper(context = {}) {
 
 		/** @type {'web' | 'ios' | 'android' | undefined} */
 		let platform;
+		/** @type {boolean | undefined} */
+		let strict;
 		try {
 			platform =
 				state.options.platform ??
@@ -160,6 +166,13 @@ export function create_tsrx_content_mapper(context = {}) {
 					configHost: host,
 					dependencies: state.dependencies,
 					requirePlatformResolution: source_uses_platform_flag(content),
+				});
+			strict =
+				state.options.strict ??
+				resolve_consumer_strict_for_file(file_name, {
+					configFileName: state.configFileName,
+					configHost: host,
+					dependencies: state.dependencies,
 				});
 		} catch (error) {
 			return failure(state, file_name, content, {
@@ -170,7 +183,7 @@ export function create_tsrx_content_mapper(context = {}) {
 			});
 		}
 
-		const result = transform_tsrx(compiler, file_name, content, { platform });
+		const result = transform_tsrx(compiler, file_name, content, { platform, strict });
 		if (result.fatalError) {
 			// The file has no generated code for TypeScript to check, so the error
 			// goes to TypeScript whatever its code.
@@ -391,6 +404,7 @@ export function validate_options(raw) {
 					});
 				}
 				break;
+			case 'strict':
 			case 'languageFeatures':
 			case 'verificationMappings':
 				if (typeof value === 'boolean') {

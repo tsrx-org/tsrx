@@ -615,6 +615,7 @@ export function createJsxTransform(platform) {
 			errors: collect ? options?.errors : undefined,
 			comments: options?.comments,
 			typeOnly: !!options?.typeOnly,
+			strict: !!options?.strict,
 			uses_server_directive: has_use_server_directive(ast),
 			// Opt-in navigation origins (see stamp_directive_origin). OFF by
 			// default, and the editor pipeline never asks for it: with the flag
@@ -7874,22 +7875,232 @@ function keyed_fragment(children, loop_key) {
 }
 
 /**
+ * Whether TypeScript narrows `node` across `switch (node)` cases without
+ * needing a temporary binding.
+ * @param {AST.Node | null | undefined} node
+ * @returns {boolean}
+ */
+function is_narrowable_switch_discriminant(node) {
+	if (!node) return false;
+	if (node.type === 'Identifier' || node.type === 'ThisExpression') return true;
+	if (node.type === 'MemberExpression' && !node.computed && !node.optional) {
+		return is_narrowable_switch_discriminant(node.object);
+	}
+	return false;
+}
+
+/**
+ * Convert a narrowable member-access discriminant (`a.b.c`) into a location-free
+ * bracket-access clone (`a["b"]["c"]`) for the synthetic `default:` check.
+ * In TypeScript, indexing `never["k"]` evaluates to `never` without TS2339
+ * (unlike `never.k`) while preserving control-flow narrowing on both
+ * discriminated unions and plain object properties.
+ * @param {AST.Expression} node
+ * @returns {AST.Expression}
+ */
+function clone_switch_discriminant_for_exhaustiveness(node) {
+	if (node.type === 'MemberExpression' && !node.computed && !node.optional) {
+		const property_name = node.property.type === 'Identifier' ? node.property.name : null;
+		if (property_name !== null) {
+			return b.member(
+				clone_switch_discriminant_for_exhaustiveness(/** @type {AST.Expression} */ (node.object)),
+				b.literal(property_name),
+				true,
+			);
+		}
+	}
+	const clone = clone_ast_node(node);
+	/** @param {any} current */
+	const clear = (current) => {
+		if (!current || typeof current !== 'object') return;
+		if (Array.isArray(current)) {
+			for (const item of current) clear(item);
+			return;
+		}
+		delete current.start;
+		delete current.end;
+		delete current.loc;
+		delete current.range;
+		for (const key of Object.keys(current)) {
+			if (key === 'metadata' || key === 'parent') continue;
+			clear(current[key]);
+		}
+	};
+	clear(clone);
+	return clone;
+}
+
+/**
+ * Build a conditional type that resolves to `never` only when `typeof <id>` is
+ * a non-empty finite literal/boolean/enum/nullish union, and to `unknown` for
+ * open primitives (`string`, `number`, `bigint`), `any`, `unknown`, `symbol`,
+ * or non-primitive objects where rendering nothing on no match is legal.
+ * @param {string} value_name
+ * @returns {AST.TypeNode}
+ */
+function create_finite_union_never_type(value_name) {
+	/** @returns {AST.TypeNode} */
+	const typeof_value = () =>
+		/** @type {AST.TypeNode} */ ({
+			type: 'TSTypeQuery',
+			exprName: b.id(value_name),
+			typeArguments: undefined,
+			metadata: { path: [] },
+		});
+	/** @param {AST.TypeNode} element @returns {AST.TypeNode} */
+	const tuple = (element) =>
+		/** @type {AST.TypeNode} */ ({
+			type: 'TSTupleType',
+			elementTypes: [element],
+			metadata: { path: [] },
+		});
+	/**
+	 * @param {AST.TypeNode} checkType
+	 * @param {AST.TypeNode} extendsType
+	 * @param {AST.TypeNode} trueType
+	 * @param {AST.TypeNode} falseType
+	 * @returns {AST.TypeNode}
+	 */
+	const conditional = (checkType, extendsType, trueType, falseType) =>
+		/** @type {AST.TypeNode} */ ({
+			type: 'TSConditionalType',
+			checkType,
+			extendsType,
+			trueType,
+			falseType,
+			metadata: { path: [] },
+		});
+	/** @param {number} n @returns {AST.TypeNode} */
+	const num_literal = (n) =>
+		/** @type {AST.TypeNode} */ ({
+			type: 'TSLiteralType',
+			literal: b.literal(n),
+			metadata: { path: [] },
+		});
+	const literal_union = /** @type {AST.TypeNode} */ ({
+		type: 'TSUnionType',
+		types: [
+			b.ts_keyword_type('string'),
+			b.ts_keyword_type('number'),
+			b.ts_keyword_type('bigint'),
+			b.ts_keyword_type('boolean'),
+			b.ts_keyword_type('null'),
+			b.ts_keyword_type('undefined'),
+		],
+		metadata: { path: [] },
+	});
+	const any_intersection = /** @type {AST.TypeNode} */ ({
+		type: 'TSIntersectionType',
+		types: [num_literal(1), typeof_value()],
+		metadata: { path: [] },
+	});
+
+	// [0] extends [1 & typeof __tsrx_d] ? unknown
+	//   : [string] extends [typeof __tsrx_d] ? unknown
+	//   : [number] extends [typeof __tsrx_d] ? unknown
+	//   : [bigint] extends [typeof __tsrx_d] ? unknown
+	//   : [typeof __tsrx_d] extends [string | number | bigint | boolean | null | undefined] ? never
+	//   : unknown
+	return conditional(
+		tuple(num_literal(0)),
+		tuple(any_intersection),
+		b.ts_keyword_type('unknown'),
+		conditional(
+			tuple(b.ts_keyword_type('string')),
+			tuple(typeof_value()),
+			b.ts_keyword_type('unknown'),
+			conditional(
+				tuple(b.ts_keyword_type('number')),
+				tuple(typeof_value()),
+				b.ts_keyword_type('unknown'),
+				conditional(
+					tuple(b.ts_keyword_type('bigint')),
+					tuple(typeof_value()),
+					b.ts_keyword_type('unknown'),
+					conditional(
+						tuple(typeof_value()),
+						tuple(literal_union),
+						b.ts_keyword_type('never'),
+						b.ts_keyword_type('unknown'),
+					),
+				),
+			),
+		),
+	);
+}
+
+/**
+ * Build a synthetic `default:` arm that forces TypeScript to check switch
+ * exhaustiveness for finite literal unions in strict `typeOnly` output while
+ * remaining silent for open primitives (`string`, `number`, `bigint`, `any`,
+ * `unknown`, objects).
+ * @param {AST.Expression} discriminant_expr
+ * @param {AST.Node} origin
+ * @returns {AST.SwitchCase}
+ */
+function create_exhaustive_default_case(discriminant_expr, origin) {
+	const value_name = '__tsrx_d';
+	const exhaustive_id = b.id('__tsrx_exhaustive');
+	exhaustive_id.typeAnnotation = b.ts_type_annotation(create_finite_union_never_type(value_name));
+	exhaustive_id.metadata = {
+		path: [],
+		verify_only: true,
+		...(typeof origin.start === 'number' && typeof origin.end === 'number'
+			? { source_length: origin.end - origin.start }
+			: {}),
+	};
+	if (has_location(origin)) {
+		set_loc(exhaustive_id, origin);
+	}
+	return b.switch_case(null, [
+		b.block([
+			b.const(b.id(value_name), discriminant_expr),
+			b.const(exhaustive_id, b.id(value_name)),
+			b.stmt(b.unary('void', b.id('__tsrx_exhaustive'))),
+			create_null_return_statement(),
+		]),
+	]);
+}
+
+/**
  * @param {AST.SwitchStatement} node
  * @param {TransformContext} transform_context
  * @returns {ESTreeJSX.JSXExpressionContainer}
  */
 export function switch_statement_to_jsx_child(node, transform_context) {
-	return to_jsx_expression_container(
-		b.call(
-			b.arrow(
-				[],
-				b.block([
-					build_render_switch_statement(node, transform_context),
-					create_null_return_statement(),
-				]),
-			),
-		),
-	);
+	const check_exhaustive =
+		transform_context.strict &&
+		transform_context.typeOnly &&
+		!node.cases.some((switch_case) => switch_case.test === null);
+
+	if (check_exhaustive && !is_narrowable_switch_discriminant(node.discriminant)) {
+		const switch_temp = create_generated_identifier('__tsrx_switch');
+		const switch_stmt = build_render_switch_statement(
+			{ ...node, discriminant: clone_identifier(switch_temp) },
+			transform_context,
+			create_exhaustive_default_case(clone_identifier(switch_temp), node.discriminant),
+		);
+		return to_jsx_expression_container(
+			b.call(b.arrow([], b.block([b.const(switch_temp, node.discriminant), switch_stmt]))),
+		);
+	}
+
+	const exhaustive_default = check_exhaustive
+		? create_exhaustive_default_case(
+				clone_switch_discriminant_for_exhaustiveness(node.discriminant),
+				node.discriminant,
+			)
+		: null;
+	const switch_stmt = build_render_switch_statement(node, transform_context, exhaustive_default);
+	const has_returning_default =
+		exhaustive_default !== null ||
+		(transform_context.strict &&
+			transform_context.typeOnly &&
+			switch_stmt.cases.some((switch_case) => switch_case.test === null));
+	const body = has_returning_default
+		? [switch_stmt]
+		: [switch_stmt, create_null_return_statement()];
+	return to_jsx_expression_container(b.call(b.arrow([], b.block(body))));
 }
 
 /**
@@ -8419,9 +8630,10 @@ function create_render_if_statement(node, transform_context) {
 /**
  * @param {AST.SwitchStatement} switch_node
  * @param {TransformContext} transform_context
+ * @param {AST.SwitchCase | null} [exhaustive_default]
  * @returns {AST.SwitchStatement}
  */
-function build_render_switch_statement(switch_node, transform_context) {
+function build_render_switch_statement(switch_node, transform_context, exhaustive_default = null) {
 	const new_cases = switch_node.cases.map((original_case) => {
 		const { own_body, has_terminator } = summarize_switch_case(original_case);
 
@@ -8480,6 +8692,10 @@ function build_render_switch_statement(switch_node, transform_context) {
 			original_case,
 		);
 	});
+
+	if (exhaustive_default) {
+		new_cases.push(exhaustive_default);
+	}
 
 	return b.switch(
 		switch_node.discriminant,

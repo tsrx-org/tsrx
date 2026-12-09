@@ -112,6 +112,8 @@ export interface JsxTransformContext {
 	comments: AST.CommentWithLocation[] | undefined;
 	/** True when emitting a type-only virtual TSX module. */
 	typeOnly: boolean;
+	/** True when strict template canonicality checks (`tsrx.strict`) are enabled. */
+	strict: boolean;
 	/** True when the module's directive prologue holds `"use server"`. */
 	uses_server_directive: boolean;
 	/**
@@ -149,6 +151,11 @@ export interface JsxTransformOptions {
 	 * Don't collect allowable errors such as unclosed tags
 	 */
 	loose?: boolean;
+	/**
+	 * Enables strict template canonicality checks (`tsrx.strict`), including
+	 * `@switch` exhaustiveness checks in `typeOnly` output.
+	 */
+	strict?: boolean;
 	/**
 	 * Collected non-fatal errors. The transform appends to this array when
 	 * `collect` or `loose` is true; callers read it after the transform returns.

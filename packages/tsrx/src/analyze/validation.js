@@ -1,7 +1,7 @@
 /**
 @import * as AST from 'estree';
 @import * as ESTreeJSX from 'estree-jsx';
-@import { AnalysisContext, CompileError } from '../../types/index';
+@import { AnalysisContext, CompileError, DiagnosticSuggestion } from '../../types/index';
 @import { Diagnostic } from '../diagnostics.js';
  */
 
@@ -380,14 +380,23 @@ function statement_runs(statement) {
  * alone, and so is a directive (`@{ 'use server' }` as a function body) and
  * JSX, which `validate_forgotten_statement_container` reports.
  *
- * It is only a warning, so a compile that doesn't collect drops it.
+ * It is only a warning outside strict mode, so a compile that doesn't collect drops it.
+ * In strict mode it is reported as an error.
  * @param {AST.JSXCodeBlock} node
  * @param {AST.Node | undefined} parent
  * @param {string | null | undefined} filename
  * @param {CompileError[]} [errors]
  * @param {AST.CommentWithLocation[]} [comments]
+ * @param {boolean} [strict]
  */
-export function validate_code_block_expression_only(node, parent, filename, errors, comments) {
+export function validate_code_block_expression_only(
+	node,
+	parent,
+	filename,
+	errors,
+	comments,
+	strict = false,
+) {
 	if (node.render || node.body.length !== 1) return;
 	const [statement] = node.body;
 	if (
@@ -412,8 +421,352 @@ export function validate_code_block_expression_only(node, parent, filename, erro
 		errors,
 		comments,
 		undefined,
-		'warning',
+		strict ? 'error' : 'warning',
 	);
+}
+
+const STRICT_NESTED_BOUNDARY_TYPES = new Set([
+	'FunctionDeclaration',
+	'FunctionExpression',
+	'ArrowFunctionExpression',
+	'ClassDeclaration',
+	'ClassExpression',
+	'MethodDefinition',
+	'PropertyDefinition',
+]);
+
+/**
+ * Unwrap transparent value wrappers (`(a)`, `a as T`, `a!`, `a satisfies T`, ...).
+ * @param {AST.Node | null | undefined} node
+ * @returns {AST.Node | null | undefined}
+ */
+function unwrap_value(node) {
+	let current = node;
+	while (current && is_value_wrapper(current)) {
+		current = current.expression;
+	}
+	return current;
+}
+
+/**
+ * Whether `node` evaluates directly to JSX / template output without crossing a
+ * nested function or class boundary.
+ * @param {AST.Node | null | undefined} node
+ * @returns {boolean}
+ */
+function expression_contains_direct_jsx(node) {
+	const value = unwrap_value(node);
+	if (!value || STRICT_NESTED_BOUNDARY_TYPES.has(value.type)) return false;
+	if (is_tsrx_render_output_node(value)) return true;
+	switch (value.type) {
+		case 'ConditionalExpression':
+			return (
+				expression_contains_direct_jsx(value.consequent) ||
+				expression_contains_direct_jsx(value.alternate)
+			);
+		case 'LogicalExpression':
+			return (
+				expression_contains_direct_jsx(value.left) || expression_contains_direct_jsx(value.right)
+			);
+		case 'SequenceExpression':
+			return expression_contains_direct_jsx(value.expressions.at(-1));
+		default:
+			return false;
+	}
+}
+
+/**
+ * Unwrap only explicit `ParenthesizedExpression` nodes (kept in typeOnly ASTs).
+ * @param {AST.Node | null | undefined} node
+ * @returns {AST.Node | null | undefined}
+ */
+function unwrap_parens(node) {
+	let current = node;
+	while (current?.type === 'ParenthesizedExpression') {
+		current = current.expression;
+	}
+	return current;
+}
+
+/**
+ * Whether any comment overlaps `[start, end)`.
+ * @param {AST.CommentWithLocation[] | undefined} comments
+ * @param {number} start
+ * @param {number} end
+ * @returns {boolean}
+ */
+function has_comment_in_range(comments, start, end) {
+	if (!comments || comments.length === 0) return false;
+	for (const comment of comments) {
+		if (
+			typeof comment.start === 'number' &&
+			typeof comment.end === 'number' &&
+			comment.start < end &&
+			comment.end > start
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
+ * Build deterministic source edits converting `{cond && <El />}` to
+ * `@if (cond) { <El /> }` when safe (direct render output on the RHS, no
+ * type-assertion wrappers around the `&&`, and no comments inside the replaced
+ * operator/delimiter gaps).
+ * @param {ESTreeJSX.JSXExpressionContainer} container
+ * @param {AST.LogicalExpression} expression
+ * @param {AST.CommentWithLocation[] | undefined} comments
+ * @returns {DiagnosticSuggestion[] | undefined}
+ */
+function build_logical_jsx_suggestions(container, expression, comments) {
+	if (unwrap_parens(container.expression) !== expression) return undefined;
+	const body = unwrap_parens(expression.right);
+	if (!body || !is_tsrx_render_output_node(body) || body.type === 'JSXStyleElement') {
+		return undefined;
+	}
+	const c_start = /** @type {AST.NodeWithLocation} */ (container).start;
+	const c_end = /** @type {AST.NodeWithLocation} */ (container).end;
+	const l_start = /** @type {AST.NodeWithLocation} */ (expression.left).start;
+	const l_end = /** @type {AST.NodeWithLocation} */ (expression.left).end;
+	const r_start = /** @type {AST.NodeWithLocation} */ (body).start;
+	const r_end = /** @type {AST.NodeWithLocation} */ (body).end;
+	if (
+		typeof c_start !== 'number' ||
+		typeof c_end !== 'number' ||
+		typeof l_start !== 'number' ||
+		typeof l_end !== 'number' ||
+		typeof r_start !== 'number' ||
+		typeof r_end !== 'number' ||
+		!(
+			c_start <= l_start &&
+			l_start <= l_end &&
+			l_end <= r_start &&
+			r_start <= r_end &&
+			r_end <= c_end
+		)
+	) {
+		return undefined;
+	}
+	if (
+		has_comment_in_range(comments, c_start, l_start) ||
+		has_comment_in_range(comments, l_end, r_start) ||
+		has_comment_in_range(comments, r_end, c_end)
+	) {
+		return undefined;
+	}
+	return [
+		{
+			code: TSRX_ERRORS.STRICT_LOGICAL_JSX.code,
+			message: 'Replace with `@if`',
+			edits: [
+				{ start: c_start, end: l_start, text: '@if (' },
+				{ start: l_end, end: r_start, text: ') { ' },
+				{ start: r_end, end: c_end, text: ' }' },
+			],
+		},
+	];
+}
+
+/**
+ * Strict mode: reject `{expr && <El />}` falsy short-circuit JSX in template
+ * child slots.
+ * @param {ESTreeJSX.JSXExpressionContainer} container
+ * @param {AST.Node | undefined} parent
+ * @param {string | null | undefined} filename
+ * @param {CompileError[]} [errors]
+ * @param {AST.CommentWithLocation[]} [comments]
+ */
+export function validate_strict_logical_jsx(container, parent, filename, errors, comments) {
+	if (
+		(parent?.type !== 'JSXElement' && parent?.type !== 'JSXFragment') ||
+		!(/** @type {AST.Node[]} */ (parent.children).includes(container))
+	) {
+		return;
+	}
+	const expression = unwrap_value(container.expression);
+	if (
+		expression?.type === 'LogicalExpression' &&
+		expression.operator === '&&' &&
+		expression_contains_direct_jsx(expression.right)
+	) {
+		const suggestions = build_logical_jsx_suggestions(container, expression, comments);
+		error(
+			TSRX_ERRORS.STRICT_LOGICAL_JSX,
+			filename ?? null,
+			expression,
+			errors,
+			comments,
+			undefined,
+			undefined,
+			suggestions,
+		);
+	}
+}
+
+/**
+ * Strict mode: require an explicit `type` attribute on `<button>` elements
+ * inside `<form>` (unless attributes are spread) so buttons do not silently
+ * default to `type="submit"`.
+ * @param {AST.TSRXElementNode} element
+ * @param {AST.Node[]} path
+ * @param {string | null | undefined} filename
+ * @param {CompileError[]} [errors]
+ * @param {AST.CommentWithLocation[]} [comments]
+ */
+export function validate_strict_form_button(element, path, filename, errors, comments) {
+	if (get_element_tag(element) !== 'button') return;
+
+	for (const attr of element.openingElement.attributes) {
+		if (attr.type === 'JSXSpreadAttribute') return;
+		if (
+			attr.type === 'JSXAttribute' &&
+			attr.name.type === 'JSXIdentifier' &&
+			attr.name.name === 'type'
+		) {
+			return;
+		}
+	}
+
+	let inside_form = false;
+	for (let i = path.length - 1; i >= 0; i -= 1) {
+		const ancestor = path[i];
+		if (STRICT_NESTED_BOUNDARY_TYPES.has(ancestor.type)) {
+			return;
+		}
+		if (ancestor.type === 'JSXElement' && get_element_tag(ancestor) === 'form') {
+			inside_form = true;
+			break;
+		}
+	}
+	if (!inside_form) return;
+
+	const name_end = /** @type {AST.NodeWithLocation} */ (element.openingElement.name).end;
+	/** @type {DiagnosticSuggestion[] | undefined} */
+	const suggestions =
+		typeof name_end === 'number'
+			? [
+					{
+						code: TSRX_ERRORS.STRICT_FORM_BUTTON_MISSING_TYPE.code,
+						message: 'Add `type="button"`',
+						edits: [{ start: name_end, end: name_end, text: ' type="button"' }],
+					},
+				]
+			: undefined;
+
+	error(
+		TSRX_ERRORS.STRICT_FORM_BUTTON_MISSING_TYPE,
+		filename ?? null,
+		element.openingElement,
+		errors,
+		comments,
+		undefined,
+		undefined,
+		suggestions,
+	);
+}
+
+/**
+ * Whether `node` contains template render output outside nested functions and
+ * classes.
+ * @param {AST.Node | null | undefined} node
+ * @param {Set<AST.Node>} [visited]
+ * @returns {boolean}
+ */
+function contains_template_output(node, visited = new Set()) {
+	if (!node || typeof node !== 'object' || visited.has(node)) return false;
+	visited.add(node);
+
+	if (visited.size > 1 && STRICT_NESTED_BOUNDARY_TYPES.has(node.type)) {
+		return false;
+	}
+
+	if (node.type === 'JSXCodeBlock') {
+		return !!node.render && contains_template_output(node.render, visited);
+	}
+
+	if (is_tsrx_render_output_node(node)) {
+		return true;
+	}
+
+	for (const key of Object.keys(node)) {
+		if (
+			key === 'parent' ||
+			key === 'loc' ||
+			key === 'range' ||
+			key === 'metadata' ||
+			key === 'comments' ||
+			key === 'leadingComments' ||
+			key === 'trailingComments' ||
+			key === 'innerComments'
+		) {
+			continue;
+		}
+		const value = /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (node))[key];
+		if (!value || typeof value !== 'object') continue;
+		if (Array.isArray(value)) {
+			for (const item of value) {
+				if (item && typeof item === 'object' && contains_template_output(item, visited)) {
+					return true;
+				}
+			}
+		} else if (
+			'type' in value &&
+			contains_template_output(/** @type {AST.Node} */ (value), visited)
+		) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * Strict mode: require template render output inside `@for` bodies.
+ * @param {AST.JSXForExpression} node
+ * @param {string | null | undefined} filename
+ * @param {CompileError[]} [errors]
+ * @param {AST.CommentWithLocation[]} [comments]
+ */
+export function validate_strict_for_empty_output(node, filename, errors, comments) {
+	if (node.statementType !== 'ForOfStatement' || !node.body) return;
+	if (!contains_template_output(node.body)) {
+		error(TSRX_ERRORS.STRICT_FOR_EMPTY_OUTPUT, filename ?? null, node, errors, comments);
+	}
+}
+
+/**
+ * Strict mode: reject value-only expression statements in `@{ … }` setup that
+ * discard their computed value. Single-statement output-less blocks are already
+ * handled by `validate_code_block_expression_only` (upgraded to an error in
+ * strict mode).
+ * @param {AST.JSXCodeBlock} node
+ * @param {string | null | undefined} filename
+ * @param {CompileError[]} [errors]
+ * @param {AST.CommentWithLocation[]} [comments]
+ */
+export function validate_strict_code_block_setup_statements(node, filename, errors, comments) {
+	if (!node.render && node.body.length === 1) return;
+	for (const statement of node.body) {
+		if (
+			statement.type !== 'ExpressionStatement' ||
+			typeof (/** @type {{ directive?: unknown }} */ (statement).directive) === 'string'
+		) {
+			continue;
+		}
+		const expression = unwrap_value(statement.expression);
+		if (!expression || is_tsrx_render_output_node(expression) || !is_value_only(expression)) {
+			continue;
+		}
+		error(
+			TSRX_ERRORS.STRICT_CODE_BLOCK_SETUP_STATEMENT,
+			filename ?? null,
+			statement,
+			errors,
+			comments,
+		);
+	}
 }
 
 /**
