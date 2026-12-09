@@ -4,8 +4,10 @@
 
 import * as Vue from 'vue';
 import {
+	createVNode,
 	EffectScope,
 	ErrorCodes,
+	getCurrentScope,
 	handleError,
 	nextTick,
 	onBeforeUnmount,
@@ -14,6 +16,7 @@ import {
 	onScopeDispose,
 	ReactiveEffect,
 	shallowRef,
+	toRaw,
 	warn,
 } from 'vue';
 import { define_vapor_flag, own_instance, renders_on_server } from './vapor-component.js';
@@ -1480,11 +1483,7 @@ define_vapor_flag(TsrxErrorBoundary);
  */
 export function TsrxFragmentErrorBoundary(props, ctx) {
 	if (renders_on_server()) {
-		try {
-			return props.content();
-		} catch (error) {
-			return [props.fallback(error, () => {})];
-		}
+		return render_on_server(props, (fallback) => [fallback]);
 	}
 	return TsrxErrorBoundary(props, ctx);
 }
@@ -1517,14 +1516,139 @@ TsrxFragmentErrorBoundary.__setup = TsrxErrorBoundary.__setup;
  * boundary.
  *
  * @param {TsrxErrorBoundaryProps} props
+ * @param {(fallback: unknown) => unknown} [wrap_fallback]
  * @returns {unknown}
  */
-function render_on_server(props) {
+function render_on_server(props, wrap_fallback = (fallback) => fallback) {
+	const boundary = server_boundary(props);
 	try {
-		return props.content();
+		return leave_own_errors(boundary, () => run_as_setup(boundary, () => props.content()));
 	} catch (error) {
-		return props.fallback(error, () => {});
+		return wrap_fallback(run_as_setup(boundary, () => props.fallback(error, () => {})));
 	}
+}
+
+/** @typedef {Omit<ComponentInternalInstance, 'scope'> & { ec?: Function[] | null; sp?: Function[] | null; scope?: EffectScope }} ServerInstance */
+
+/**
+ * The boundary the server renders with `props`, or null for a plain-function
+ * call, which earlier compilers emitted and which runs as its caller: another
+ * component, or the content of another boundary. Vue passes a functional
+ * component its instance's props, readonly in development. It records the
+ * rendering instance on every vnode as its `ctx`; `getCurrentInstance()`
+ * prefers a setup running around the render, as when `renderToString` is
+ * called in one. A boundary that is the app's root also gives null: it has no
+ * parent for `leave_own_errors`.
+ *
+ * @param {TsrxErrorBoundaryProps} props
+ * @returns {ServerInstance | null}
+ */
+function server_boundary(props) {
+	const { ctx } = /** @type {{ ctx: ServerInstance | null }} */ (
+		/** @type {unknown} */ (createVNode('i'))
+	);
+	if (!ctx?.parent) return null;
+	const type = /** @type {unknown} */ (ctx.type);
+	if (type !== TsrxErrorBoundary && type !== TsrxFragmentErrorBoundary) return null;
+	return toRaw(/** @type {unknown} */ (ctx.props)) === toRaw(props) ? ctx : null;
+}
+
+/**
+ * Runs a boundary's content, and leaves what a watcher in it throws meanwhile
+ * to Vue as an error of no component, which it is outside a setup. In
+ * development Vue throws it there, so the nearest `@catch` shows it. In
+ * production Vue logs it and the content stays: a watcher that fails on the
+ * server only, such as one that sets `document.title`, must not replace the
+ * content the client hydrates.
+ *
+ * `run_as_setup` makes the watcher the boundary's, and Vue's error handling
+ * then starts at the boundary's parent, so the hook goes first there. It isn't
+ * registered with `onErrorCaptured`, whose wrapper would catch what it throws.
+ * What `app.config.warnHandler` throws, for a warning about the boundary in
+ * development, goes on to the other hooks: Vue handles it as the boundary's
+ * outside a setup too.
+ *
+ * @param {ServerInstance | null} boundary
+ * @param {() => unknown} run
+ * @returns {unknown}
+ */
+function leave_own_errors(boundary, run) {
+	if (!boundary) return run();
+	const parent = /** @type {ServerInstance} */ (/** @type {unknown} */ (boundary.parent));
+	const hooks = (parent.ec ??= []);
+	/**
+	 * @param {unknown} error
+	 * @param {unknown} source
+	 * @param {string} info
+	 */
+	const hook = (error, source, info) => {
+		// Vue passes the instance itself when it has no public proxy, as that of a
+		// functional component doesn't.
+		if (source !== boundary && source !== boundary.proxy) return;
+		if (info === 'app warnHandler') return;
+		// `WATCH_CALLBACK`, which Vue's `ErrorCodes` leaves out.
+		handleError(error, null, 3);
+		return false;
+	};
+	hooks.unshift(hook);
+	try {
+		return run();
+	} finally {
+		hooks.splice(hooks.indexOf(hook), 1);
+	}
+}
+
+/**
+ * Runs a boundary's content or fallback on the server as on the client, with
+ * the boundary as the instance whose setup runs. A functional component has
+ * no setup, and Vue's `provide` and lifecycle hooks need one: what a `@try`
+ * body or a `@catch` provided reached nothing. It reaches what the boundary
+ * renders. Vue's Node build doesn't export its instance setters, but runs an
+ * error hook with the instance it was registered on current, and then the
+ * one before again.
+ *
+ * The effects made there don't go to the boundary's own scope, which Vue stops
+ * once the page has rendered. They go where they do outside a setup: to the
+ * scope around the render, or to none. Stopping a watcher or a scope runs its
+ * cleanups. One that removes a listener from `window` would fail the page, and
+ * one that aborts a request, as Vue's documentation shows, would make it
+ * reject after each page: an unhandled rejection ends the server's process.
+ * Nor do they go to a scope made here: what it reads, such as a `computed`
+ * that requests share, holds on to a scope until it stops, so each page would
+ * leave one behind.
+ *
+ * @param {ServerInstance | null} boundary
+ * @param {() => unknown} run
+ * @returns {unknown}
+ */
+function run_as_setup(boundary, run) {
+	if (!boundary) return run();
+	const { scope } = boundary;
+	/** @type {{ value?: unknown; error?: unknown; threw: boolean } | undefined} */
+	let result;
+	onErrorCaptured(() => {
+		boundary.scope = scope;
+		try {
+			result = { value: run(), threw: false };
+		} catch (error) {
+			result = { error, threw: true };
+		}
+		return undefined;
+	}, boundary);
+	const call = /** @type {Function} */ (/** @type {Function[]} */ (boundary.ec).pop());
+	// Vue makes the instance's scope the active one as it calls the hook.
+	boundary.scope = getCurrentScope();
+	call();
+	if (boundary.sp) {
+		// Vue reads a component's prefetch hooks before it renders it.
+		boundary.sp = null;
+		warn(
+			"onServerPrefetch() in a @try body or a @catch doesn't run: call it in the component's own setup.",
+		);
+	}
+	const { value, error, threw } = /** @type {NonNullable<typeof result>} */ (result);
+	if (threw) throw error;
+	return value;
 }
 
 /** @returns {BoundaryState} */
