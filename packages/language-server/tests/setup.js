@@ -46,9 +46,11 @@ function create_snapshot(source) {
  * @param {string} source
  * @param {import('@volar/language-service').LanguageServicePlugin[]} plugins
  * @param {string} [fixture_name]
+ * @param {{ base_dir?: string, env?: Partial<import('@volar/language-service').LanguageServiceEnvironment> }} [options]
+ *   `base_dir` places the file outside the fixtures, such as in a temporary workspace
  */
-export function create_service_harness(source, plugins, fixture_name = 'App.tsrx') {
-	const uri = URI.file(path.join(fixture_dir, fixture_name));
+export function create_service_harness(source, plugins, fixture_name = 'App.tsrx', options = {}) {
+	const uri = URI.file(path.join(options.base_dir ?? fixture_dir, fixture_name));
 	const scripts = createUriMap();
 	const language = createLanguage([getTsrxLanguagePlugin()], scripts, () => {});
 	const source_snapshot = create_snapshot(source);
@@ -60,6 +62,7 @@ export function create_service_harness(source, plugins, fixture_name = 'App.tsrx
 		{
 			workspaceFolders: [URI.file(root_dir)],
 			console,
+			...options.env,
 		},
 		{},
 	);

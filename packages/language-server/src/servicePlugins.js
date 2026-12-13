@@ -9,6 +9,7 @@ import { createDefinitionPlugin } from './definitionPlugin.js';
 import { createDocumentHighlightPlugin } from './documentHighlightPlugin.js';
 import { createDocumentSymbolPlugin } from './documentSymbolPlugin.js';
 import { createHoverPlugin } from './hoverPlugin.js';
+import { createMoveToWorkerPlugin } from './moveToWorkerPlugin.js';
 import { createTypeScriptDiagnosticFilterPlugin } from './typescriptDiagnosticPlugin.js';
 import { createTypeScriptServices } from './typescriptService.js';
 
@@ -89,6 +90,7 @@ export function createServicePlugins(backend, ts) {
 	const shared_last = [
 		createDefinitionPlugin(),
 		createDocumentSymbolPlugin(),
+		createMoveToWorkerPlugin(),
 		stripFoldingRanges(stripFormatting(createCssService())),
 	];
 	if (backend === 'native' || backend === 'plugin') {

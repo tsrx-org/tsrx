@@ -13,6 +13,17 @@ project, so the same tooling works with React, Preact, Solid, Vue, Ripple, Octan
 and third-party TSRX targets. Ripple-runtime API completions are only enabled when
 the file is compiled by the Ripple target.
 
+## Move to module worker (Octane)
+
+In a project whose `octane` has `moveToWorker` in `octane/compiler`, the server
+offers a refactor, "Move to module worker", at the cursor in a `.tsrx` file. The
+Octane compiler decides what can move. When it can, the action applies its edits
+as one workspace edit. When a worker would not help, or the move would change the
+code's behavior, the action shows disabled with the compiler's explanation (on
+clients that support disabled code actions). The action has the kind
+`refactor.move`: it is never a quick fix and is not part of fix-all. Projects on
+an older Octane, and other targets, are offered nothing.
+
 ## Installation
 
 ```bash
