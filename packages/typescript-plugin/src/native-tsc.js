@@ -20,7 +20,11 @@ import {
 	load_tsconfig_layers,
 	resolve_inherited_config_value,
 } from './tsconfig-resolution.js';
-import { TYPESCRIPT_7_SUPPORT_NOTE } from './typescript-version.js';
+import {
+	MINIMUM_MANIFEST_EXTENSIONS_TYPESCRIPT_VERSION,
+	supports_manifest_default_extensions,
+	TYPESCRIPT_7_SUPPORT_NOTE,
+} from './typescript-version.js';
 
 export const RUN_EXTERNAL_CODE_FLAG = '--runExternalCode';
 export const CONTENT_MAPPER_PACKAGE = '@tsrx/content-mapper';
@@ -206,48 +210,106 @@ function build_graph_projects(roots, host) {
 }
 
 /**
- * Whether a tsconfig, through its `extends` chain, declares a content mapper
- * for `.tsrx` files. Without one, native `tsc` never spawns the mapper: `.tsrx`
- * files are silently not checked and their importers report TS2307, which a
- * type-check command must not let pass. A config that does not parse, or whose
- * `extends` chain does not resolve, counts as declared so that `tsc` reports
- * the real problem instead of this guard.
+ * What a tsconfig, through its `extends` chain, declares for `.tsrx` files:
+ * `'declared'` when a content mapper covers them, `'needs-extensions'` when the
+ * only `@tsrx/content-mapper` entry leaves out `"extensions"` and the TypeScript
+ * in use does not read default extensions from the mapper's manifest (so the entry
+ * would cover nothing), and `'missing'` otherwise. Without a mapper for `.tsrx`,
+ * native `tsc` never spawns it: `.tsrx` files are silently not checked and their
+ * importers report TS2307, which a type-check command must not let pass. A config
+ * that does not parse, or whose `extends` chain does not resolve, counts as
+ * declared so that `tsc` reports the real problem instead of this guard.
  * @param {string} config_path
  * @param {import('./config-host.js').ConfigHost} [host]
- * @returns {boolean}
+ * @param {boolean} [manifest_default_extensions] Whether the TypeScript in use reads
+ *   default `extensions` from a content mapper's manifest.
+ * @returns {'declared' | 'needs-extensions' | 'missing'}
  */
-export function declares_tsrx_content_mapper(config_path, host = NODE_CONFIG_HOST) {
+export function inspect_tsrx_content_mapper(
+	config_path,
+	host = NODE_CONFIG_HOST,
+	manifest_default_extensions = false,
+) {
 	const { layers, diagnostics, extends_failures } = load_tsconfig_layers(host, config_path);
 	if (diagnostics.length > 0 || extends_failures.length > 0) {
-		return true;
+		return 'declared';
 	}
 	const mappers = resolve_inherited_config_value(layers, (layer) =>
 		get_own_config_value(layer.config, ['contentMappers']),
 	);
 	if (mappers.state === 'absent') {
-		return false;
+		return 'missing';
 	}
 	if (!Array.isArray(mappers.value)) {
 		// Let TypeScript report the malformed entry.
-		return true;
+		return 'declared';
 	}
-	return mappers.value.some(
-		(entry) =>
-			entry !== null &&
-			typeof entry === 'object' &&
-			Array.isArray(/** @type {{ extensions?: unknown }} */ (entry).extensions) &&
-			/** @type {{ extensions: unknown[] }} */ (entry).extensions.some(
+	let needs_extensions = false;
+	for (const entry of mappers.value) {
+		if (entry === null || typeof entry !== 'object') continue;
+		const { extensions, package: package_name } =
+			/** @type {{ extensions?: unknown, package?: unknown }} */ (entry);
+		if (extensions === undefined) {
+			// The manifest of `@tsrx/content-mapper` names `.tsrx`; another package's does not.
+			if (package_name === CONTENT_MAPPER_PACKAGE) {
+				if (manifest_default_extensions) return 'declared';
+				needs_extensions = true;
+			}
+			continue;
+		}
+		if (
+			Array.isArray(extensions) &&
+			extensions.some(
 				(extension) => typeof extension === 'string' && extension.toLowerCase() === '.tsrx',
-			),
-	);
+			)
+		) {
+			return 'declared';
+		}
+	}
+	return needs_extensions ? 'needs-extensions' : 'missing';
+}
+
+/**
+ * Whether a tsconfig, through its `extends` chain, declares a content mapper for
+ * `.tsrx` files. See {@link inspect_tsrx_content_mapper}.
+ * @param {string} config_path
+ * @param {import('./config-host.js').ConfigHost} [host]
+ * @param {boolean} [manifest_default_extensions]
+ * @returns {boolean}
+ */
+export function declares_tsrx_content_mapper(
+	config_path,
+	host = NODE_CONFIG_HOST,
+	manifest_default_extensions = false,
+) {
+	return inspect_tsrx_content_mapper(config_path, host, manifest_default_extensions) === 'declared';
 }
 
 /**
  * @param {string} config_path
+ * @param {'missing' | 'needs-extensions'} [reason]
  * @returns {string}
  */
-export function missing_content_mapper_message(config_path) {
+export function missing_content_mapper_message(config_path, reason = 'missing') {
+	if (reason === 'needs-extensions') {
+		return `tsrx-tsc: ${config_path} lists ${CONTENT_MAPPER_PACKAGE} without "extensions", and the installed TypeScript does not read default extensions from the mapper's package manifest (TypeScript ${MINIMUM_MANIFEST_EXTENSIONS_TYPESCRIPT_VERSION} or newer does), so the entry would not cover .tsrx files. Add "extensions": [".tsrx"] to the entry, or install typescript@rc or typescript@next. ${TYPESCRIPT_7_SUPPORT_NOTE}`;
+	}
 	return `tsrx-tsc: ${config_path} declares no content mapper for .tsrx files, so TypeScript 7 would not check them. Install ${CONTENT_MAPPER_PACKAGE} next to the project and add "contentMappers": [{ "package": "${CONTENT_MAPPER_PACKAGE}", "extensions": [".tsrx"] }] at the top level of tsconfig.json (TypeScript 5 and 6 ignore the key, so the same file keeps working with the classic path). ${TYPESCRIPT_7_SUPPORT_NOTE}`;
+}
+
+/**
+ * The version of the resolved `typescript` package, or `undefined` when its
+ * manifest cannot be read.
+ * @param {string} typescript_package_json_path
+ * @returns {string | undefined}
+ */
+function read_typescript_version(typescript_package_json_path) {
+	try {
+		const { version } = JSON.parse(fs.readFileSync(typescript_package_json_path, 'utf8'));
+		return typeof version === 'string' ? version : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /**
@@ -274,9 +336,17 @@ export function run_native_tsc(options) {
 		stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
 		return 1;
 	}
+	const version = read_typescript_version(options.typescript_package_json_path);
+	const manifest_default_extensions =
+		version !== undefined && supports_manifest_default_extensions(version);
 	for (const config_path of project_config_paths(options.args, cwd, options.host)) {
-		if (!declares_tsrx_content_mapper(config_path, options.host)) {
-			stderr.write(`${missing_content_mapper_message(config_path)}\n`);
+		const state = inspect_tsrx_content_mapper(
+			config_path,
+			options.host,
+			manifest_default_extensions,
+		);
+		if (state !== 'declared') {
+			stderr.write(`${missing_content_mapper_message(config_path, state)}\n`);
 			return 1;
 		}
 	}

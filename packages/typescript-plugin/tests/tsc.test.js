@@ -528,6 +528,77 @@ process.exit(Number(process.env.TSRX_TEST_EXIT ?? 0));
 			expect(fs.existsSync(call_file)).toBe(false);
 		});
 
+		describe('a content mapper entry without "extensions"', () => {
+			const default_entry = { package: '@tsrx/content-mapper' };
+
+			/** @param {string} version */
+			function run_with_default_entry(version, entry = default_entry) {
+				const stub_dir = install_typescript_7_stub(version, { platform_binary: record_call });
+				write_tsconfig({ tsrx: { compiler: '@tsrx/preact' }, contentMappers: [entry] });
+				const call_file = path.join(workspace, 'call.json');
+				const result = run_cli_with_typescript_7(stub_dir, ['--noEmit', '-p', 'tsconfig.json'], {
+					TSRX_TEST_CALL: call_file,
+				});
+				return { result, call_file };
+			}
+
+			it.each(['7.1.0-dev.20261112.1', '7.1.0-dev.20261130.1', '7.1.1-rc', '7.2.0-dev.20261214.1'])(
+				'runs the binary on %s, which reads the extension from the mapper manifest',
+				(version) => {
+					const { result, call_file } = run_with_default_entry(version);
+					expect(result.status).toBe(0);
+					expect(result.output).not.toContain('tsrx-tsc:');
+					expect(JSON.parse(fs.readFileSync(call_file, 'utf8')).argv).toEqual([
+						'--runExternalCode',
+						'--noEmit',
+						'-p',
+						'tsconfig.json',
+					]);
+				},
+			);
+
+			it.each(['7.1.0-dev.20260930.4', '7.1.0-dev.20261111.1', '7.1.0-beta'])(
+				'refuses on %s, which would not cover .tsrx, and says how to fix it',
+				(version) => {
+					const { result, call_file } = run_with_default_entry(version);
+					expect(result.status).toBe(1);
+					expect(result.output).toContain('lists @tsrx/content-mapper without "extensions"');
+					expect(result.output).toContain('"extensions": [".tsrx"]');
+					expect(result.output).toContain('7.1.0-dev.20261112.1');
+					expect(result.output).not.toContain('declares no content mapper');
+					expect(fs.existsSync(call_file)).toBe(false);
+				},
+			);
+
+			it('still refuses an entry for another package or an empty "extensions" list', () => {
+				for (const entry of [
+					{ package: 'some-other-mapper' },
+					{ package: '@tsrx/content-mapper', extensions: [] },
+					{ package: '@tsrx/content-mapper', extensions: ['.vue'] },
+				]) {
+					const { result, call_file } = run_with_default_entry('7.1.1-rc', entry);
+					expect(result.status, JSON.stringify(entry)).toBe(1);
+					expect(result.output).toContain('declares no content mapper for .tsrx files');
+					expect(fs.existsSync(call_file)).toBe(false);
+				}
+			});
+
+			it('finds the entry through extends', () => {
+				const stub_dir = install_typescript_7_stub('7.1.1-rc', { platform_binary: record_call });
+				fs.writeFileSync(
+					path.join(workspace, 'tsconfig.base.json'),
+					JSON.stringify({ contentMappers: [default_entry] }),
+				);
+				write_tsconfig({ extends: './tsconfig.base.json' });
+				const call_file = path.join(workspace, 'call.json');
+				const result = run_cli_with_typescript_7(stub_dir, ['--noEmit', '-p', 'tsconfig.json'], {
+					TSRX_TEST_CALL: call_file,
+				});
+				expect(result.status).toBe(0);
+				expect(fs.existsSync(call_file)).toBe(true);
+			});
+		});
+
 		it('leaves --version and explicit source files to the binary', () => {
 			const stub_dir = install_typescript_7_stub('7.1.0-dev.20260930.4', {
 				platform_binary: record_call,

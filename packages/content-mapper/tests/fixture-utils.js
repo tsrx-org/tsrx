@@ -116,7 +116,10 @@ export function native_tsc_path() {
  * 	dependencies?: Array<string | [name: string, provider_dir: string]>,
  * 	mapperOptions?: Record<string, unknown>,
  * 	exec?: string[],
+ * 	manifestExtensions?: string[],
  * }} [options] `exec` replaces the manifest's `exec` (default: `node src/server.js`).
+ *   `manifestExtensions` adds `typescript.contentMapper.extensions` to the manifest,
+ *   as the published package declares it (default: none, as before TypeScript read it).
  * @returns {{ dir: string, cleanup: () => void }}
  */
 export function create_native_workspace(files, options = {}) {
@@ -142,6 +145,7 @@ export function create_native_workspace(files, options = {}) {
 				typescript: {
 					contentMapper: {
 						exec: options.exec ?? [process.execPath, mapper_server_path],
+						...(options.manifestExtensions ? { extensions: options.manifestExtensions } : null),
 						dynamicConfig: true,
 					},
 				},

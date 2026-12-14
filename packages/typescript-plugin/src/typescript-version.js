@@ -28,6 +28,17 @@ export const SUPPORTED_TYPESCRIPT_RANGE = '^5.9.3 || ^6.0.0';
 export const MINIMUM_NATIVE_TYPESCRIPT_VERSION = '7.1.0-dev.20260923.1';
 
 /**
+ * The oldest TypeScript 7 build that reads a content mapper's default
+ * `extensions` from its package manifest (`typescript.contentMapper.extensions`,
+ * microsoft/TypeScript#65047, merged 2026-11-11), so a `contentMappers` entry may
+ * leave out `"extensions"`. The first nightly cut after the merge. Older builds
+ * ignore the manifest field and reject an entry without `"extensions"`, and so
+ * does `7.1.0-beta`, which is dated before the merge although it ranks above every
+ * 7.1.0 nightly by version order. `7.1.1-rc` has it.
+ */
+export const MINIMUM_MANIFEST_EXTENSIONS_TYPESCRIPT_VERSION = '7.1.0-dev.20261112.1';
+
+/**
  * Where the gaps in TypeScript 7 support and their upstream issues are tracked:
  * the tracking issue, which outlives the pull request that added the support.
  */
@@ -132,6 +143,30 @@ export function has_content_mapper_protocol(version) {
 		is_native_typescript_package(version) &&
 		compare_typescript_versions(version, MINIMUM_NATIVE_TYPESCRIPT_VERSION) >= 0
 	);
+}
+
+/**
+ * Whether a `typescript` package version is a native TypeScript 7 build that
+ * reads a content mapper's default `extensions` from its package manifest, so a
+ * `contentMappers` entry for `@tsrx/content-mapper` may leave out `"extensions"`.
+ * See {@link MINIMUM_MANIFEST_EXTENSIONS_TYPESCRIPT_VERSION}.
+ * @param {string} version
+ * @returns {boolean}
+ */
+export function supports_manifest_default_extensions(version) {
+	if (!is_native_typescript_package(version)) return false;
+	const parsed = parse_typescript_version(version);
+	// `7.1.0-beta` was published before the support landed (2026-10-20).
+	if (
+		parsed.channel === 'prerelease' &&
+		parsed.prerelease[0] === 'beta' &&
+		parsed.core[0] === 7 &&
+		parsed.core[1] === 1 &&
+		parsed.core[2] === 0
+	) {
+		return false;
+	}
+	return compare_typescript_versions(version, MINIMUM_MANIFEST_EXTENSIONS_TYPESCRIPT_VERSION) >= 0;
 }
 
 /** @typedef {'tsrx-tsc'} TypeScriptConsumer The language server finds its own (`find-typescript.js`). */

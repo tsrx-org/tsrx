@@ -26,6 +26,13 @@ describe('@tsrx/content-mapper package contract', () => {
 		}
 	});
 
+	it('declares .tsrx as its default extension for TypeScript 7.1+', () => {
+		// Lets a tsconfig list `{ "package": "@tsrx/content-mapper" }` without
+		// `"extensions"` (microsoft/TypeScript#65047, tsrx-org/tsrx#1631). Older
+		// TypeScript 7 builds ignore the field.
+		expect(package_json.typescript.contentMapper.extensions).toEqual(['.tsrx']);
+	});
+
 	it('bundles the exports so they import without the plugin or TypeScript installed', () => {
 		// Built by the package's `prepare` script on install and by `pnpm build`.
 		for (const [subpath, target] of module_exports) {

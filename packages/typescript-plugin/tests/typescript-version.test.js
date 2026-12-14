@@ -7,6 +7,8 @@ import {
 	TYPESCRIPT_7_TRACKING_URL,
 	compare_typescript_versions,
 	has_content_mapper_protocol,
+	MINIMUM_MANIFEST_EXTENSIONS_TYPESCRIPT_VERSION,
+	supports_manifest_default_extensions,
 	is_native_typescript_package,
 	typescript_major,
 	unsupported_typescript_message,
@@ -130,6 +132,24 @@ describe('TypeScript version support', () => {
 		expect(has_content_mapper_protocol('7.1.0-dev.20260930.4')).toBe(true);
 		expect(has_content_mapper_protocol('7.1.0')).toBe(true);
 		expect(has_content_mapper_protocol('8.0.0')).toBe(true);
+	});
+
+	it('knows which native builds read default extensions from a content mapper manifest', () => {
+		// Probed against real builds: the manifest field arrived in the first nightly
+		// after microsoft/TypeScript#65047 merged (2026-11-11).
+		expect(supports_manifest_default_extensions('5.9.3')).toBe(false);
+		expect(supports_manifest_default_extensions('7.0.2')).toBe(false);
+		expect(supports_manifest_default_extensions('7.1.0-dev.20260930.4')).toBe(false);
+		expect(supports_manifest_default_extensions('7.1.0-dev.20261111.1')).toBe(false);
+		// Ranks above every 7.1.0 nightly, but was published 2026-10-20.
+		expect(supports_manifest_default_extensions('7.1.0-beta')).toBe(false);
+		expect(
+			supports_manifest_default_extensions(MINIMUM_MANIFEST_EXTENSIONS_TYPESCRIPT_VERSION),
+		).toBe(true);
+		expect(supports_manifest_default_extensions('7.1.0-dev.20261130.1')).toBe(true);
+		expect(supports_manifest_default_extensions('7.1.1-rc')).toBe(true);
+		expect(supports_manifest_default_extensions('7.1.1')).toBe(true);
+		expect(supports_manifest_default_extensions('7.2.0-dev.20261214.1')).toBe(true);
 	});
 
 	it('lets tsrx-tsc run a native build with the content-mapper protocol', () => {

@@ -50,6 +50,12 @@ Install the mapper next to TypeScript 7 and declare it in `tsconfig.json`:
 }
 ```
 
+The mapper's `package.json` declares `.tsrx` as its default extension
+(`typescript.contentMapper.extensions`), so on TypeScript 7.1.1-rc, a 7.1 nightly
+from 2026-11-12 on, or newer you can leave `"extensions"` out of the entry. Older
+TypeScript 7 builds ignore the manifest field and need the explicit list shown
+above.
+
 Then run native `tsc` with external code enabled. The flag is a user decision; the
 mapper never turns it on for you:
 
