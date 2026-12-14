@@ -241,7 +241,6 @@ export class NativeLspClient {
 					...options.workspaceCapabilities,
 				},
 				textDocument: {
-					...options.textDocumentCapabilities,
 					synchronization: { dynamicRegistration: true },
 					diagnostic: { dynamicRegistration: true },
 					hover: { dynamicRegistration: true, contentFormat: ['markdown', 'plaintext'] },
@@ -260,6 +259,7 @@ export class NativeLspClient {
 					inlayHint: { dynamicRegistration: true },
 					formatting: { dynamicRegistration: true },
 					rangeFormatting: { dynamicRegistration: true },
+					...options.textDocumentCapabilities,
 				},
 			},
 			initializationOptions: {

@@ -25,6 +25,7 @@ import {
 	register_closing_tags,
 } from './closingTagsHandler.js';
 import { register_folding_ranges } from './foldingRangeHandler.js';
+import { register_move_to_worker, with_move_to_worker_capability } from './moveToWorkerHandler.js';
 import { URI } from 'vscode-uri';
 import {
 	getTsrxLanguagePlugin,
@@ -72,6 +73,8 @@ export function createTsrxLanguageServer(options = {}) {
 	register_closing_tags(connection, server);
 	// Folds computed from the `.tsrx` source (`foldingRangeHandler.js`).
 	register_folding_ranges(connection, server);
+	// Octane's "Move to module worker" with the code actions (`moveToWorkerHandler.js`).
+	register_move_to_worker(connection, server);
 
 	connection.listen();
 
@@ -341,7 +344,8 @@ export function createTsrxLanguageServer(options = {}) {
  * serves (whole document and range), the folds `register_folding_ranges` serves, and the
  * closing tags `register_closing_tags` serves on `>`, unless the client closes tags another
  * way (`closes_tags_on_type`). No Volar service plugin advertises any of them
- * (`stripFormatting`, `stripFoldingRanges`).
+ * (`stripFormatting`, `stripFoldingRanges`). The code actions also hold the move to a
+ * module worker (`register_move_to_worker`).
  * @template {import('@volar/language-server/node').InitializeResult} T
  * @param {T} initResult
  * @param {import('@volar/language-server/node').InitializeParams} params
@@ -351,6 +355,9 @@ function with_own_handlers(initResult, params) {
 	initResult.capabilities.documentFormattingProvider = true;
 	initResult.capabilities.documentRangeFormattingProvider = true;
 	initResult.capabilities.foldingRangeProvider = true;
+	initResult.capabilities.codeActionProvider = with_move_to_worker_capability(
+		initResult.capabilities.codeActionProvider,
+	);
 	if (closes_tags_on_type(params)) {
 		initResult.capabilities.documentOnTypeFormattingProvider = CLOSING_TAGS_ON_TYPE;
 	}
