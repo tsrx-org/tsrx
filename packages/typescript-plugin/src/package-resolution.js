@@ -137,35 +137,55 @@ export function resolve_package_entry(specifier, from_dir, options = {}) {
 		return undefined;
 	}
 	const host = options.host ?? NODE_CONFIG_HOST;
-	const conditions = options.conditions ?? ['node', 'require', 'default'];
 	for (const package_dir of package_directories(host, from_dir, parsed.name)) {
-		const manifest = read_package_manifest(host, package_dir);
-		for (const target of exports_targets(manifest, parsed.subpath, conditions)) {
-			const resolved = path.resolve(package_dir, target);
-			if (host.fileExists(resolved)) {
-				return resolved;
-			}
+		const resolved = resolve_package_subpath(package_dir, parsed.subpath, {
+			host,
+			conditions: options.conditions,
+		});
+		if (resolved !== undefined) {
+			return resolved;
 		}
-		if (manifest?.exports !== undefined && manifest.exports !== null) {
-			// `exports` is authoritative: nothing else in the package is reachable.
-			continue;
+	}
+	return undefined;
+}
+
+/**
+ * The file a subpath of the package in `package_dir` loads at runtime, resolved
+ * in that package only, as {@link resolve_package_entry} resolves it in each
+ * package it finds.
+ * @param {string} package_dir
+ * @param {string} subpath Without a leading slash; empty for the package root.
+ * @param {{ conditions?: readonly string[], host?: ConfigHost }} [options]
+ * @returns {string | undefined}
+ */
+export function resolve_package_subpath(package_dir, subpath, options = {}) {
+	const host = options.host ?? NODE_CONFIG_HOST;
+	const conditions = options.conditions ?? ['node', 'require', 'default'];
+	const manifest = read_package_manifest(host, package_dir);
+	for (const target of exports_targets(manifest, subpath, conditions)) {
+		const resolved = path.resolve(package_dir, target);
+		if (host.fileExists(resolved)) {
+			return resolved;
 		}
-		const main = typeof manifest?.main === 'string' ? manifest.main : undefined;
-		const targets =
-			parsed.subpath !== '' ? [parsed.subpath] : main !== undefined ? [main, 'index'] : ['index'];
-		for (const target of targets) {
-			const base = path.resolve(package_dir, target);
-			for (const candidate of [
-				base,
-				`${base}.js`,
-				`${base}.cjs`,
-				`${base}.mjs`,
-				`${base}.json`,
-				path.join(base, 'index.js'),
-			]) {
-				if (host.fileExists(candidate)) {
-					return candidate;
-				}
+	}
+	if (manifest?.exports !== undefined && manifest.exports !== null) {
+		// `exports` is authoritative: nothing else in the package is reachable.
+		return undefined;
+	}
+	const main = typeof manifest?.main === 'string' ? manifest.main : undefined;
+	const targets = subpath !== '' ? [subpath] : main !== undefined ? [main, 'index'] : ['index'];
+	for (const target of targets) {
+		const base = path.resolve(package_dir, target);
+		for (const candidate of [
+			base,
+			`${base}.js`,
+			`${base}.cjs`,
+			`${base}.mjs`,
+			`${base}.json`,
+			path.join(base, 'index.js'),
+		]) {
+			if (host.fileExists(candidate)) {
+				return candidate;
 			}
 		}
 	}
