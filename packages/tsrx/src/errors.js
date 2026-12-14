@@ -1,6 +1,6 @@
 /**
 @import * as AST from 'estree';
-@import { CompileError } from '../types/index';
+@import { CompileError, DiagnosticSuggestion } from '../types/index';
 */
 
 /**
@@ -15,9 +15,10 @@
  * @param {AST.CommentWithLocation[]} [comments]
  * @param {string} [code] TSRX's own code, or TypeScript's for a mistake TypeScript also reports
  * @param {CompileError['severity']} [severity]
+ * @param {DiagnosticSuggestion[]} [suggestions]
  * @returns {void}
  */
-export function error(message, filename, node, errors, comments, code, severity) {
+export function error(message, filename, node, errors, comments, code, severity, suggestions) {
 	if (errors && comments && is_error_suppressed(node, comments)) {
 		return;
 	}
@@ -39,6 +40,9 @@ export function error(message, filename, node, errors, comments, code, severity)
 	error.fileName = filename;
 	error.code = code;
 	error.severity = severity;
+	if (suggestions && suggestions.length > 0) {
+		error.suggestions = suggestions;
+	}
 	error.end = node.end ?? undefined;
 	error.loc = !node.loc
 		? undefined

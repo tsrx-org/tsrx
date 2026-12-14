@@ -15,6 +15,10 @@ import {
 	validate_code_block_expression_only,
 	validate_forgotten_statement_container,
 	validate_jsx_spread_child,
+	validate_strict_code_block_setup_statements,
+	validate_strict_for_empty_output,
+	validate_strict_form_button,
+	validate_strict_logical_jsx,
 } from './validation.js';
 import { create_scopes, ScopeRoot } from '../scope.js';
 import { analyze_styles } from './style-analyze.js';
@@ -101,19 +105,72 @@ function visit_render_output(node, { next, path, state }) {
 }
 
 /**
+ * @param {AST.TSRXElementNode} node
+ * @param {{ next: (state?: TSRXAnalysisState) => unknown, path: AST.Node[], state: TSRXAnalysisState }} context
+ */
+function visit_jsx_element(node, context) {
+	const { path, state } = context;
+	if (state.strict) {
+		validate_strict_form_button(
+			node,
+			path,
+			state.filename,
+			state.collect ? state.errors : undefined,
+			state.comments,
+		);
+	}
+	visit_render_output(node, context);
+}
+
+/**
  * @param {AST.JSXCodeBlock} node
  * @param {{ next: (state?: TSRXAnalysisState) => unknown, path: AST.Node[], state: TSRXAnalysisState }} context
  */
 function visit_code_block(node, context) {
 	const { path, state } = context;
+	const errors = state.collect ? state.errors : undefined;
 	validate_code_block_expression_only(
 		node,
 		path.at(-1),
 		state.filename,
-		state.collect ? state.errors : undefined,
+		errors,
 		state.comments,
+		state.strict,
 	);
+	if (state.strict) {
+		validate_strict_code_block_setup_statements(node, state.filename, errors, state.comments);
+	}
 	visit_render_output(node, context);
+}
+
+/**
+ * @param {AST.JSXForExpression} node
+ * @param {{ next: (state?: TSRXAnalysisState) => unknown, path: AST.Node[], state: TSRXAnalysisState }} context
+ */
+function visit_for_expression(node, context) {
+	const { state } = context;
+	if (state.strict) {
+		const errors = state.collect ? state.errors : undefined;
+		validate_strict_for_empty_output(node, state.filename, errors, state.comments);
+	}
+	visit_render_output(node, context);
+}
+
+/**
+ * @param {ESTreeJSX.JSXExpressionContainer} node
+ * @param {{ next: (state?: TSRXAnalysisState) => unknown, path: AST.Node[], state: TSRXAnalysisState }} context
+ */
+function visit_jsx_expression_container(node, { next, path, state }) {
+	if (state.strict) {
+		validate_strict_logical_jsx(
+			node,
+			path.at(-1),
+			state.filename,
+			state.collect ? state.errors : undefined,
+			state.comments,
+		);
+	}
+	next();
 }
 
 /**
@@ -153,15 +210,16 @@ const visitors = {
 	ClassDeclaration: visit_class,
 	ClassExpression: visit_class,
 
-	JSXElement: visit_render_output,
+	JSXElement: visit_jsx_element,
 	JSXFragment: visit_render_output,
 	JSXStyleElement: visit_render_output,
 	JSXCodeBlock: visit_code_block,
 	JSXIfExpression: visit_render_output,
-	JSXForExpression: visit_render_output,
+	JSXForExpression: visit_for_expression,
 	JSXSwitchExpression: visit_render_output,
 	JSXTryExpression: visit_render_output,
 
+	JSXExpressionContainer: visit_jsx_expression_container,
 	JSXSpreadChild: visit_jsx_spread_child,
 };
 
@@ -184,6 +242,7 @@ export function analyze_tsrx(ast, filename, options = {}) {
 	const state = {
 		filename: filename ?? null,
 		collect,
+		strict: !!options.strict,
 		errors,
 		comments,
 		function: null,

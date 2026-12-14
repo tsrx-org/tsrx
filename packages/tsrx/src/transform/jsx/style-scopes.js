@@ -35,7 +35,9 @@ import {
 	prune_css,
 	scope_unmatched_animation_rules,
 } from '../../analyze/prune.js';
+import { TSRX_ERRORS } from '../../diagnostics.js';
 import { error, is_error_suppressed } from '../../errors.js';
+import { css_node_source_position } from '../../parse/style.js';
 import * as b from '../../utils/builders.js';
 import {
 	child_nodes,
@@ -475,6 +477,9 @@ function prepare_scope(own, render_items, holder, state) {
 		sheet.hash = /** @type {string} */ (hash);
 		if (!analyze_scope_css(block, sheet, state)) continue;
 		apply_css_definition_metadata(holder, sheet, elements, refs.length > 0, region_hash);
+		if (ctx.strict && refs.length === 0) {
+			report_unused_css_selectors(block, sheet, state);
+		}
 		ctx.stylesheets.push(sheet);
 		first_sheet ??= sheet;
 	}
@@ -562,6 +567,75 @@ function analyze_scope_css(block, sheet, state) {
 		);
 	}
 	return false;
+}
+
+const CSS_GROUPING_ATRULES = new Set([
+	'media',
+	'supports',
+	'container',
+	'scope',
+	'starting-style',
+	'when',
+	'else',
+	'document',
+	'layer',
+]);
+
+/**
+ * Strict mode: report selectors in a standalone `<style>` block that matched
+ * no elements in the scope. Global selectors, empty rules, non-grouping at-rules
+ * (`@keyframes`, `@font-face`, `@property`, ...), assigned theme blocks, and
+ * `<style ref={...}>` blocks (which export their class map) are skipped.
+ *
+ * @param {AST.JSXStyleElement} block
+ * @param {AST.CSS.StyleSheet} sheet
+ * @param {StyleScopeState} state
+ * @returns {void}
+ */
+function report_unused_css_selectors(block, sheet, state) {
+	const { ctx } = state;
+	if (ctx.collect && ctx.comments && is_error_suppressed(block, ctx.comments)) return;
+
+	/**
+	 * @param {Array<AST.CSS.Rule | AST.CSS.Atrule | AST.CSS.Declaration>} children
+	 */
+	const visit_children = (children) => {
+		for (const node of children) {
+			if (node.type === 'Atrule') {
+				if (node.block && CSS_GROUPING_ATRULES.has(node.name.toLowerCase())) {
+					visit_children(node.block.children);
+				}
+				continue;
+			}
+			if (node.type !== 'Rule') continue;
+			if (node.metadata?.is_global_block || node.block.children.length === 0) continue;
+
+			let any_used = false;
+			for (const selector of node.prelude.children) {
+				if (selector.metadata?.used || selector.metadata?.is_global) {
+					any_used = true;
+					continue;
+				}
+				const pos = css_node_source_position(sheet, selector);
+				const selector_text =
+					typeof pos.start === 'number' && typeof pos.end === 'number' && ctx.source
+						? ctx.source.slice(pos.start, pos.end).trim().replace(/\s+/g, ' ')
+						: '';
+				error(
+					TSRX_ERRORS.STRICT_UNUSED_CSS_SELECTOR(selector_text),
+					ctx.filename,
+					pos,
+					ctx.collect ? ctx.errors : undefined,
+				);
+			}
+
+			if (any_used) {
+				visit_children(node.block.children);
+			}
+		}
+	};
+
+	visit_children(sheet.children);
 }
 
 /**

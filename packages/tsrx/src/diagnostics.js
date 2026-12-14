@@ -122,6 +122,14 @@ export const DIAGNOSTIC_CODES = {
 	DIRECTIVE_BODY_BREAK: 'TSRX2036',
 	/** A `continue` that would leave an `@try`, `@pending`, `@catch`, `@empty` or `@switch` case body, or a nested `@{ … }` block. */
 	DIRECTIVE_BODY_CONTINUE: 'TSRX2037',
+	/** Strict mode: a falsy short-circuit `&&` expression rendering JSX in a template child slot. */
+	STRICT_LOGICAL_JSX: 'TSRX2038',
+	/** Strict mode: an `@for` loop whose body produces no template render output. */
+	STRICT_FOR_EMPTY_OUTPUT: 'TSRX2039',
+	/** Strict mode: a value-only expression statement in `@{ … }` setup that discards its value. */
+	STRICT_CODE_BLOCK_SETUP_STATEMENT: 'TSRX2040',
+	/** Strict mode: a `<button>` inside a `<form>` without an explicit `type` attribute. */
+	STRICT_FORM_BUTTON_MISSING_TYPE: 'TSRX2041',
 
 	/** `<style apply>` carries no expression value. */
 	STYLE_APPLY_VALUE: 'TSRX3001',
@@ -153,6 +161,8 @@ export const DIAGNOSTIC_CODES = {
 	STYLE_IN_EXPRESSION_CONTAINER: 'TSRX3014',
 	/** An `&` with no rule around it in the output, which would match the page's root element. */
 	CSS_NESTING_SELECTOR_PLACEMENT: 'TSRX3015',
+	/** Strict mode: a selector in a standalone `<style>` block that matches no element in its scope. */
+	STRICT_UNUSED_CSS_SELECTOR: 'TSRX3016',
 
 	/** A recognized `import.meta.env.platform.*` flag is used without a selected platform. */
 	PLATFORM_REQUIRED: 'TSRX4001',
@@ -660,6 +670,22 @@ export const TSRX_ERRORS = {
 		'CODE_BLOCK_EXPRESSION_ONLY',
 		'This @{…} code block holds only an expression statement, so it renders nothing. To render the value, end the block with output, such as @{ <>{value}</> }.',
 	),
+	STRICT_LOGICAL_JSX: tsrx(
+		'STRICT_LOGICAL_JSX',
+		'Falsy short-circuit JSX (`expr && <…>`) can leak `0`, `NaN`, or `""` and bypasses compiled `@if` branches. Use `@if (expr) { … }` instead.',
+	),
+	STRICT_FOR_EMPTY_OUTPUT: tsrx(
+		'STRICT_FOR_EMPTY_OUTPUT',
+		'`@for` blocks in templates must render template output. Render an element, fragment, or nested template directive, or use a plain JavaScript `for...of` loop in setup code.',
+	),
+	STRICT_CODE_BLOCK_SETUP_STATEMENT: tsrx(
+		'STRICT_CODE_BLOCK_SETUP_STATEMENT',
+		'This expression statement in `@{ … }` setup discards its value. Assign it, remove it, or render it inside the template output.',
+	),
+	STRICT_FORM_BUTTON_MISSING_TYPE: tsrx(
+		'STRICT_FORM_BUTTON_MISSING_TYPE',
+		'`<button>` inside `<form>` defaults to `type="submit"`. Add an explicit `type` attribute (`type="button"`, `type="submit"`, or `type="reset"`).',
+	),
 
 	// TSRX3xxx
 	STYLE_APPLY_VALUE: tsrx(
@@ -743,6 +769,11 @@ export const TSRX_ERRORS = {
 	STYLE_IN_EXPRESSION_CONTAINER: tsrx(
 		'STYLE_IN_EXPRESSION_CONTAINER',
 		'A <style> block inside an expression container, such as {<style>…</style>}, evaluates to its class map, so as a child it styles nothing. Remove the braces to write a standalone block in the element or fragment it styles: <><style>…</style><div>…</div></>. To reuse the block, assign it: const theme = <style>…</style>.',
+	),
+	STRICT_UNUSED_CSS_SELECTOR: tsrx_with_values('STRICT_UNUSED_CSS_SELECTOR', (selector) =>
+		selector
+			? `Unused CSS selector \`${selector}\` matches no elements in this style scope. Remove it, use \`:global(...)\`, or assign the block as a theme (\`const theme = <style>…</style>\`).`
+			: 'Unused CSS selector matches no elements in this style scope. Remove it, use `:global(...)`, or assign the block as a theme (`const theme = <style>…</style>`).',
 	),
 
 	// TSRX4xxx

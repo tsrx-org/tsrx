@@ -26,6 +26,7 @@ import {
 	reset_consumer_compiler_resolution_caches,
 	resolve_consumer_compiler_for_file,
 	resolve_consumer_platform_for_file,
+	resolve_consumer_strict_for_file,
 } from './consumer-compiler.js';
 import { NODE_CONFIG_HOST } from './config-host.js';
 import { extract_css_regions, transform_tsrx } from './transform.js';
@@ -255,11 +256,16 @@ export function getTsrxLanguagePlugin(options = {}) {
 				}
 				log('Creating virtual code for:', file_name);
 				try {
-					return new TSRXVirtualCode(file_name, snapshot, compiler, (required) =>
-						resolve_consumer_platform_for_file(file_name, {
-							...compiler_resolution_options,
-							requirePlatformResolution: required,
-						}),
+					return new TSRXVirtualCode(
+						file_name,
+						snapshot,
+						compiler,
+						(required) =>
+							resolve_consumer_platform_for_file(file_name, {
+								...compiler_resolution_options,
+								requirePlatformResolution: required,
+							}),
+						() => resolve_consumer_strict_for_file(file_name, compiler_resolution_options),
 					);
 				} catch (err) {
 					logError('Failed to create virtual code for:', file_name, ':', err);
@@ -342,6 +348,8 @@ export class TSRXVirtualCode {
 	tsrx;
 	/** @type {((required: boolean) => 'web' | 'ios' | 'android' | undefined) | undefined} */
 	platformProvider;
+	/** @type {(() => boolean | undefined) | undefined} */
+	strictProvider;
 	/** @type {string} */
 	generatedCode = '';
 	/** @type {VirtualCode['embeddedCodes']} */
@@ -380,13 +388,15 @@ export class TSRXVirtualCode {
 	 * @param {IScriptSnapshot} snapshot
 	 * @param {TSRXCompilerModule} tsrx
 	 * @param {(required: boolean) => 'web' | 'ios' | 'android' | undefined} [platform_provider]
+	 * @param {() => boolean | undefined} [strict_provider]
 	 */
-	constructor(file_name, snapshot, tsrx, platform_provider) {
+	constructor(file_name, snapshot, tsrx, platform_provider, strict_provider) {
 		log('Initializing TSRXVirtualCode for:', file_name);
 
 		this.fileName = file_name;
 		this.tsrx = tsrx;
 		this.platformProvider = platform_provider;
+		this.strictProvider = strict_provider;
 		this.snapshot = snapshot;
 		this.sourceSnapshot = snapshot;
 		this.originalCode = snapshot.getText(0, snapshot.getLength());
@@ -461,6 +471,7 @@ export class TSRXVirtualCode {
 		let result;
 		try {
 			const platform = this.platformProvider?.(source_uses_platform_flag(newCode));
+			const strict = this.strictProvider?.();
 			// If user typed a ".", compile without it and then stitch it back into
 			// the generated output so completions can still resolve.
 			if (isDotTyped && dotPosition >= 0) {
@@ -469,7 +480,7 @@ export class TSRXVirtualCode {
 					newCode.substring(0, dotPosition) + newCode.substring(dotPosition + 1);
 
 				log('Compiling without typed dot at position', dotPosition);
-				result = transform_tsrx(this.tsrx, this.fileName, codeWithoutDot, { platform });
+				result = transform_tsrx(this.tsrx, this.fileName, codeWithoutDot, { platform, strict });
 
 				if (!result.fatalError && result.text && result.mappings.length > 0) {
 					log('Compilation without dot successful');
@@ -483,7 +494,7 @@ export class TSRXVirtualCode {
 				}
 			} else {
 				log('Compiling TSRX code...');
-				result = transform_tsrx(this.tsrx, this.fileName, newCode, { platform });
+				result = transform_tsrx(this.tsrx, this.fileName, newCode, { platform, strict });
 			}
 		} catch (e) {
 			// Platform resolution failed (invalid tsconfig): treat it like a compile failure.

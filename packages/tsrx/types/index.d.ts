@@ -63,6 +63,24 @@ export function getStyleElementStylesheet(
 ): AST.CSS.StyleSheet | null;
 
 /**
+ * A single character-range replacement in the authored `.tsrx` source.
+ */
+export interface DiagnosticEdit {
+	start: number;
+	end: number;
+	text: string;
+}
+
+/**
+ * A structured fix suggestion attached to a {@link CompileError}.
+ */
+export interface DiagnosticSuggestion {
+	code?: string;
+	message: string;
+	edits: DiagnosticEdit[];
+}
+
+/**
  * Compile error interface
  */
 export interface CompileError extends Error {
@@ -87,6 +105,11 @@ export interface CompileError extends Error {
 	 * drops it.
 	 */
 	severity?: 'error' | 'warning';
+	/**
+	 * Optional structured source edits that fix this diagnostic (character
+	 * offsets into the authored `.tsrx` source).
+	 */
+	suggestions?: DiagnosticSuggestion[];
 }
 
 /** Platform selected for compile-time `import.meta.env.platform` flags. */
@@ -134,6 +157,10 @@ export interface CompileOptions {
 	 * or mismatched tags it recovers (TSRX1001, TSRX1002).
 	 */
 	loose?: boolean;
+	/**
+	 * Enables strict template canonicality checks (`tsrx.strict`).
+	 */
+	strict?: boolean;
 }
 
 export type NameSpace = 'html' | 'svg' | 'mathml';
@@ -1714,12 +1741,15 @@ export interface AnalyzeOptions extends ParseOptions, Pick<CompileOptions, 'mode
 export interface TSRXAnalysisOptions extends ParseOptions {
 	typeOnly?: boolean;
 	to_ts?: boolean;
+	/** Enables strict template canonicality checks (`tsrx.strict`). */
+	strict?: boolean;
 }
 
 /** Traversal state used by the target-neutral TSRX semantic analysis pass. */
 export interface TSRXAnalysisState {
 	filename: string | null;
 	collect: boolean;
+	strict: boolean;
 	errors: CompileError[];
 	comments: AST.CommentWithLocation[];
 	function: AST.Function | null;
@@ -2467,6 +2497,8 @@ export type RuntimeImportMode = 'compiler' | 'direct';
 export interface BaseCompileOptions {
 	collect?: boolean;
 	loose?: boolean;
+	/** Enables strict template canonicality checks (`tsrx.strict`). */
+	strict?: boolean;
 	/** Selects the compile-time platform branch. No platform is implied when omitted. */
 	platform?: Platform;
 	/**

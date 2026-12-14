@@ -47,7 +47,9 @@ function name_of(entry) {
 
 const CASES = ERROR_EXAMPLES.map((example) => {
 	const name = name_of(example.error);
-	const directory = COMPILER_DIRECTORIES[example.compiler ?? ''] ?? '';
+	const directory = example.strict
+		? 'strict/'
+		: (COMPILER_DIRECTORIES[example.compiler ?? ''] ?? '');
 	return { name, example, file: `${directory}${name}.tsrx` };
 });
 
@@ -84,7 +86,12 @@ describe('error examples', () => {
 	it.for(CASES)('$name: the compiler reports it', ({ name, example }) => {
 		const compiler = COMPILERS[example.compiler ?? '@tsrx/react'];
 		expect(compiler, `add ${example.compiler} to COMPILERS`).toBeDefined();
-		const result = transform_tsrx(compiler, `${name}.tsrx`, example.source);
+		const result = transform_tsrx(
+			compiler,
+			`${name}.tsrx`,
+			example.source,
+			example.strict ? { strict: true } : undefined,
+		);
 		const reported = result.fatalError ? [result.fatalError] : result.errors;
 		if (KNOWN_PROBLEMS.get(example.error)?.problem === 'lost') {
 			expect(reported, 'Reported now: remove its record from KNOWN_PROBLEMS').toEqual([]);
@@ -113,10 +120,11 @@ describe('error examples through TypeScript 7', () => {
 		/**
 		 * @param {string} compiler
 		 * @param {Record<string, string>} [jsx]
+		 * @param {boolean} [strict]
 		 */
-		const tsconfig = (compiler, jsx = { jsx: 'react-jsx' }) =>
+		const tsconfig = (compiler, jsx = { jsx: 'react-jsx' }, strict = false) =>
 			JSON.stringify({
-				tsrx: { compiler },
+				tsrx: strict ? { compiler, strict: true } : { compiler },
 				compilerOptions: {
 					strict: true,
 					...jsx,
@@ -133,6 +141,7 @@ describe('error examples through TypeScript 7', () => {
 			{
 				'tsconfig.json': tsconfig('@tsrx/react'),
 				'main.ts': 'export {};\n',
+				'strict/tsconfig.json': tsconfig('@tsrx/react', { jsx: 'react-jsx' }, true),
 				'solid/tsconfig.json': tsconfig('@tsrx/solid'),
 				'vue/tsconfig.json': tsconfig('@tsrx/vue', {
 					jsx: 'preserve',

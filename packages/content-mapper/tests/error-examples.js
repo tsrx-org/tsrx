@@ -15,6 +15,7 @@ import { TS_ERRORS, TSRX_ERRORS, UPSTREAM_ERRORS } from '@tsrx/core/diagnostics'
  * @property {ErrorEntry} error
  * @property {string} source
  * @property {string} [compiler] The compiler package, for an error only some targets report (default `@tsrx/react`).
+ * @property {boolean} [strict] Enable `tsrx.strict` for the example.
  * @property {ErrorEntry[]} [also] Other entries the source reports too, for the reason its record in {@link KNOWN_PROBLEMS} gives.
  * @property {boolean} [warning] The compiler reports it as a warning, which the content mapper leaves out, so on TypeScript 7 it shows nowhere.
  */
@@ -586,6 +587,45 @@ export function C() @{
 		warning: true,
 	},
 	{
+		error: TSRX_ERRORS.STRICT_LOGICAL_JSX,
+		strict: true,
+		source: `export function C(props: { count: number }) @{
+	<div>{props.count && <span />}</div>
+}
+`,
+	},
+	{
+		error: TSRX_ERRORS.STRICT_FOR_EMPTY_OUTPUT,
+		strict: true,
+		source: `export function C(props: { items: string[] }) @{
+	<ul>
+		@for (const item of props.items) {
+			const x = item;
+		}
+	</ul>
+}
+`,
+	},
+	{
+		error: TSRX_ERRORS.STRICT_CODE_BLOCK_SETUP_STATEMENT,
+		strict: true,
+		source: `export function C(props: { name: string }) @{
+	props.name;
+	<p>Hi</p>
+}
+`,
+	},
+	{
+		error: TSRX_ERRORS.STRICT_FORM_BUTTON_MISSING_TYPE,
+		strict: true,
+		source: `export function C() @{
+	<form>
+		<button>Cancel</button>
+	</form>
+}
+`,
+	},
+	{
 		error: TSRX_ERRORS.STYLE_APPLY_VALUE,
 		source: `export function C() @{
 	<>
@@ -807,6 +847,21 @@ export {};
 			}
 		</style>
 		<div class="a" />
+	</>
+}
+`,
+	},
+	{
+		error: TSRX_ERRORS.STRICT_UNUSED_CSS_SELECTOR,
+		strict: true,
+		source: `export function C() @{
+	<>
+		<style>
+			.unused {
+				color: red;
+			}
+		</style>
+		<div class="used" />
 	</>
 }
 `,
