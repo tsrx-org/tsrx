@@ -9080,9 +9080,19 @@ function normalize_host_ref_spreads(attrs, is_host, transform_context) {
 				};
 				// A spread bag may be nullish (`{...props.optional}`) and spread to
 				// nothing, as in native JSX, so its ref is read without throwing.
+				// In the editor output the read carries the spread's location, so
+				// TypeScript's error on it (a ref that doesn't fit the element) maps to
+				// the spread (#1636). A build keeps its source map as it was.
+				const spread_ref_loc = transform_context.typeOnly && has_location(attr) ? attr : undefined;
+				const spread_ref_read = b.maybe_member(
+					clone_identifier(normalized_id),
+					'ref',
+					spread_ref_loc,
+				);
+				if (spread_ref_loc) spread_ref_read.expression.metadata.spread_ref_read = true;
 				const ref_attr = b.jsx_attribute(
 					b.jsx_id('ref'),
-					to_jsx_expression_container(b.maybe_member(clone_identifier(normalized_id), 'ref'), attr),
+					to_jsx_expression_container(spread_ref_read, attr),
 					false,
 					has_location(attr) ? attr : undefined,
 				);

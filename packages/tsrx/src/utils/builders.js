@@ -422,12 +422,13 @@ export function member(object, property, computed = false, optional = false, loc
 /**
  * @param {AST.Expression} object
  * @param {string | AST.Identifier} property
+ * @param {AST.NodeWithLocation} [loc_info]
  * @returns {AST.ChainExpression}
  */
-export function maybe_member(object, property) {
+export function maybe_member(object, property, loc_info) {
 	return {
 		type: 'ChainExpression',
-		expression: member(object, property, false, true),
+		expression: member(object, property, false, true, loc_info),
 		metadata: { path: [] },
 	};
 }
