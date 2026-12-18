@@ -31,6 +31,9 @@
         "node",
         "dist/server.js"
       ],
+      "extensions": [
+        ".tsrx"
+      ],
       "dynamicConfig": true
     }
   },
