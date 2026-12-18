@@ -1,5 +1,34 @@
 # @tsrx/language-server
 
+## 0.7.29
+
+### Patch Changes
+
+- [#1634](https://github.com/tsrx-org/tsrx/pull/1634)
+  [`eab0ea0`](https://github.com/tsrx-org/tsrx/commit/eab0ea0e8b8b9567ea220690edde7ca0afe0a012)
+  Thanks [@trueadm](https://github.com/trueadm)! - In an Octane project, the code
+  actions at the cursor in a `.tsrx` file now include "Move to module worker"
+  (`refactor.move.moduleWorker`,
+  [#1630](https://github.com/tsrx-org/tsrx/issues/1630)). It moves the handler,
+  `useEffect`, `useMemo` callback or render region at the cursor of a Strong
+  module into an export of the file's `module worker` block, and calls that export
+  in its place. Octane's compiler decides what can move and writes the edits: the
+  server calls the `moveToWorker` export of the project's `octane/compiler`, from
+  the same Octane as `octane/compiler/volar`
+  ([octanejs/octane#3535](https://github.com/octanejs/octane/pull/3535)), and
+  offers nothing with an Octane release that does not export it. When a worker
+  would not help, or the move would change what the code does, the action is shown
+  disabled with Octane's reason. The moved code is awaited, so the action is a
+  refactor the author runs: it is never a quick fix, and "fix all" and code
+  actions on save never apply it.
+- Updated dependencies
+  [[`6b90a22`](https://github.com/tsrx-org/tsrx/commit/6b90a22271246d326be9b2d849e63404b5feedb4),
+  [`400d1bb`](https://github.com/tsrx-org/tsrx/commit/400d1bbc1dab2684b38c92dc5eb138866a6230d3),
+  [`c6098c8`](https://github.com/tsrx-org/tsrx/commit/c6098c89f05fb85d009416c9b8d7ad44392f7cc5),
+  [`c10edda`](https://github.com/tsrx-org/tsrx/commit/c10edda6909ee6e6bf52a94861dfeac6ec2d7ba4)]:
+  - @tsrx/core@0.13.4
+  - @tsrx/typescript-plugin@0.7.29
+
 ## 0.7.28
 
 ### Patch Changes
