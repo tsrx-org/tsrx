@@ -216,6 +216,14 @@ const e = impure (x = /\\)/) + 1;`),
 		);
 	});
 
+	it('modify such an arrow function after more than one modifier', () => {
+		expect(
+			modified_functions(`const a = impure suspends (re = /\\)/) => re;
+const b = impure suspends <T,>(x: T, label = <p>Don't</p>): T => x;`),
+		).toEqual(['impure suspends <anonymous>', 'impure suspends <anonymous>']);
+		expect(parse_error('const f = impure suspends (x = /\\)/);')).toBe("TS1005 ',' expected.");
+	});
+
 	it('modify an arrow function with a return type in a conditional only in parentheses', () => {
 		// `flag ? impure (a) : b => b` calls `impure`, so after `?` a `:` after the
 		// parameters ends the operand.
@@ -333,6 +341,13 @@ class H {
 		expect(parse_error('export async suspends impure function f() {}')).toBe(
 			'TSRX4004 `suspends` modifier must precede `async` modifier.',
 		);
+		// A regular expression in the parameters hides the `=>` from the text scan.
+		expect(parse_error('const f = suspends impure (re = /\\)/) => re;')).toBe(
+			'TSRX4004 `impure` modifier must precede `suspends` modifier.',
+		);
+		expect(parse_error('const f = async impure (re = /\\)/) => re;')).toBe(
+			'TSRX4004 `impure` modifier must precede `async` modifier.',
+		);
 		expect(parse_error('class C { async suspends m() {} }')).toBe(
 			'TSRX4004 `suspends` modifier must precede `async` modifier.',
 		);
@@ -347,12 +362,15 @@ class H {
 async impure function f() {}
 impure impure function g() {}
 export impure function ok() {}
-export async suspends function h() {}`),
+export async suspends function h() {}
+const k = async suspends (re = /\\)/) => { async impure function inner() {} };`),
 		).toEqual([
 			'TSRX4004@0 `impure` must be followed by a function on the same line.',
 			'TSRX4004@21 `impure` modifier must precede `async` modifier.',
 			'TSRX4004@51 `impure` modifier already seen.',
 			'TSRX4004@118 `suspends` modifier must precede `async` modifier.',
+			'TSRX4004@159 `suspends` modifier must precede `async` modifier.',
+			'TSRX4004@191 `impure` modifier must precede `async` modifier.',
 		]);
 	});
 });

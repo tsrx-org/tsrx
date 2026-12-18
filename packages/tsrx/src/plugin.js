@@ -2163,16 +2163,21 @@ const OPERAND_FOLLOWING_WORDS = new Set([
 ]);
 
 /**
- * The function modifier, `impure` or `suspends`, whose word starts at `i`, or
- * null. The word may go on (`impurely`): see `function_modifier_target`.
+ * The function modifier, `impure` or `suspends`, that is the word at `i`, or
+ * null, as for a longer word (`impurely`, `impure\u0078`).
  * @param {string} input
  * @param {number} i
  * @returns {FunctionModifier | null}
  */
 function function_modifier_at(input, i) {
-	if (input.startsWith('impure', i)) return 'impure';
-	if (input.startsWith('suspends', i)) return 'suspends';
-	return null;
+	const modifier = input.startsWith('impure', i)
+		? 'impure'
+		: input.startsWith('suspends', i)
+			? 'suspends'
+			: null;
+	if (modifier === null) return null;
+	const after = /** @type {number} */ (input.codePointAt(i + modifier.length));
+	return is_identifier_char(after, true) || after === CharCode.backslash ? null : modifier;
 }
 
 /**
@@ -2369,10 +2374,7 @@ function is_arrow_head(input, i, colon_ends_operand) {
  * @returns {number}
  */
 function function_modifier_target(input, start, modifier, colon_ends_operand) {
-	const end = start + modifier.length;
-	const after = /** @type {number} */ (input.codePointAt(end));
-	if (is_identifier_char(after, true) || after === CharCode.backslash) return -1;
-	const target = skip_inline_space_and_comments_from(input, end);
+	const target = skip_inline_space_and_comments_from(input, start + modifier.length);
 	if (target === -1) return -1;
 	const ch = input.charCodeAt(target);
 	if (ch === CharCode.openParen) {
@@ -5124,41 +5126,62 @@ export function TSRXPlugin(config) {
 					!this.containsEsc &&
 					this.potentialArrowAt === this.start
 				) {
-					const arrow = this.#parseModifiedArrow(this.value, forInit);
+					const arrow = this.#parseModifiedArrow(forInit);
 					if (arrow) return arrow;
 				}
 				return super.parseExprAtom(refDestructuringErrors, forInit, forNew);
 			}
 
 			/**
-			 * The arrow function that the current token, an `impure` or `suspends`
-			 * that `readWord` read as a name, modifies. `function_modifier_target`
-			 * finds the end of an arrow function's parameters in the text, so a
-			 * bracket or quote in a regular expression or JSX text there hides its
-			 * `=>` (`impure (re = /\)/) => re`). The parser reads them here instead,
-			 * on from the `(` or `<` as `readWord` reads past a modifier. `null` when
-			 * no arrow function starts there, as in `impure (x)`, or, after `?` or
-			 * `case`, one with a return type (see `is_arrow_head`).
-			 * @param {FunctionModifier} modifier
+			 * The arrow function that the modifiers from `first` on modify, when
+			 * `readWord` read the first as a name: the current token, or after the
+			 * `async` that is (`async impure (…) => …`, out of order).
+			 * `function_modifier_target` finds the end of an arrow function's
+			 * parameters in the text, so a bracket or quote in a regular expression
+			 * or JSX text there hides its `=>` (`impure (re = /\)/) => re`). The
+			 * parser reads them here instead, on from the `(` or `<` after the
+			 * modifiers, which it notes as `readWord` does, and reports after `async`
+			 * as `#checkModifierAfterWord` does once the arrow function is read.
+			 * `null` when no arrow function starts there, as in `impure (x)`, or,
+			 * after `?` or `case`, one with a return type (see `is_arrow_head`).
 			 * @param {Parameters<Parse.Parser['parseExprAtom']>[1]} forInit
+			 * @param {number} [first] Where the first modifier starts
 			 * @returns {AST.ArrowFunctionExpression | null}
 			 */
-			#parseModifiedArrow(modifier, forInit) {
+			#parseModifiedArrow(forInit, first = this.start) {
 				const start = this.start;
-				const target = skip_inline_space_and_comments_from(this.input, this.end);
+				const after_async = first !== start;
+				/** @type {Array<{ modifier: FunctionModifier, at: number }>} */
+				const words = [];
+				let target = first;
+				for (
+					let modifier = function_modifier_at(this.input, target);
+					modifier !== null;
+					modifier = target === -1 ? null : function_modifier_at(this.input, target)
+				) {
+					words.push({ modifier, at: target });
+					target = skip_inline_space_and_comments_from(this.input, target + modifier.length);
+				}
 				const ch = target === -1 ? -1 : this.input.charCodeAt(target);
-				if (ch !== CharCode.openParen && ch !== CharCode.lessThan) return null;
+				if (words.length === 0 || (ch !== CharCode.openParen && ch !== CharCode.lessThan)) {
+					return null;
+				}
 				const colon_ends_operand = this.preToken === tt.question || this.preToken === tt._case;
 				const result = this.tryParse((abort) => {
-					// `#noteFunctionModifier` locates the modifier at `pos`.
-					this.pos = start;
-					this.#noteFunctionModifier(modifier, start, target, false);
-					// The token before the modifier, which an expression can follow.
+					for (const [i, { modifier, at }] of words.entries()) {
+						// `#noteFunctionModifier` locates the first modifier at `pos`.
+						this.pos = at;
+						this.#noteFunctionModifier(modifier, at, words[i + 1]?.at ?? target, after_async);
+					}
 					this.pos = target;
-					this.type = /** @type {Parse.TokenType} */ (this.preToken);
-					this.value = this.preValue;
-					this.exprAllowed = true;
-					this.nextToken();
+					if (!after_async) {
+						// The token before the modifiers, which an expression can follow.
+						this.type = /** @type {Parse.TokenType} */ (this.preToken);
+						this.value = this.preValue;
+						this.exprAllowed = true;
+						this.nextToken();
+					}
+					// After `async`, the current token, the next one is read at `target`.
 					const node = this.parseMaybeAssign(forInit);
 					if (
 						node.type !== 'ArrowFunctionExpression' ||
@@ -5169,7 +5192,19 @@ export function TSRXPlugin(config) {
 					}
 					return /** @type {AST.ArrowFunctionExpression} */ (node);
 				});
-				return result.aborted || result.thrown ? null : result.node;
+				if (result.aborted || result.thrown) return null;
+				for (const { modifier, at } of after_async ? words : []) {
+					const errors = this.#errors;
+					const length = errors?.length ?? 0;
+					this.#raiseCheckerError(
+						at,
+						TSRX_ERRORS.FUNCTION_MODIFIER_ORDER(modifier, 'async'),
+						at + modifier.length,
+					);
+					// Among the errors in the arrow function, which were read first.
+					if (errors && errors.length > length) this.#placeLateError(errors, length);
+				}
+				return result.node;
 			}
 
 			// UPSTREAM(sveltejs/acorn-typescript#175): remove once a release includes the fix
@@ -5193,6 +5228,10 @@ export function TSRXPlugin(config) {
 				const word = this.lookahead();
 				// Not past a token that isn't a word, which could start a template.
 				if (!Parser.acornTypeScript.tokenIsIdentifier(word.type)) return undefined;
+				if (word.type === tt.name && this.#functionModifiers) {
+					const arrow = this.#parseModifiedArrow(forInit, word.start);
+					if (arrow) return arrow;
+				}
 				const after = this.lookahead(2);
 				if (
 					word.type !== tt.name &&

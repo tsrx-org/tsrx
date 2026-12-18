@@ -2827,6 +2827,10 @@ const user = use(load(id))
 			"const g = suspends ({ label = <p>Don't</p> }) => label",
 			"const g = suspends ({ label = <p>Don't</p> }) => label;\n",
 		);
+		await expectFormat(
+			"const h = impure suspends (re = /[)']/) => re",
+			"const h = impure suspends (re = /[)']/) => re;\n",
+		);
 	});
 
 	test('keeps the modifiers with arrowParens "avoid"', async () => {
@@ -2841,6 +2845,7 @@ const user = use(load(id))
 		await expect_reported('const f = async suspends (x) => x;\n', 'TSRX4004', '1:17');
 		await expect_reported('async impure function g() {}\n', 'TSRX4004', '1:7');
 		await expect_reported('export async impure function g() {}\n', 'TSRX4004', '1:14');
+		await expect_reported('const f = async impure (re = /\\)/) => re;\n', 'TSRX4004', '1:17');
 	});
 
 	test('prints a repeated or misordered modifier once, in order', async () => {
