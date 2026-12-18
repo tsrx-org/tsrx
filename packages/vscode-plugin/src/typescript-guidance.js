@@ -34,7 +34,7 @@ const FIX_COMMAND = 'tsrx.typescript.fix';
  *   so nothing checks the file.
  *
  * `project` is the TypeScript package the file's project installs. `from` says where
- * the settings tell the TypeScript 7 extension to take its compiler from. `workspace_tsdk_ignored`
+ * the TypeScript 7 extension takes the compiler from, going by the settings. `workspace_tsdk_ignored`
  * says that the server runs another compiler than the one a `tsdk` setting in the
  * workspace names, because the user has not allowed that setting.
  * @typedef {{
@@ -47,6 +47,14 @@ const FIX_COMMAND = 'tsrx.typescript.fix';
  */
 
 /**
+ * Whether a TypeScript 7 version runs the mapper. A local build's version says nothing,
+ * so it counts.
+ * @param {string} version
+ */
+const checks_tsrx = (version) =>
+	version === 'unknown' || version === 'local' || has_content_mapper_protocol(version);
+
+/**
  * @param {import('vscode').Uri} uri
  * @returns {TypeScriptStatus}
  */
@@ -57,13 +65,19 @@ export function typescript_status(uri) {
 	// What the settings predict is all there is until the server reports, and on extension
 	// 1.0.1, which never does.
 	const running = running_compiler();
-	const version = running?.version ?? compiler.version;
-	const supported =
-		version === 'unknown' || version === 'local' || has_content_mapper_protocol(version);
+	// The TypeScript 7 extension runs a workspace setting only once the user allows it, and
+	// asks when it starts. So until the server reports, a setting that cannot check .tsrx
+	// files leaves them unchecked only if what runs without it cannot check them either.
+	const fallback =
+		!running && compiler.scope === 'workspace' && !checks_tsrx(compiler.version)
+			? typescript_7_compiler({ workspace: false })
+			: undefined;
+	const expected = fallback && checks_tsrx(fallback.version) ? fallback : compiler;
+	const version = running?.version ?? expected.version;
 	return {
-		kind: supported ? 'typescript-7' : 'typescript-7-unsupported',
+		kind: checks_tsrx(version) ? 'typescript-7' : 'typescript-7-unsupported',
 		version,
-		from: compiler.from,
+		from: expected.from,
 		project,
 		workspace_tsdk_ignored:
 			compiler.scope === 'workspace' &&
