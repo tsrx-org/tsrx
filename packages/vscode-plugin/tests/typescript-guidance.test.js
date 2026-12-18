@@ -469,6 +469,37 @@ describe('which TypeScript serves .tsrx files', () => {
 		});
 	});
 
+	it('expects what runs without a workspace setting naming 7.0 until the server reports, if that checks .tsrx files', () => {
+		use_tsgo();
+		const directory = path.join(workspace, 'node_modules', 'typescript');
+		write_typescript(directory, '7.0.2');
+		set('js/ts', 'tsdk.path', { workspaceValue: 'node_modules/typescript' });
+		// Extension 1.0.2: its own 7.0.2 cannot check them either.
+		install('TypeScriptTeam.native-preview', NATIVE_PREVIEW);
+		expect(typescript_status(app_file())).toMatchObject({
+			kind: 'typescript-7-unsupported',
+			version: '7.0.2',
+			from: 'setting',
+		});
+		// Extension 1.1.0, whose 7.1.2 runs while the user has not allowed the setting.
+		install('TypeScriptTeam.native-preview', { bundledTypeScriptVersion: '7.1.2' });
+		expect(typescript_status(app_file())).toMatchObject({
+			kind: 'typescript-7',
+			version: '7.1.2',
+			from: 'bundled',
+		});
+		follow_extension_api()({
+			version: '7.0.2',
+			packageJsonPath: path.join(directory, 'package.json'),
+		});
+		expect(typescript_status(app_file())).toMatchObject({
+			kind: 'typescript-7-unsupported',
+			version: '7.0.2',
+			from: 'setting',
+			workspace_tsdk_ignored: false,
+		});
+	});
+
 	it('takes a workspace setting as allowed once the server reports its package', () => {
 		install('TypeScriptTeam.native-preview', NATIVE_PREVIEW);
 		use_tsgo();
@@ -616,10 +647,10 @@ describe('which TypeScript serves .tsrx files', () => {
 		write_typescript(old_nightly, '7.1.0-dev.20260918.1');
 		write_typescript(current_nightly, '7.1.0-dev.20260930.4');
 		write_typescript(typescript_6, '6.0.3');
-		set('js/ts', 'tsdk.path', { globalValue: current_nightly, workspaceValue: old_nightly });
+		set('js/ts', 'tsdk.path', { globalValue: old_nightly, workspaceValue: current_nightly });
 		expect(typescript_status(app_file())).toMatchObject({
-			kind: 'typescript-7-unsupported',
-			version: '7.1.0-dev.20260918.1',
+			kind: 'typescript-7',
+			version: '7.1.0-dev.20260930.4',
 		});
 		set('js/ts', 'tsdk.path', { workspaceValue: path.join(typescript_6, 'lib') });
 		expect(typescript_status(app_file()).version).toBe('7.0.2');
@@ -930,6 +961,23 @@ describe('status item and notices in the editor', () => {
 		expect(host.executeCommand).toHaveBeenCalledExactlyOnceWith(
 			'typescript.native-preview.selectVersion',
 		);
+	});
+
+	it('waits for the report before saying a workspace setting naming 7.0 leaves files unchecked, when the extension has 7.1', () => {
+		install('TypeScriptTeam.native-preview', { bundledTypeScriptVersion: '7.1.2' });
+		host.showWarningMessage.mockResolvedValue(undefined);
+		const directory = path.join(workspace, 'node_modules', 'typescript');
+		write_typescript(directory, '7.0.2');
+		set('js/ts', 'tsdk.path', { workspaceValue: 'node_modules/typescript' });
+		const guidance = activate_typescript_guidance(context());
+		expect(guidance.status()).toMatchObject({ kind: 'typescript-7', version: '7.1.2' });
+		expect(guidance.shown).toEqual([]);
+		follow_extension_api()({
+			version: '7.0.2',
+			packageJsonPath: path.join(directory, 'package.json'),
+		});
+		expect(guidance.status()?.kind).toBe('typescript-7-unsupported');
+		expect(guidance.shown.map((notice) => notice.id)).toEqual(['typescript-7-unsupported']);
 	});
 
 	it("points TypeScript 7 at the folder's package under its own name", async () => {

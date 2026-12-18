@@ -244,13 +244,16 @@ function bundled_version(extension) {
  * A package in `node_modules` does not count. The TypeScript 7 extension only offers
  * one, and runs it once the user accepts, which writes it to `js/ts.tsdk.path` in the
  * workspace settings.
+ * @param {{ workspace?: boolean }} [options] `workspace: false` leaves out the workspace's
+ *   `tsdk` settings, for what runs while the user has not allowed them.
  * @returns {TypeScript7Compiler | undefined} `undefined` when no TypeScript 7 server
  *   extension is installed.
  */
-export function typescript_7_compiler() {
+export function typescript_7_compiler({ workspace = true } = {}) {
 	const server = typescript_7_server_extension();
 	if (!server) return undefined;
 	for (const candidate of tsdk_candidates()) {
+		if (!workspace && candidate.scope > 1) continue;
 		const compiler = tsdk_compiler(candidate.value);
 		if (compiler) {
 			return {
