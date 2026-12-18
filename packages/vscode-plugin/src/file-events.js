@@ -25,9 +25,7 @@ const INSTALL_MARKER_FILE_NAMES = new Set([
  * Whether the TSRX language server needs a file event, from the file's path relative
  * to its workspace folder. VS Code's default `files.watcherExclude` watches
  * `node_modules` and build output, so the server's watcher for JSON files sees every
- * package.json a dev server writes there. vscode-languageclient holds file events
- * until none has arrived for 250 ms, so a steady stream of them grows that queue in
- * the extension host without limit. The server ignores the events in generated
+ * package.json a dev server writes there. The server ignores the events in generated
  * directories except the ones kept here: a TypeScript config (a project can extend
  * one, such as `.nuxt/tsconfig.json`), and a file that shows an install finished (an
  * install marker, or the manifest of a package installed directly in a
@@ -64,15 +62,75 @@ export function is_needed_file_event(relative_path) {
 	);
 }
 
+/** @typedef {import('vscode-languageclient/node').FileEvent} FileEvent */
+/** @typedef {(event: FileEvent, next: (event: FileEvent) => Promise<void>) => Promise<void>} FileEventMiddleware */
+
+// The LSP's `FileChangeType`.
+const CREATED = 1;
+const CHANGED = 2;
+const DELETED = 3;
+
+/**
+ * What a file's pending event and a later one amount to, as VS Code's own watcher
+ * coalesces them: created then deleted is nothing, deleted then created is a change,
+ * and created then changed is still created.
+ * @param {FileEvent['type']} earlier
+ * @param {FileEvent['type']} later
+ * @returns {FileEvent['type'] | undefined}
+ */
+function coalesce(earlier, later) {
+	if (earlier === CREATED) return later === DELETED ? undefined : CREATED;
+	if (earlier === DELETED && later === CREATED) return CHANGED;
+	return later;
+}
+
+/**
+ * Hold file events in the extension and pass them on as one batch `delay` ms after
+ * the first, one per file. vscode-languageclient queues every event and sends the
+ * queue only once none has arrived for 250 ms, with no maximum wait, so a steady
+ * stream from dev servers and watch builds grew that queue in the extension host
+ * until VS Code killed the window (#1084). Batched, the client sees a quiet 250 ms
+ * after each batch and sends it, and the extension host holds at most one event per
+ * changed file. A batch that comes due after the client stopped is dropped, as the
+ * client drops its own queue.
+ * @param {() => boolean} running Whether the client has not stopped.
+ * @param {number} delay More than the client's 250 ms.
+ * @returns {FileEventMiddleware}
+ */
+function batch_file_events(running, delay) {
+	/** @type {Map<string, FileEvent>} */
+	let pending = new Map();
+	/** @type {Promise<void> | undefined} */
+	let batch;
+	/** @type {(event: FileEvent) => Promise<void>} */
+	let pass_on;
+	return (event, next) => {
+		pass_on = next;
+		const earlier = pending.get(event.uri);
+		const type = earlier ? coalesce(earlier.type, event.type) : event.type;
+		if (type === undefined) pending.delete(event.uri);
+		else pending.set(event.uri, { uri: event.uri, type });
+		return (batch ??= new Promise((resolve) => setTimeout(resolve, delay)).then(async () => {
+			const events = [...pending.values()];
+			pending = new Map();
+			batch = undefined;
+			if (running()) await Promise.all(events.map((pending_event) => pass_on(pending_event)));
+		}));
+	};
+}
+
 /**
  * The `didChangeWatchedFile` middleware: forward only the file events the server
- * needs (`is_needed_file_event`).
+ * needs (`is_needed_file_event`), in batches (`batch_file_events`).
  * @param {(uri: string) => string} relative_path The path of a file URI relative to
  *   its workspace folder (`vscode.workspace.asRelativePath`), or the whole path when no
  *   workspace folder holds it.
- * @returns {(event: import('vscode-languageclient/node').FileEvent, next: (event: import('vscode-languageclient/node').FileEvent) => Promise<void>) => Promise<void>}
+ * @param {() => boolean} [running] Whether the client has not stopped.
+ * @param {number} [delay]
+ * @returns {FileEventMiddleware}
  */
-export function forward_needed_file_events(relative_path) {
+export function forward_needed_file_events(relative_path, running = () => true, delay = 500) {
+	const batch = batch_file_events(running, delay);
 	return (event, next) =>
-		is_needed_file_event(relative_path(event.uri)) ? next(event) : Promise.resolve();
+		is_needed_file_event(relative_path(event.uri)) ? batch(event, next) : Promise.resolve();
 }

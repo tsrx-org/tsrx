@@ -149,8 +149,9 @@ export async function activate(context) {
 		},
 		middleware: {
 			workspace: {
-				didChangeWatchedFile: forward_needed_file_events((uri) =>
-					vscode.workspace.asRelativePath(vscode.Uri.parse(uri), false),
+				didChangeWatchedFile: forward_needed_file_events(
+					(uri) => vscode.workspace.asRelativePath(vscode.Uri.parse(uri), false),
+					() => client?.state !== lsp.State.Stopped,
 				),
 			},
 			handleDiagnostics(uri, diagnostics, next) {
