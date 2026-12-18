@@ -1,5 +1,25 @@
 # @tsrx/content-mapper
 
+## 0.1.7
+
+### Patch Changes
+
+- [#1633](https://github.com/tsrx-org/tsrx/pull/1633)
+  [`c6098c8`](https://github.com/tsrx-org/tsrx/commit/c6098c89f05fb85d009416c9b8d7ad44392f7cc5)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - The content mapper now
+  declares `.tsrx` as its default extension in its `package.json`. On TypeScript
+  7.1.2 or newer, a `contentMappers` entry can be just
+  `{ "package": "@tsrx/content-mapper" }`, without `"extensions": [".tsrx"]`
+  (7.1.1-rc and nightlies from 2026-11-12 on also work). Older TypeScript 7 builds
+  ignore the field and still need `"extensions"`.
+
+- [#1629](https://github.com/tsrx-org/tsrx/pull/1629)
+  [`400d1bb`](https://github.com/tsrx-org/tsrx/commit/400d1bbc1dab2684b38c92dc5eb138866a6230d3)
+  Thanks [@trueadm](https://github.com/trueadm)! - Add opt-in `tsrx.strict` mode
+  diagnostics (`TSRX2038`–`TSRX2041`, `TSRX3016`), finite-union `@switch`
+  exhaustiveness checking in strict type-checking output, and structured
+  `suggestions` edits on `CompileError` diagnostics.
+
 ## 0.1.6
 
 ### Patch Changes
