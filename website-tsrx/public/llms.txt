@@ -884,6 +884,34 @@ instead: `const Typed = Tag<T>;` followed by `<{Typed} />`.
 Do not use removed dynamic tag syntax such as `<@tag />`, `<@Component />`, or
 the imported `Dynamic` component with an `is` prop. Use `<{tag}>` instead.
 
+### Function modifiers: `impure` and `suspends`
+
+A function, method, or function type in a `.tsrx` module can be marked `impure`
+(it may write to state outside it, or read state that changes between calls) or
+`suspends` (it may suspend). They come after `export`, `declare`, and a class
+member's own modifiers, and before `async`, `get`, and `set`, with `impure`
+first.
+
+```tsrx
+export impure function track(name: string) {
+	analytics.send(name);
+}
+
+export suspends function Profile({ id }: { id: string }) @{
+	const user = use(fetchUser(id));
+	<button onClick={impure () => track(user.name)}>{user.name as string}</button>
+}
+
+type Load = suspends (id: string) => User;
+```
+
+The parser records them as `impure` and `suspends` flags on the function's
+node, and compiled output leaves them out: what they mean is up to the host.
+Each is a modifier only where a function follows it on the same line, so
+`impure(x)` and `const suspends = 1` keep their meaning, and in `.ts` and `.js`
+files they are always names. A modifier with no function after it, a repeated
+one, or one in the wrong order is TSRX4004.
+
 ## Control Flow
 
 Control-flow constructs are directive-prefixed JSX expressions, not helper

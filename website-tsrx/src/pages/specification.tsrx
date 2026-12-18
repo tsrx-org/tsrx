@@ -56,6 +56,61 @@ const FUNCTION_ENTRY_GRAMMAR = [
 	'  return Expression ;',
 ].join('\n');
 
+const FUNCTION_MODIFIER_GRAMMAR = [
+	'FunctionModifiers :',
+	'  impure [no LineTerminator here]',
+	'  suspends [no LineTerminator here]',
+	'  impure [no LineTerminator here] suspends [no LineTerminator here]',
+	'',
+	'HoistableDeclaration :',
+	'  FunctionModifiers FunctionDeclaration',
+	'  FunctionModifiers GeneratorDeclaration',
+	'  FunctionModifiers AsyncFunctionDeclaration',
+	'  FunctionModifiers AsyncGeneratorDeclaration',
+	'',
+	'PrimaryExpression :',
+	'  FunctionModifiers FunctionExpression',
+	'  FunctionModifiers GeneratorExpression',
+	'  FunctionModifiers AsyncFunctionExpression',
+	'  FunctionModifiers AsyncGeneratorExpression',
+	'',
+	'ArrowFunction :',
+	'  FunctionModifiers ArrowParameters [no LineTerminator here] => ConciseBody',
+	'',
+	'AsyncArrowFunction :',
+	'  FunctionModifiers AsyncArrowFunction',
+	'',
+	'MethodDefinition :',
+	'  FunctionModifiers ClassElementName ( UniqueFormalParameters ) { FunctionBody }',
+	'  FunctionModifiers AsyncMethod',
+	'  FunctionModifiers get ClassElementName ( ) { FunctionBody }',
+	'  FunctionModifiers set ClassElementName ( PropertySetParameterList ) { FunctionBody }',
+	'',
+	'FunctionType :                  (TypeScript)',
+	'  FunctionModifiers FunctionType',
+	'',
+	'MethodSignature :               (TypeScript)',
+	'  FunctionModifiers MethodSignature',
+].join('\n');
+
+const FUNCTION_MODIFIER_EXAMPLE = [
+	'export impure function track(name: string) { analytics.send(name); }',
+	'const save = impure (item: Item) => store.put(item);',
+	'',
+	'export suspends function Profile({ id }: { id: string }) @{',
+	'  const user = use(fetchUser(id));',
+	'  <h1>{user.name}</h1>',
+	'}',
+	'',
+	'class Cart {',
+	'  static impure reset(): void {}',
+	'  impure get snapshot(): Cart { return this.copy(); }',
+	'}',
+	'',
+	'type Save = impure (item: Item) => void;',
+	'type Load = suspends (id: string) => User;',
+].join('\n');
+
 const EXPRESSION_VALUE_GRAMMAR = [
 	'PrimaryExpression :',
 	'  JSXElement',
@@ -385,6 +440,8 @@ const FUNCTION_AST_SHAPE = [
 	'  params: Pattern[];',
 	'  body: BlockStatement | JSXCodeBlock;',
 	'  typeParameters?: TSTypeParameterDeclaration;',
+	'  impure: boolean;   // both also on FunctionExpression, ArrowFunctionExpression,',
+	'  suspends: boolean; // TSDeclareFunction, TSFunctionType, TSMethodSignature',
 	'}',
 	'',
 	'interface ReturnStatement {',
@@ -702,6 +759,14 @@ const TSRX_ERROR_CODES = [
 	'          const _$_x = 1;',
 	"TSRX4003  A JavaScript syntax error TypeScript doesn't report, with the parser's message.",
 	"          import a from 'a' with { type: 'json', type: 'json' };",
+	'TSRX4004  `impure` must be followed by a function on the same line.',
+	'          impure foo(x);',
+	'TSRX4004  `impure` modifier must precede `async` modifier.',
+	'          async impure function f() {}',
+	'TSRX4004  `impure` modifier must precede `suspends` modifier.',
+	'          suspends impure function f() {}',
+	'TSRX4004  `impure` modifier already seen.',
+	'          impure impure function f() {}',
 ].join('\n');
 
 const TYPESCRIPT_ERROR_CODES = [
@@ -1081,9 +1146,11 @@ export function SpecificationPage() @{
 						<section class="doc-section" id="lexical">
 							<h2 class="section-heading">3 Modified Lexical Conventions</h2>
 							<p class="section-body">
-								TSRX introduces module declarations that can be imported by identifier source. It
-								adds no other lexical forms; every other TSRX construct is built from tokens that
-								the TypeScript-compatible baseline grammar already defines.
+								TSRX introduces module declarations that can be imported by identifier source, and
+								the contextual function modifiers <code class="inline-code">impure</code> and{' '}
+								<code class="inline-code">suspends</code> (see 4.2.1). It adds no other lexical
+								forms; every other TSRX construct is built from tokens that the
+								TypeScript-compatible baseline grammar already defines.
 							</p>
 						</section>
 
@@ -1124,6 +1191,65 @@ export function SpecificationPage() @{
 								<code class="inline-code">{'<T extends U>'}</code>). Anything else, including{' '}
 								<code class="inline-code">{'<T>(x) => x'}</code>, begins an element.
 							</p>
+							<h3 class="appendix-heading">4.2.1 Function modifiers</h3>
+							<p class="section-body">
+								<code class="inline-code">impure</code> marks a function, method, or function type
+								that may write to state outside it, or read state that changes between calls.{' '}
+								<code class="inline-code">suspends</code> marks one that may suspend. They come
+								before <code class="inline-code">async</code>, <code class="inline-code">get</code>,
+								and <code class="inline-code">set</code>, and after{' '}
+								<code class="inline-code">export</code>, <code class="inline-code">default</code>,{' '}
+								<code class="inline-code">declare</code>, and TypeScript's member modifiers such as{' '}
+								<code class="inline-code">static</code>.
+							</p>
+							<pre class="code-block plain">
+								<code>{FUNCTION_MODIFIER_GRAMMAR}</code>
+							</pre>
+							<pre class="code-block">
+								<code>{FUNCTION_MODIFIER_EXAMPLE}</code>
+							</pre>
+							<ul class="spec-list">
+								<li>
+									<code class="inline-code">impure</code> and{' '}
+									<code class="inline-code">suspends</code> are contextual words. Each is a modifier
+									only where what follows it on the same line begins a function: the word{' '}
+									<code class="inline-code">function</code>; <code class="inline-code">async</code>{' '}
+									and a name, <code class="inline-code">(</code>, or{' '}
+									<code class="inline-code">{'<'}</code>; the other modifier; an arrow function's
+									parameters and <code class="inline-code">{'=>'}</code>; or a method's name and its{' '}
+									<code class="inline-code">(</code>. Anywhere else it is an identifier, so{' '}
+									<code class="inline-code">impure(x)</code>,{' '}
+									<code class="inline-code">const suspends = 1</code>, and a method named{' '}
+									<code class="inline-code">impure</code> keep their meaning.
+								</li>
+								<li>
+									A generator method and a method with a computed or quoted name cannot take them.
+								</li>
+								<li>
+									After the <code class="inline-code">?</code> of a conditional expression, an arrow
+									function with a return type takes a modifier only in parentheses:{' '}
+									<code class="inline-code">{'c ? (impure (a): T => a) : b'}</code>. Without them,{' '}
+									<code class="inline-code">{'c ? impure (a) : b => b'}</code> calls{' '}
+									<code class="inline-code">impure</code>.
+								</li>
+								<li>
+									A modifier that modifies nothing, is repeated, comes after{' '}
+									<code class="inline-code">suspends</code> (for{' '}
+									<code class="inline-code">impure</code>), or follows{' '}
+									<code class="inline-code">async</code>, <code class="inline-code">get</code>, or{' '}
+									<code class="inline-code">set</code> is TSRX4004.
+								</li>
+								<li>
+									They are TSRX syntax: a parser reading a <code class="inline-code">.ts</code> or{' '}
+									<code class="inline-code">.js</code> file reads them as identifiers.
+								</li>
+								<li>
+									The node gets <code class="inline-code">impure</code> and{' '}
+									<code class="inline-code">suspends</code> flags, and starts at its first modifier.
+									A method's flags are on its function. What a host does with them, whether it
+									checks unmarked functions as pure, and which calls suspend, is host-defined.
+								</li>
+							</ul>
 						</section>
 
 						<section class="doc-section" id="templates">

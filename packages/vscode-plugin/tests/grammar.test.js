@@ -534,6 +534,91 @@ describe('TSRX TextMate grammar: using declarations', () => {
 	});
 });
 
+describe('TSRX TextMate grammar: function modifiers', () => {
+	const IMPURE = 'storage.modifier.impure.js';
+	const SUSPENDS = 'storage.modifier.suspends.js';
+
+	it('highlights impure and suspends before functions, arrows, and methods', () => {
+		const tokens = tokenize(
+			[
+				'export impure suspends async function save() {}',
+				'export suspends function Profile({ id }) @{',
+				'  <List render={impure (item) => item} />',
+				'}',
+				'const one = suspends x => x;',
+				'const two = impure <T,>(x: T) => x;',
+				'class Cart {',
+				'  static impure reset(): void {}',
+				'  suspends get total(): number { return 1; }',
+				'  impure #clear() {}',
+				'}',
+				'const helpers = { impure add() {}, load: suspends async () => 1 };',
+			].join('\n'),
+		);
+
+		for (const occurrence of [0, 1, 2, 3, 4, 5]) {
+			expect(find(tokens, 'impure', occurrence).scopes).toContain(IMPURE);
+		}
+		for (const occurrence of [0, 1, 2, 3]) {
+			expect(find(tokens, 'suspends', occurrence).scopes).toContain(SUSPENDS);
+		}
+		expect(find(tokens, 'save').scopes).toContain('entity.name.function.js');
+		expect(find(tokens, 'Profile').scopes).toContain('entity.name.function.js');
+		expect(find(tokens, 'item').scopes).toContain('variable.parameter.js');
+		expect(find(tokens, 'one').scopes).toContain('entity.name.function.js');
+		expect(find(tokens, 'reset').scopes).toContain('entity.name.function.js');
+		expect(find(tokens, 'total').scopes).toContain('entity.name.function.js');
+	});
+
+	it('highlights them before function types and method signatures', () => {
+		const tokens = tokenize(
+			[
+				'type Save = impure (item: Item) => void;',
+				'interface Store {',
+				'  suspends load(id: string): Item;',
+				'  callback: impure suspends (item: Item) => void;',
+				'}',
+			].join('\n'),
+		);
+
+		expect(find(tokens, 'impure').scopes).toContain(IMPURE);
+		expect(find(tokens, 'item').scopes).toContain('variable.parameter.js');
+		expect(find(tokens, 'suspends').scopes).toContain(SUSPENDS);
+		expect(find(tokens, 'load').scopes).toContain('entity.name.function.js');
+		expect(find(tokens, 'impure', 1).scopes).toContain(IMPURE);
+		expect(find(tokens, 'suspends', 1).scopes).toContain(SUSPENDS);
+	});
+
+	it('keeps them names where no function follows', () => {
+		const tokens = tokenize(
+			[
+				'impure(x);',
+				'const suspends = 1;',
+				'({ impure });',
+				'obj.impure (x);',
+				'const a = impure as (A);',
+				'const b = (impure) => impure;',
+				'type C = impure<T> | impure (A | B)[];',
+				'class D { impure() {} }',
+			].join('\n'),
+		);
+
+		const modifiers = tokens.filter(
+			(token) => token.scopes.includes(IMPURE) || token.scopes.includes(SUSPENDS),
+		);
+		expect(modifiers).toEqual([]);
+		expect(find(tokens, 'impure', 6).scopes).toContain('entity.name.type.js');
+		expect(find(tokens, 'impure', 8).scopes).toContain('entity.name.function.js');
+	});
+
+	it('starts a declaration on the line after an expression with no semicolon', () => {
+		const tokens = tokenize(['const a = 1', 'impure function f() {}'].join('\n'));
+
+		expect(find(tokens, 'impure').scopes).toContain(IMPURE);
+		expect(find(tokens, 'impure').scopes).not.toContain('meta.var.expr.js');
+	});
+});
+
 describe('TSRX TextMate grammar: JSX expression boundaries', () => {
 	it('highlights the issue #100 JSX structure and embedded expressions independently', () => {
 		const tokens = tokenize(

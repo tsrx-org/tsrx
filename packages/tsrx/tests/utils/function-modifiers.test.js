@@ -1,0 +1,335 @@
+/** @import * as AST from 'estree' */
+/** @import { CompileError } from '../../types/index' */
+import { describe, expect, it } from 'vitest';
+import { parseModule } from '../../src/index.js';
+
+const FUNCTION_TYPES = new Set([
+	'FunctionDeclaration',
+	'FunctionExpression',
+	'ArrowFunctionExpression',
+	'TSDeclareFunction',
+	'TSDeclareMethod',
+	'TSFunctionType',
+	'TSMethodSignature',
+]);
+
+/**
+ * The functions in `source`, in source order, with their names and modifiers:
+ * `impure f`, `impure suspends m`, or `f` for a function with neither.
+ * @param {string} source
+ * @param {string} [filename]
+ * @returns {string[]}
+ */
+function modified_functions(source, filename = 'App.tsrx') {
+	const ast = /** @type {AST.Program} */ (parseModule(source, filename));
+	/** @type {Array<{ start: number, text: string }>} */
+	const found = [];
+	/**
+	 * @param {any} node
+	 * @param {any} parent
+	 */
+	const visit = (node, parent) => {
+		if (node === null || typeof node !== 'object') return;
+		if (Array.isArray(node)) {
+			for (const child of node) visit(child, parent);
+			return;
+		}
+		if (FUNCTION_TYPES.has(node.type)) {
+			const name = node.id?.name ?? node.key?.name ?? parent?.key?.name ?? '<anonymous>';
+			const modifiers = [node.impure && 'impure', node.suspends && 'suspends'].filter(Boolean);
+			found.push({ start: node.start, text: [...modifiers, name].join(' ') });
+		}
+		for (const [key, value] of Object.entries(node)) {
+			if (key !== 'loc' && key !== 'metadata') visit(value, node);
+		}
+	};
+	visit(ast.body, null);
+	return found.sort((a, b) => a.start - b.start).map((entry) => entry.text);
+}
+
+/**
+ * The code and message `source` throws when it is parsed.
+ * @param {string} source
+ * @param {string} [filename]
+ * @returns {string}
+ */
+function parse_error(source, filename = 'App.tsrx') {
+	try {
+		parseModule(source, filename);
+	} catch (error) {
+		const { code, message } = /** @type {CompileError} */ (error);
+		return `${code} ${message.replace(/ \(\d+:\d+\)$/, '')}`;
+	}
+	throw new Error(`Parsed without an error: ${source}`);
+}
+
+/**
+ * The errors a collecting parse of `source` records, as `code@pos message`.
+ * @param {string} source
+ * @returns {string[]}
+ */
+function collected_errors(source) {
+	/** @type {CompileError[]} */
+	const errors = [];
+	parseModule(source, 'App.tsrx', { collect: true, errors });
+	return errors.map((error) => `${error.code}@${error.pos} ${error.message}`);
+}
+
+describe('function modifiers', () => {
+	it('modify function declarations and expressions', () => {
+		expect(
+			modified_functions(`impure function a() {}
+export impure function b() {}
+export default impure function () {}
+impure suspends async function c() {}
+suspends function d() {}
+const e = impure function () {};
+declare impure function f(): void;
+impure function g(a: string): void;
+impure function g(a: unknown) {}`),
+		).toEqual([
+			'impure a',
+			'impure b',
+			'impure <anonymous>',
+			'impure suspends c',
+			'suspends d',
+			'impure <anonymous>',
+			'impure f',
+			'impure g',
+			'impure g',
+		]);
+	});
+
+	it('modify arrow functions', () => {
+		expect(
+			modified_functions(`const a = impure (x: number) => x;
+const b = impure x => x;
+const c = impure async (x) => x;
+const d = impure async x => x;
+const e = impure suspends <T,>(x: T) => x;
+const f = suspends (x): number => x;
+const g = impure () => @{ <p /> };`),
+		).toEqual([
+			'impure <anonymous>',
+			'impure <anonymous>',
+			'impure <anonymous>',
+			'impure <anonymous>',
+			'impure suspends <anonymous>',
+			'suspends <anonymous>',
+			'impure <anonymous>',
+		]);
+	});
+
+	it('modify `@{ … }` functions and functions in templates', () => {
+		expect(
+			modified_functions(`export suspends function Profile({ id }) @{
+	const user = use(load(id));
+	<List render={impure (item) => item} />
+}`),
+		).toEqual(['suspends Profile', 'impure <anonymous>']);
+	});
+
+	it('modify class and object methods, on their functions', () => {
+		expect(
+			modified_functions(`class Cart extends Base {
+	impure add(item: Item): void {}
+	static impure reset(): void {}
+	public override impure async save() {}
+	suspends get total(): number { return 1; }
+	impure set value(v: number) {}
+	impure #secret() {}
+	impure get() {}
+	impure constructor() { super(); }
+}
+abstract class Store {
+	abstract impure save(): void;
+}
+const helpers = { impure save() {}, suspends async load() {}, impure get size() { return 1; } };`),
+		).toEqual([
+			'impure add',
+			'impure reset',
+			'impure save',
+			'suspends total',
+			'impure value',
+			'impure secret',
+			'impure get',
+			'impure constructor',
+			'impure save',
+			'impure save',
+			'suspends load',
+			'impure size',
+		]);
+	});
+
+	it('modify function types and method signatures', () => {
+		expect(
+			modified_functions(`type Save = impure (item: Item) => void;
+type Load = suspends <T,>(id: string) => T;
+interface Store {
+	impure save(item: Item): void;
+	suspends load?(id: string): Item;
+	callback: impure (item: Item) => void;
+}`),
+		).toEqual([
+			'impure <anonymous>',
+			'suspends <anonymous>',
+			'impure save',
+			'suspends load',
+			'impure <anonymous>',
+		]);
+	});
+
+	it('modify arrow functions the parser reads speculatively', () => {
+		expect(
+			modified_functions(`const a = <T,>(cb = impure (x: T) => x) => cb;
+const b = flag ? impure (x) => x : suspends (y) => y;
+const c = (first, impure (x) => x);
+const d = async (x = impure () => 1) => x;
+const e = (impure) => impure;`),
+		).toEqual([
+			'<anonymous>',
+			'impure <anonymous>',
+			'impure <anonymous>',
+			'suspends <anonymous>',
+			'impure <anonymous>',
+			'<anonymous>',
+			'impure <anonymous>',
+			'<anonymous>',
+		]);
+	});
+
+	it('modify an arrow function with a return type in a conditional only in parentheses', () => {
+		// `flag ? impure (a) : b => b` calls `impure`, so after `?` a `:` after the
+		// parameters ends the operand.
+		expect(modified_functions('const a = flag ? (impure (x): number => x) : b;')).toEqual([
+			'impure <anonymous>',
+		]);
+		expect(modified_functions('const a = flag ? impure (x) : (y) => y;')).toEqual(['<anonymous>']);
+	});
+
+	it('give every function both flags, false when unwritten', () => {
+		const ast = /** @type {any} */ (
+			parseModule(
+				`function a() {}
+const b = () => 1;
+type C = () => void;
+interface D { e(): void }
+class F { g() {} }`,
+				'App.tsrx',
+			)
+		);
+		const [a, b, c, d, f] = ast.body;
+		for (const fn of [
+			a,
+			b.declarations[0].init,
+			c.typeAnnotation,
+			d.body.body[0],
+			f.body.body[0].value,
+		]) {
+			expect({ impure: fn.impure, suspends: fn.suspends }).toEqual({
+				impure: false,
+				suspends: false,
+			});
+		}
+	});
+
+	it('start the function, and the nodes that started with it, at the first modifier', () => {
+		const source = `impure suspends (x) => x;
+const a = impure <T,>(x: T) => x;
+class C { impure m() {} static impure n() {} }`;
+		const ast = /** @type {any} */ (parseModule(source, 'App.tsrx'));
+		const [statement, declaration, cls] = ast.body;
+		expect(statement.start).toBe(0);
+		expect(statement.expression.start).toBe(0);
+		expect(statement.expression.loc.start).toEqual({ line: 1, column: 0 });
+		const arrow = declaration.declarations[0].init;
+		expect(source.slice(arrow.start, arrow.end)).toBe('impure <T,>(x: T) => x');
+		expect(arrow.loc.start).toEqual({ line: 2, column: 10 });
+		const [m, n] = cls.body.body;
+		expect(source.slice(m.start, m.end)).toBe('impure m() {}');
+		// A method starts at its own modifiers, before `impure`.
+		expect(source.slice(n.start, n.end)).toBe('static impure n() {}');
+	});
+
+	it('leave `impure` and `suspends` as names where no function follows', () => {
+		expect(
+			modified_functions(`impure(x);
+suspends (x);
+const impure = 1;
+let suspends: number;
+({ impure, suspends });
+type T = impure;
+obj.impure(x);
+obj?.suspends(x);
+const c = flag ? impure : suspends;
+const d = flag ? impure (a) : (b) => b;
+const e = impure as (A);
+for (const impure of (list)) {}
+type U = impure extends (x: any) => any ? 1 : 2;
+const f = impure < a && b > (c);
+impure
+function g() {}
+class H {
+	impure() {}
+	suspends = 1;
+	impure?(): void;
+	impure<T>(a: T): T { return a; }
+	get impure() { return 1; }
+}
+<p>impure function and suspends function</p>;`),
+			// The arrow function in `d` and the function type in `U`
+		).toEqual(['<anonymous>', '<anonymous>', 'g', 'impure', 'impure', 'impure', 'impure']);
+	});
+
+	it('leave `impure` as a name in a file that is not TSRX', () => {
+		expect(modified_functions('const impure = (x: number) => x; impure(1);', 'helpers.ts')).toEqual(
+			['<anonymous>'],
+		);
+		expect(parse_error('impure function f() {}', 'helpers.ts')).toBe(
+			'TS1434 Unexpected keyword or identifier.',
+		);
+	});
+
+	it('report a modifier that modifies nothing', () => {
+		expect(parse_error('impure foo(x);')).toBe(
+			'TSRX4004 `impure` must be followed by a function on the same line.',
+		);
+		expect(parse_error('suspends async (x);')).toBe(
+			'TSRX4004 `suspends` must be followed by a function on the same line.',
+		);
+		expect(parse_error('type C = impure new () => T;')).toBe(
+			'TSRX4004 `impure` must be followed by a function on the same line.',
+		);
+	});
+
+	it('report a modifier that is repeated or out of order', () => {
+		expect(parse_error('impure impure function f() {}')).toBe(
+			'TSRX4004 `impure` modifier already seen.',
+		);
+		expect(parse_error('suspends impure function f() {}')).toBe(
+			'TSRX4004 `impure` modifier must precede `suspends` modifier.',
+		);
+		expect(parse_error('async impure function f() {}')).toBe(
+			'TSRX4004 `impure` modifier must precede `async` modifier.',
+		);
+		expect(parse_error('class C { async suspends m() {} }')).toBe(
+			'TSRX4004 `suspends` modifier must precede `async` modifier.',
+		);
+		expect(parse_error('class C { get impure x() { return 1; } }')).toBe(
+			'TSRX4004 `impure` modifier must precede `get` modifier.',
+		);
+	});
+
+	it('record the errors once each when collecting, and keep the module', () => {
+		expect(
+			collected_errors(`impure foo(x);
+async impure function f() {}
+impure impure function g() {}
+export impure function ok() {}`),
+		).toEqual([
+			'TSRX4004@0 `impure` must be followed by a function on the same line.',
+			'TSRX4004@21 `impure` modifier must precede `async` modifier.',
+			'TSRX4004@51 `impure` modifier already seen.',
+		]);
+	});
+});

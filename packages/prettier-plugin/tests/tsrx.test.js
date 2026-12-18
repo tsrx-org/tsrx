@@ -2743,6 +2743,102 @@ describe('type parameter modifiers', () => {
 	});
 });
 
+describe('function modifiers', () => {
+	// Prettier's printer doesn't know `impure` or `suspends`: the plugin writes
+	// them where it writes `async`, before it.
+	test.each([
+		[
+			'export impure suspends async function f(){}',
+			'export impure suspends async function f() {}\n',
+		],
+		['export default suspends function(){}', 'export default suspends function () {}\n'],
+		['declare impure function f(): void', 'declare impure function f(): void;\n'],
+		['const f = impure function(){}', 'const f = impure function () {};\n'],
+		['const f = impure (x) => x', 'const f = impure (x) => x;\n'],
+		['const f = suspends async x => x', 'const f = suspends async (x) => x;\n'],
+		['const f = impure <T,>(x: T): T => x', 'const f = impure <T,>(x: T): T => x;\n'],
+		['(impure () => 1)()', '(impure () => 1)();\n'],
+		['items.map(impure (item) => item.id)', 'items.map(impure (item) => item.id);\n'],
+		[
+			'useEffect(impure () => { track(id) }, [id])',
+			'useEffect(impure () => {\n  track(id);\n}, [id]);\n',
+		],
+		['type T = (impure () => void) | null', 'type T = (impure () => void) | null;\n'],
+		['type L = suspends <T,>(id: string) => T', 'type L = suspends <T>(id: string) => T;\n'],
+		[
+			'interface S { impure save(item: Item): void; suspends get size(): number }',
+			'interface S {\n  impure save(item: Item): void;\n  suspends get size(): number;\n}\n',
+		],
+		[
+			'const o = { impure add() {}, suspends get size() { return 1 }, load: suspends async () => 1 }',
+			'const o = {\n  impure add() {},\n  suspends get size() {\n    return 1;\n  },\n  load: suspends async () => 1,\n};\n',
+		],
+	])('keeps the modifiers of %j', async (input, expected) => {
+		await expectFormat(input, expected);
+	});
+
+	test('keeps the modifiers of class members, after their own', async () => {
+		await expectFormat(
+			`abstract class S { abstract impure save(): void; static impure suspends async load() {} impure set value(v: number) {} impure run(a: string): void; impure run(a: unknown) {} impure #secret() {} impure constructor() {} }`,
+			`abstract class S {
+  abstract impure save(): void;
+  static impure suspends async load() {}
+  impure set value(v: number) {}
+  impure run(a: string): void;
+  impure run(a: unknown) {}
+  impure #secret() {}
+  impure constructor() {}
+}
+`,
+		);
+	});
+
+	test('keeps the modifiers of each arrow function in a chain', async () => {
+		await expectFormat(
+			'const f = impure (a) => suspends (b) => (c) => impure async (d) => a + b + c + d;',
+			'const f = impure (a) => suspends (b) => (c) => impure async (d) =>\n  a + b + c + d;\n',
+		);
+		await expectFormat(
+			'const f = (a) => (b) => impure (c) => c;',
+			'const f = (a) => (b) => impure (c) => c;\n',
+		);
+	});
+
+	test('keeps the modifiers of a component and the functions in it', async () => {
+		await expectFormat(
+			`export suspends function Profile({ id }: { id: string }) @{
+const user = use(load(id))
+<button onClick={impure () => track(user.name)}>{user.name as string}</button>
+}`,
+			`export suspends function Profile({ id }: { id: string }) @{
+  const user = use(load(id));
+  <button onClick={impure () => track(user.name)}>{user.name as string}</button>
+}
+`,
+		);
+	});
+
+	test('keeps the modifiers with arrowParens "avoid"', async () => {
+		await expectFormat('const f = impure (x) => x;', 'const f = impure x => x;\n', {
+			arrowParens: 'avoid',
+		});
+	});
+
+	// Formatting would leave them out, so the tree has no place for them.
+	test('reports a modifier that modifies nothing, or follows `async`', async () => {
+		await expect_reported('impure foo(x);\n', 'TSRX4004', '1:1');
+		await expect_reported('const f = async suspends (x) => x;\n', 'TSRX4004', '1:17');
+		await expect_reported('async impure function g() {}\n', 'TSRX4004', '1:7');
+	});
+
+	test('prints a repeated or misordered modifier once, in order', async () => {
+		await expectFormat(
+			'suspends impure impure function f() {}\nclass C { get impure x() { return 1 } }',
+			'impure suspends function f() {}\nclass C {\n  impure get x() {\n    return 1;\n  }\n}\n',
+		);
+	});
+});
+
 describe('a comment between an enum name and its `{` (#840)', () => {
 	// The enum's body starts at the `{`, as in typescript-estree, so the
 	// comment is Prettier's to place

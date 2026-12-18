@@ -829,6 +829,12 @@ export namespace Parse {
 		resetEndLocation(node: AST.Node): void;
 
 		/**
+		 * Start a node at `start` and `startLoc`
+		 * @param node Node to update
+		 */
+		resetStartLocation(node: AST.Node, start: number, startLoc: AST.Position): void;
+
+		/**
 		 * Reset start location from another node
 		 * @param node Node to update
 		 * @param locationNode Node to copy from

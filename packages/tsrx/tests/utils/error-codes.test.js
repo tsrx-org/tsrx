@@ -351,6 +351,8 @@ function App() @{
 }`,
 			],
 			['TSRX4003', "import a from 'a' with { type: 'json', type: 'json' };"],
+			['TSRX4004', 'impure foo(x);'],
+			['TSRX4004', 'suspends impure function f() {}'],
 		];
 		for (const [code, source] of cases) {
 			expect(reported_codes(source), source).toContain(code);
