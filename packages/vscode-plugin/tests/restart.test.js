@@ -7,6 +7,7 @@ import {
 } from '../src/restart.js';
 
 const host = vi.hoisted(() => ({
+	vscode_version: '1.140.0',
 	use_tsgo: false,
 	/** @type {Set<string>} */
 	extensions: new Set(),
@@ -21,6 +22,9 @@ const host = vi.hoisted(() => ({
 
 vi.mock('vscode', () => ({
 	default: {
+		get version() {
+			return host.vscode_version;
+		},
 		workspace: {
 			getConfiguration: (/** @type {string} */ section) => ({
 				inspect: () => ({ globalValue: section === 'js/ts' ? host.use_tsgo : undefined }),
@@ -47,6 +51,7 @@ vi.mock('vscode', () => ({
 }));
 
 beforeEach(() => {
+	host.vscode_version = '1.140.0';
 	host.use_tsgo = false;
 	host.extensions.clear();
 	host.commands = ['typescript.restartTsServer', 'typescript.native-preview.restart'];
@@ -88,7 +93,17 @@ describe('TSRX: Restart Language Server', () => {
 		);
 	});
 
-	it("restarts VS Code's tsserver when TypeScript 7 is on with only the Nightly extension, which has no server", async () => {
+	it("leaves VS Code's tsserver alone when TypeScript 7 is on with only the Nightly extension, which turns it off from VS Code 1.139", async () => {
+		host.use_tsgo = true;
+		host.extensions.add('typescriptteam.vscode-typescript-nightly');
+		const { client, run } = restart();
+		await run();
+		expect(client.restart).toHaveBeenCalledOnce();
+		expect(host.executeCommand).not.toHaveBeenCalledWith('typescript.restartTsServer');
+	});
+
+	it("restarts VS Code's tsserver on VS Code 1.138, which stays on with only the Nightly extension", async () => {
+		host.vscode_version = '1.138.2';
 		host.use_tsgo = true;
 		host.extensions.add('typescriptteam.vscode-typescript-nightly');
 		const { client, run } = restart();

@@ -4,10 +4,7 @@ import path from 'node:path';
 import vscode from 'vscode';
 import { is_native_typescript_package } from '@tsrx/typescript-plugin/src/typescript-version.js';
 
-/**
- * The TypeScript 7 extensions that run a server: the marketplace one, and builds from source.
- * VS Code's own TypeScript stands down for TypeScript 7 only when one of these is installed.
- */
+/** The TypeScript 7 extensions that run a server: the marketplace one, and builds from source. */
 export const TYPESCRIPT_7_SERVER_EXTENSIONS = [
 	'TypeScriptTeam.native-preview',
 	'TypeScriptTeam.vscode-typescript',
@@ -15,6 +12,20 @@ export const TYPESCRIPT_7_SERVER_EXTENSIONS = [
 
 /** Ships a TypeScript 7 nightly compiler for the TypeScript 7 extension, and nothing else. */
 export const TYPESCRIPT_7_NIGHTLY_EXTENSION = 'TypeScriptTeam.vscode-typescript-nightly';
+
+/**
+ * The extensions whose presence makes VS Code's own TypeScript stand down for TypeScript 7
+ * (`tsNativeExtensionIds` in its `useTsgo.ts`). VS Code 1.139 added the TypeScript 7
+ * Nightly extension (microsoft/vscode#335369), which has no server, so from that version
+ * nothing serves TypeScript files while it is the only one installed.
+ * @returns {string[]}
+ */
+function stand_down_extensions() {
+	const [major = 0, minor = 0] = vscode.version.split('.').map(Number);
+	return major > 1 || (major === 1 && minor >= 139)
+		? [...TYPESCRIPT_7_SERVER_EXTENSIONS, TYPESCRIPT_7_NIGHTLY_EXTENSION]
+		: TYPESCRIPT_7_SERVER_EXTENSIONS;
+}
 
 const USE_TSGO = 'experimental.useTsgo';
 
@@ -61,11 +72,10 @@ function is_set(configuration, key) {
 }
 
 /**
- * Whether TypeScript 7 serves TypeScript files, by the check VS Code's own TypeScript
- * makes to stand down: `js/ts.experimental.useTsgo` (or, when that is not set,
- * `typescript.experimental.useTsgo`) is on and a TypeScript 7 extension with a server is
- * installed. The TypeScript 7 Nightly extension alone does not count, so VS Code's own
- * TypeScript goes on serving.
+ * Whether VS Code's own TypeScript stands down for TypeScript 7, by the check it makes:
+ * `js/ts.experimental.useTsgo` (or, when that is not set, `typescript.experimental.useTsgo`)
+ * is on and one of `stand_down_extensions` is installed. Then the TypeScript 7 extension
+ * serves TypeScript files, or nothing does while it is not installed.
  * @returns {boolean}
  */
 export function typescript_7_on() {
@@ -73,7 +83,7 @@ export function typescript_7_on() {
 	const use_tsgo = is_set(unified, USE_TSGO)
 		? unified.get(USE_TSGO)
 		: vscode.workspace.getConfiguration('typescript').get(USE_TSGO);
-	return !!use_tsgo && !!typescript_7_server_extension();
+	return !!use_tsgo && stand_down_extensions().some((id) => vscode.extensions.getExtension(id));
 }
 
 /** @returns {import('vscode').Extension<unknown> | undefined} */

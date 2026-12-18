@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { activate_closing_tags } from '../src/closing-tags.js';
 
 const host = vi.hoisted(() => ({
+	vscode_version: '1.140.0',
 	/** @type {Map<string, Record<string, unknown>>} section → scope values of `experimental.useTsgo` */
 	settings: new Map(),
 	/** @type {Set<string>} */
@@ -15,6 +16,9 @@ const host = vi.hoisted(() => ({
 
 vi.mock('vscode', () => ({
 	default: {
+		get version() {
+			return host.vscode_version;
+		},
 		workspace: {
 			getConfiguration: (/** @type {string} */ section) => ({
 				inspect: () => ({ key: section, ...host.settings.get(section) }),
@@ -82,6 +86,7 @@ function activate() {
 let registrations = [];
 
 beforeEach(() => {
+	host.vscode_version = '1.140.0';
 	host.settings.clear();
 	host.extensions.clear();
 	host.configuration_listeners.length = 0;
@@ -122,7 +127,15 @@ describe('TSRX closing tags', () => {
 		},
 	);
 
-	it("stay off with only the TypeScript 7 Nightly extension, which leaves VS Code's own TypeScript on", () => {
+	it('run with only the TypeScript 7 Nightly extension, for which VS Code 1.139 and newer turn their TypeScript off', () => {
+		install('TypeScriptTeam.vscode-typescript-nightly');
+		set_use_tsgo('js/ts', true);
+		activate();
+		expect(host.activateAutoInsertion).toHaveBeenCalledOnce();
+	});
+
+	it('stay off with only the TypeScript 7 Nightly extension on VS Code 1.138, which leaves its own TypeScript on', () => {
+		host.vscode_version = '1.138.2';
 		install('TypeScriptTeam.vscode-typescript-nightly');
 		set_use_tsgo('js/ts', true);
 		activate();
