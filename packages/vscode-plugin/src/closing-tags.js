@@ -12,7 +12,8 @@ import { USE_TSGO_SETTINGS, typescript_7_on } from './typescript-7.js';
 const TYPESCRIPT_7_CLOSES_TAGS = false;
 
 /**
- * Close JSX tags in `.tsrx` files while TypeScript 7 is on, whichever compiler serves them.
+ * Close JSX tags in `.tsrx` files while TypeScript 7 is on, whichever compiler serves them,
+ * if any.
  * VS Code's own TypeScript closes them through `@tsrx/typescript-plugin`
  * (`js/ts.autoClosingTags.enabled`), so the TSRX language server's closing tags
  * (`tsrx.autoClosingTags.enabled`) run only while TypeScript 7 is on: with both, two

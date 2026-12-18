@@ -10,6 +10,7 @@ import {
 import { follow_running_compiler } from '../src/typescript-7.js';
 
 const host = vi.hoisted(() => ({
+	vscode_version: '1.140.0',
 	/** @type {Map<string, Record<string, unknown>>} `section.key` → scope values */
 	settings: new Map(),
 	/** @type {Map<string, Record<string, unknown>>} lower-case id → packageJSON */
@@ -40,6 +41,9 @@ vi.mock('vscode', () => {
 	const listener = () => ({ dispose() {} });
 	return {
 		default: {
+			get version() {
+				return host.vscode_version;
+			},
 			workspace: {
 				getConfiguration: (/** @type {string} */ section) => ({
 					inspect: (/** @type {string} */ key) => ({
@@ -245,6 +249,7 @@ beforeEach(() => {
 	workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'tsrx-guidance-'));
 	fs.mkdirSync(path.join(workspace, 'src'));
 	host.folders = [workspace];
+	host.vscode_version = '1.140.0';
 	host.settings.clear();
 	host.extensions.clear();
 	host.active_editor = undefined;
@@ -656,7 +661,16 @@ describe('which TypeScript serves .tsrx files', () => {
 		expect(typescript_status(app_file()).version).toBe('7.0.2');
 	});
 
-	it("leaves .tsrx files to VS Code's TypeScript when TypeScript 7 is on with only the Nightly extension, which has no server", () => {
+	it("serves nothing when TypeScript 7 is on with only the Nightly extension, which has no server but turns VS Code's own TypeScript off from 1.139", () => {
+		install('TypeScriptTeam.vscode-typescript-nightly', NIGHTLY);
+		use_tsgo();
+		expect(typescript_status(app_file()).kind).toBe('typescript-7-missing');
+		host.vscode_version = '1.139.0';
+		expect(typescript_status(app_file()).kind).toBe('typescript-7-missing');
+	});
+
+	it("leaves .tsrx files to VS Code's TypeScript on VS Code 1.138, which stays on with only the Nightly extension", () => {
+		host.vscode_version = '1.138.2';
 		install('TypeScriptTeam.vscode-typescript-nightly', NIGHTLY);
 		use_tsgo();
 		expect(typescript_status(app_file()).kind).toBe('vscode');
@@ -746,6 +760,14 @@ describe('notices', () => {
 		);
 		expect(labels(notice)).toEqual(['Learn More', 'Turn Off TypeScript 7']);
 	});
+
+	it('explain that the Nightly extension alone serves nothing', () => {
+		const missing = notice_for({ kind: 'typescript-7-missing', project });
+		expect(missing?.message).toBe(
+			"No TypeScript features work in .tsrx files. The TypeScript 7 Nightly extension only adds a compiler. The editor features come from the TypeScript 7 extension, which is not installed. To add it, click Install TypeScript 7. To use VS Code's built-in TypeScript instead, click Turn Off TypeScript 7.",
+		);
+		expect(labels(missing)).toEqual(['Install TypeScript 7', 'Turn Off TypeScript 7']);
+	});
 });
 
 describe('status item and notices in the editor', () => {
@@ -822,6 +844,33 @@ describe('status item and notices in the editor', () => {
 		host.commands = ['typescript.native-preview.disable'];
 		await guidance.run('turn-off-typescript-7');
 		expect(host.executeCommand).toHaveBeenLastCalledWith('typescript.native-preview.disable');
+	});
+
+	it("says nothing type-checks the file with only the Nightly extension, and turns TypeScript 7 off through VS Code's TypeScript", async () => {
+		host.extensions.clear();
+		install('TypeScriptTeam.vscode-typescript-nightly', NIGHTLY);
+		host.commands = ['typescript.experimental.disableTsgo'];
+		host.showWarningMessage.mockResolvedValue('Turn Off TypeScript 7');
+		const guidance = activate_typescript_guidance(context());
+		expect(guidance.status()?.kind).toBe('typescript-7-missing');
+		expect(host.status_item).toMatchObject({
+			severity: 1,
+			text: 'No type checking',
+			detail: 'the TypeScript 7 extension is not installed',
+			command: { title: 'Fix…', command: 'tsrx.typescript.fix' },
+		});
+		expect(guidance.shown.map((notice) => notice.id)).toEqual(['typescript-7-missing']);
+		await vi.waitFor(() =>
+			expect(host.executeCommand).toHaveBeenCalledWith('typescript.experimental.disableTsgo'),
+		);
+		// No version picker: no TypeScript extension that serves the file has one.
+		await host.registered_commands.get('tsrx.typescript.fix')?.();
+		const items = host.showQuickPick.mock.calls[0][0];
+		expect(items.map((/** @type {{ label: string }} */ item) => item.label)).toEqual([
+			'Install TypeScript 7',
+			'Turn Off TypeScript 7',
+			'Restart Language Server',
+		]);
 	});
 
 	it("points TypeScript 7 at the folder's TypeScript through the user settings, and restarts it", async () => {

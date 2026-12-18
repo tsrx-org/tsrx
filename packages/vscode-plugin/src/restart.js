@@ -39,7 +39,8 @@ export function register_restart_command(get_client) {
 		const typescript_restart = typescript_7_on()
 			? 'typescript.native-preview.restart'
 			: 'typescript.restartTsServer';
-		// Missing while the TypeScript extension that serves the file has not registered it.
+		// Missing while the TypeScript extension that serves the file has not registered it,
+		// or nothing serves it: TypeScript 7 on with only the TypeScript 7 Nightly extension.
 		const commands = await vscode.commands.getCommands(true);
 		/** @param {unknown} error */
 		function report_failure(error) {

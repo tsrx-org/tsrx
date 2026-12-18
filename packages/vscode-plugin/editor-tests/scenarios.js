@@ -49,7 +49,7 @@
  * (`js/ts.autoClosingTags.enabled`).
  *
  * @typedef {'typescript-7' | 'vscode-typescript' | 'nothing'} Server
- * @typedef {'vscode' | 'typescript-7' | 'typescript-7-unsupported'} Status
+ * @typedef {'vscode' | 'typescript-7' | 'typescript-7-unsupported' | 'typescript-7-missing'} Status
  * @typedef {{
  * 	name: string,
  * 	description: string,
@@ -535,12 +535,33 @@ export const SCENARIOS = [
 	{
 		name: 'ts7-nightly-only',
 		description:
-			"Only the TypeScript 7 Nightly extension, TypeScript 7 on: it has no server, so VS Code's own TypeScript stays on",
+			"Only the TypeScript 7 Nightly extension, TypeScript 7 on: it has no server, and VS Code's own TypeScript stands down for it from VS Code 1.139",
 		extensions: ['tsrx', 'ts7-nightly'],
 		settings: { 'js/ts.experimental.useTsgo': true },
-		expect: 'vscode-typescript',
-		typescript: 'vscode',
+		expect: 'nothing',
+		typescript: 'typescript-7-missing',
+		notice: 'typescript-7-missing',
 		closingTag: '<b></b>',
+		gap: "The TypeScript 7 Nightly extension only ships a compiler for the TypeScript 7 extension. The TSRX extension's notice offers to install it or turn TypeScript 7 off. VS Code 1.138 and older keep their own TypeScript on, which the unit tests cover.",
+	},
+	{
+		name: 'ts7-nightly-only-turn-off',
+		description: "ts7-nightly-only, then the notice's Turn Off TypeScript 7",
+		extensions: ['tsrx', 'ts7-nightly'],
+		settings: { 'js/ts.experimental.useTsgo': true },
+		expect: 'nothing',
+		typescript: 'typescript-7-missing',
+		notice: 'typescript-7-missing',
+		action: 'turn-off-typescript-7',
+		closingTag: '<b></b>',
+		check: (result) =>
+			result.afterAction?.useTsgo?.user !== false
+				? `expected js/ts.experimental.useTsgo to be false, got ${JSON.stringify(result.afterAction?.useTsgo)}`
+				: result.afterAction?.typescriptStatus?.kind !== 'vscode'
+					? `expected the status vscode afterwards, got ${result.afterAction?.typescriptStatus?.kind}`
+					: /number/.test(result.afterAction?.hover ?? '')
+						? undefined
+						: `expected VS Code's TypeScript to serve the file afterwards, got the hover ${JSON.stringify(result.afterAction?.hover)}`,
 	},
 	{
 		name: 'ts7-off',

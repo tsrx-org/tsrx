@@ -53,6 +53,7 @@ vi.mock('vscode', () => {
 	}
 	return {
 		default: {
+			version: '1.140.0',
 			Position,
 			Range,
 			Location,
