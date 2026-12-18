@@ -1068,10 +1068,7 @@ export function GettingStartedPage() @{
 								TypeScript VS Code runs: VS Code's tsserver (its own TypeScript or the workspace
 								version, 5.9 or 6) through the TSRX TypeScript plugin the extension ships, so no
 								tsconfig plugins entry is needed in VS Code, or TypeScript 7.1 through the content
-								mapper declared in tsconfig.json. For TypeScript 7.1, install{' '}
-								<code class="inline-code">typescript@latest</code> in the project, set{' '}
-								<code class="inline-code">"js/ts.experimental.useTsgo": true</code> in your VS Code
-								settings, and install the{' '}
+								mapper declared in tsconfig.json. For TypeScript 7.1, install the{' '}
 								<a
 									class="inline-link"
 									href="https://marketplace.visualstudio.com/items?itemName=TypeScriptTeam.native-preview"
@@ -1080,11 +1077,12 @@ export function GettingStartedPage() @{
 								>
 									TypeScript 7 extension
 								</a>{' '}
-								from the Visual Studio Code Marketplace, version 1.0.2 or newer. When it asks
-								whether to use the project's TypeScript, choose Use Workspace Version. Opening a
-								TSRX file starts TypeScript features through Microsoft's extensions. With TypeScript
-								7 enabled, set Prettier as the <code class="inline-code">[tsrx]</code> default
-								formatter, since TypeScript 7 also registers one.
+								from the Visual Studio Code Marketplace, version 1.1.0 or newer. Its built-in
+								TypeScript 7.1.2 runs the mapper, and its first start turns TypeScript 7 on in your
+								VS Code settings, so the editor needs no TypeScript in the project. When it asks
+								whether to use a TypeScript 7 your project installs, either answer works for 7.1 or
+								newer. Opening a TSRX file starts TypeScript features through Microsoft's
+								extensions.
 							</p>
 						</section>
 

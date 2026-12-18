@@ -128,6 +128,7 @@ vi.mock('vscode', () => {
 	};
 });
 
+/** The TypeScript 7 extension 1.0.2; 1.1.0 has 7.1.2. */
 const NATIVE_PREVIEW = { bundledTypeScriptVersion: '7.0.2' };
 const NIGHTLY = { bundledTypeScriptVersion: '7.1.0-dev.20260930.4' };
 
@@ -405,6 +406,18 @@ describe('which TypeScript serves .tsrx files', () => {
 		});
 	});
 
+	it("checks them with the TypeScript 7 extension's bundled 7.1 from extension 1.1.0, beside the project's TypeScript it only offers", () => {
+		install('TypeScriptTeam.native-preview', { bundledTypeScriptVersion: '7.1.2' });
+		use_tsgo();
+		write_typescript(path.join(workspace, 'node_modules', 'typescript'), '7.1.0-dev.20260930.4');
+		expect(typescript_status(app_file())).toMatchObject({
+			kind: 'typescript-7',
+			version: '7.1.2',
+			from: 'bundled',
+		});
+		expect(notice_for(typescript_status(app_file()))).toBeUndefined();
+	});
+
 	it('checks them with the TypeScript 7 Nightly extension, which it prefers to its bundled compiler', () => {
 		install('TypeScriptTeam.native-preview', NATIVE_PREVIEW);
 		install('TypeScriptTeam.vscode-typescript-nightly', NIGHTLY);
@@ -680,9 +693,25 @@ describe('notices', () => {
 	});
 
 	it('tell a project without TypeScript 7.1 to install typescript@latest', () => {
-		const notice = notice_for({ kind: 'typescript-7-unsupported', version: '7.0.2' });
+		const notice = notice_for({
+			kind: 'typescript-7-unsupported',
+			version: '7.0.2',
+			from: 'setting',
+		});
 		expect(notice?.message).toBe(
 			"TypeScript 7 uses version 7.0.2. This version cannot type-check .tsrx files. Please use version 7.1.0-dev.20260923.1 or newer. To get it, install typescript@latest in your project. To use VS Code's built-in TypeScript instead, click Turn Off TypeScript 7.",
+		);
+		expect(labels(notice)).toEqual(['Learn More', 'Turn Off TypeScript 7']);
+	});
+
+	it('tell a project without TypeScript 7.1 on a TypeScript 7 extension older than 1.1.0 to update the extension, whose built-in compiler is then 7.1', () => {
+		const notice = notice_for({
+			kind: 'typescript-7-unsupported',
+			version: '7.0.2',
+			from: 'bundled',
+		});
+		expect(notice?.message).toBe(
+			"TypeScript 7 uses version 7.0.2. This version cannot type-check .tsrx files. Please use version 7.1.0-dev.20260923.1 or newer. To get it, update the TypeScript 7 extension to version 1.1.0 or newer. To use VS Code's built-in TypeScript instead, click Turn Off TypeScript 7.",
 		);
 		expect(labels(notice)).toEqual(['Learn More', 'Turn Off TypeScript 7']);
 	});

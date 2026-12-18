@@ -30,6 +30,31 @@ function within(request, ms, fallback) {
 	return Promise.race([Promise.resolve(request), sleep(ms).then(() => fallback)]);
 }
 
+/**
+ * The compiler the TypeScript 7 server runs, from its API: `onLanguageServerInitialized`
+ * calls a new listener at once while a server runs. `packageJson` tells the
+ * extension's built-in compiler from the project's when they share a version.
+ */
+async function running_compiler() {
+	const extension = vscode.extensions.getExtension('TypeScriptTeam.native-preview');
+	const api = extension?.isActive ? extension.exports : undefined;
+	if (typeof api?.onLanguageServerInitialized !== 'function') return undefined;
+	/** @type {{ dispose(): void } | undefined} */
+	let subscription;
+	const running = await within(
+		new Promise((resolve) => {
+			subscription = api.onLanguageServerInitialized(
+				(/** @type {{ version?: string, packageJsonPath?: string } | undefined} */ compiler) =>
+					resolve({ version: compiler?.version, packageJson: compiler?.packageJsonPath }),
+			);
+		}),
+		5000,
+		undefined,
+	);
+	subscription?.dispose();
+	return running;
+}
+
 /** @param {vscode.Hover[] | undefined} hovers */
 function hover_text(hovers) {
 	return (hovers ?? [])
@@ -182,6 +207,13 @@ exports.run = async () => {
 		await vscode.window.showTextDocument(document);
 		result.languageId = document.languageId;
 		result.useTsgoAtStart = use_tsgo('experimental.useTsgo');
+		const typescript_7 = vscode.extensions.getExtension('TypeScriptTeam.native-preview');
+		if (typescript_7) {
+			result.typescript7 = {
+				version: typescript_7.packageJSON.version,
+				bundled: typescript_7.packageJSON.bundledTypeScriptVersion,
+			};
+		}
 		if (config.workspacePrompt) result.workspacePrompt = await accept_workspace_prompt();
 
 		const text = document.getText();
@@ -292,6 +324,7 @@ exports.run = async () => {
 		const guidance = exports?.typescriptGuidance;
 		result.typescriptStatus = guidance?.status();
 		result.notices = guidance?.shown;
+		if (result.typescript7) result.typescript7.running = await running_compiler();
 		if (config.action) {
 			// One of the notice's actions, as clicking it would run it.
 			await within(guidance?.run(config.action), 30000, undefined);
@@ -302,6 +335,7 @@ exports.run = async () => {
 				tsdkPath: vscode.workspace.getConfiguration('js/ts').inspect('tsdk.path')?.globalValue,
 				typescriptStatus: guidance?.status(),
 				hover: await hover_on_count(document, config.hoverTimeoutMs),
+				running: await running_compiler(),
 			};
 			// Back to the file, so it is what gets reverted and closed below.
 			await vscode.window.showTextDocument(document);

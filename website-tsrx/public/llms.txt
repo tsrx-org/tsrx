@@ -1943,10 +1943,11 @@ Two paths type-check `.tsrx` files; both use the same target-specific transform.
 Editors: in VS Code, VS Code's own TypeScript serves `.tsrx` files: its tsserver
 with the TSRX plugin the extension ships (no tsconfig `plugins` entry needed), or
 TypeScript 7.1 with the mapper from `tsconfig.json`. For TypeScript 7.1, install
-`typescript@latest` in the project, set `"js/ts.experimental.useTsgo": true` in the
-VS Code settings, and install the TypeScript 7 extension
-(`TypeScriptTeam.native-preview`), version 1.0.2 or newer. When it asks whether to
-use the project's TypeScript, choose Use Workspace Version. The
+the TypeScript 7 extension (`TypeScriptTeam.native-preview`), version 1.1.0 or
+newer: its built-in TypeScript 7.1.2 runs the mapper, and its first start sets
+`"js/ts.experimental.useTsgo": true` in the VS Code settings, so the project needs
+no TypeScript for the editor. When it asks whether to use a TypeScript 7 the
+project installs, either answer works for 7.1 or newer. The
 extension activates Microsoft's
 TypeScript extensions, leaving server selection to them, and registers `.tsrx`
 for project discovery on TypeScript 7. Other

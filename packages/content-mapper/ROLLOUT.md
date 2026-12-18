@@ -68,7 +68,7 @@ TypeScript 7 plain `tsc --runExternalCode` can be used directly instead.
   nothing else. The mapper starts in about a third of the time it did with the
   TypeScript API loaded (`BENCHMARKS.md`).
 
-## Requirements and status on 2026-09-19 (VS Code updated 2026-11-06)
+## Requirements and status on 2026-09-19 (VS Code updated 2026-12-18)
 
 - The content-mapper protocol needs TypeScript 7.1: a nightly from
   `7.1.0-dev.20260923.1` on, or the beta. That nightly is the first whose
@@ -82,16 +82,18 @@ TypeScript 7 plain `tsc --runExternalCode` can be used directly instead.
   `7.2.0-dev.20261208.1` (2026-12-08).
 - The marketplace VS Code **TypeScript 7** extension
   (`TypeScriptTeam.native-preview`) supports content mappers since 1.0.1
-  (2026-09-30), but its built-in compiler is `tsc` 7.0.2, which cannot run them.
-  VS Code therefore needs the project's `typescript@next` (see "VS Code" below).
-  Since 1.0.2 (2026-11-06) the extension finds `node_modules/typescript`
-  (microsoft/TypeScript#64565) and asks whether to use it. It runs its built-in
-  compiler until the user accepts, which writes `js/ts.tsdk.path` to the workspace
-  settings. 1.0.2 also asks `tsc --lsp` to close tags in `.tsrx` files
-  (microsoft/TypeScript#64564), which works only in a file the mapper covers and
-  can parse, so the TSRX extension keeps its own closing tags (tsrx-org/tsrx#989).
-  The TSRX extension uses its `registerContentMappers` API to discover projects
-  when only `.tsrx` files are open.
+  (2026-09-30). Since 1.1.0 (2026-12-17) its built-in compiler is `tsc` 7.1.2,
+  which runs them, so VS Code needs no TypeScript in the project and no setting
+  (see "VS Code" below). Before that it was 7.0.2, which cannot, and VS Code
+  needed the project's TypeScript 7.1. Since 1.0.2 (2026-11-06) the extension
+  finds `node_modules/typescript` (microsoft/TypeScript#64565) and asks whether to
+  use it. It runs its built-in compiler until the user accepts, which writes
+  `js/ts.tsdk.path` to the workspace settings. 1.0.2 also asks `tsc --lsp` to
+  close tags in `.tsrx` files (microsoft/TypeScript#64564), which works only in a
+  file the mapper covers and can parse, so the TSRX extension keeps its own
+  closing tags (tsrx-org/tsrx#989). The TSRX extension uses its
+  `registerContentMappers` API to discover projects when only `.tsrx` files are
+  open.
 - Packaging verified on macOS x64: the `pnpm pack` tarball of
   `@tsrx/content-mapper` installed with npm into a fresh project outside the
   checkout beside `typescript@7.1.0-dev.20260918.1` and the published
@@ -190,13 +192,15 @@ long as TypeScript 5.9 and 6 are supported.
 
 ### VS Code
 
-1. Install TypeScript 7.1 in the project (step 1 above), add
-   `"js/ts.experimental.useTsgo": true` to the VS Code user settings, and install
-   the
+1. Install the
    [TypeScript 7 extension](https://marketplace.visualstudio.com/items?itemName=TypeScriptTeam.native-preview),
-   version 1.0.2 or newer. When it asks whether to use the project's TypeScript,
-   choose **Use Workspace Version**. Keep its `js/ts.contentMappers.enabled`
-   setting on (default). The TSRX extension's README explains each step.
+   version 1.1.0 or newer. Its built-in TypeScript 7.1.2 runs the mapper, and its
+   first start turns `"js/ts.experimental.useTsgo"` on in the user settings. VS
+   Code needs no TypeScript in the project. When the extension asks whether to use
+   the project's TypeScript (step 1 above), either answer works for 7.1 or newer;
+   **Use Workspace Version** matches the command line. Keep its
+   `js/ts.contentMappers.enabled` setting on (default). The TSRX extension's
+   README explains each step.
 2. Declare `contentMappers` in every `tsconfig.json` that contains `.tsrx` files
    and install `@tsrx/content-mapper` next to it (steps 1 and 2 above). A `.tsrx`
    file no such tsconfig covers gets no TypeScript features.

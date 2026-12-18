@@ -28,9 +28,11 @@ installs the extensions the scenario lists, opens a copy of
 file: a hover, a definition, and a type error typed into the unsaved buffer.
 Scenarios cover the TypeScript 7 extension with the project's 7.1 nightly, with
 the TypeScript 7 Nightly extension, with its bundled compiler, switched off, and
-VS Code's own TypeScript without it. `vscode-typescript-package-change` changes
-the project's `package.json` and checks, in the TSRX Language Server output, that
-the extension restarts the TSRX server without a connection error.
+VS Code's own TypeScript without it. The `ts7-1.0.2-*` scenarios pin the
+TypeScript 7 extension to 1.0.2, whose bundled 7.0.2 cannot check `.tsrx` files,
+for TSRX's notices about it. `vscode-typescript-package-change` changes the
+project's `package.json` and checks, in the TSRX Language Server output, that the
+extension restarts the TSRX server without a connection error.
 `vscode-typescript-server-crash` stops the TSRX server process and checks that the
 language client starts it again. These and the `*-restart` scenarios also check
 that the restarted server writes to the output.

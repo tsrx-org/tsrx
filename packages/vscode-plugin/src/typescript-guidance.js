@@ -30,14 +30,17 @@ const FIX_COMMAND = 'tsrx.typescript.fix';
  * - `vscode`: VS Code's own TypeScript (5.9 or 6) through `@tsrx/typescript-plugin`.
  * - `typescript-7`: the TypeScript 7 extension, with a compiler that runs the mapper.
  * - `typescript-7-unsupported`: the TypeScript 7 extension, with a compiler that
- *   cannot (the stable 7.0 line, an older nightly), so nothing checks the file.
+ *   cannot (the 7.0 line, built into the extension before 1.1.0, or an older nightly),
+ *   so nothing checks the file.
  *
- * `project` is the TypeScript package the file's project installs. `workspace_tsdk_ignored`
+ * `project` is the TypeScript package the file's project installs. `from` says where
+ * the settings tell the TypeScript 7 extension to take its compiler from. `workspace_tsdk_ignored`
  * says that the server runs another compiler than the one a `tsdk` setting in the
  * workspace names, because the user has not allowed that setting.
  * @typedef {{
  * 	kind: 'vscode' | 'typescript-7' | 'typescript-7-unsupported',
  * 	version?: string,
+ * 	from?: import('./typescript-7.js').TypeScript7Compiler['from'],
  * 	project?: { name?: string, version: string, directory: string },
  * 	workspace_tsdk_ignored?: boolean,
  * }} TypeScriptStatus
@@ -60,6 +63,7 @@ export function typescript_status(uri) {
 	return {
 		kind: supported ? 'typescript-7' : 'typescript-7-unsupported',
 		version,
+		from: compiler.from,
 		project,
 		workspace_tsdk_ignored:
 			compiler.scope === 'workspace' &&
@@ -220,11 +224,17 @@ export function notice_for(status) {
 					actions: [use_project_typescript(target), TURN_OFF_TYPESCRIPT_7],
 				};
 			}
+			// Only a TypeScript 7 extension older than 1.1.0 has a built-in compiler that
+			// cannot run the mapper (7.0.2); 1.1.0 has 7.1.2.
+			const get_it =
+				status.from === 'bundled'
+					? 'To get it, update the TypeScript 7 extension to version 1.1.0 or newer.'
+					: 'To get it, install typescript@latest in your project.';
 			return {
 				id: 'typescript-7-unsupported',
 				severity: 'warning',
 				title: 'Fix type checking in .tsrx files',
-				message: `TypeScript 7 uses version ${status.version}. This version cannot type-check .tsrx files. Please use version ${MINIMUM_NATIVE_TYPESCRIPT_VERSION} or newer. To get it, install typescript@latest in your project. ${turn_off}`,
+				message: `TypeScript 7 uses version ${status.version}. This version cannot type-check .tsrx files. Please use version ${MINIMUM_NATIVE_TYPESCRIPT_VERSION} or newer. ${get_it} ${turn_off}`,
 				actions: [LEARN_MORE, TURN_OFF_TYPESCRIPT_7],
 			};
 		}
