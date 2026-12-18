@@ -102,8 +102,8 @@ const CLAUSE_PLACEMENT = {
  */
 
 /**
- * The `impure` and `suspends` modifiers written before a function, as
- * `readWord` read them: each with where it starts, and the first's location
+ * The `impure`, `suspends`, and `owned` modifiers written before a function,
+ * as `readWord` read them: each with where it starts, and the first's location
  * (see `#noteFunctionModifier`). `misplaced` marks them as already reported
  * out of order (see `#checkModifierAfterWord`).
  * @typedef {{
@@ -113,7 +113,18 @@ const CLAUSE_PLACEMENT = {
  * }} FunctionModifiers
  */
 
-/** @typedef {'impure' | 'suspends'} FunctionModifier */
+/** @typedef {'impure' | 'suspends' | 'owned'} FunctionModifier */
+
+/**
+ * The modifiers a function took, for `#checkFunctionModifiers`: `asyncAt` is
+ * where the `async` after an `owned` starts, or -1, and `setter` whether it
+ * is an `owned` setter.
+ * @typedef {{
+ *   words: FunctionModifiers['words'],
+ *   asyncAt: number,
+ *   setter: boolean,
+ * }} TakenFunctionModifiers
+ */
 
 /**
  * An open namespace or module body, at `depth` in the scope stack, and the
@@ -198,6 +209,7 @@ const CharCode = Object.freeze({
 	backtick: 96,
 	lowercaseA: 97,
 	lowercaseI: 105,
+	lowercaseO: 111,
 	lowercaseS: 115,
 	lowercaseZ: 122,
 	openBrace: 123,
@@ -238,8 +250,9 @@ const { isIdentifierChar: is_identifier_char, isIdentifierStart: is_identifier_s
 // The files TypeScript reads without JSX, and the ones where it reserves the
 // syntax a JSX file would read as a tag (TS7059, TS7060).
 const regex_file_without_jsx = /\.[cm]?ts$/;
-// The files the parser reads as TypeScript or JavaScript, where `impure` and
-// `suspends` are always names: they mark a function with a directive instead.
+// The files the parser reads as TypeScript or JavaScript, where `impure`,
+// `suspends`, and `owned` are always names: they mark a function with a
+// directive instead.
 const regex_file_without_function_modifiers = /\.[cm]?[jt]sx?$/;
 const regex_reserved_jsx_like_file = /\.[cm]ts$/;
 
@@ -2162,22 +2175,34 @@ const OPERAND_FOLLOWING_WORDS = new Set([
 	'satisfies',
 ]);
 
+// The function modifiers, in the order they are written.
+/** @type {readonly FunctionModifier[]} */
+const FUNCTION_MODIFIERS = ['impure', 'suspends', 'owned'];
+
 /**
- * The function modifier, `impure` or `suspends`, that is the word at `i`, or
- * null, as for a longer word (`impurely`, `impure\u0078`).
+ * The function modifier, `impure`, `suspends`, or `owned`, that is the word
+ * at `i`, or null, as for a longer word (`impurely`, `impure\u0078`).
  * @param {string} input
  * @param {number} i
  * @returns {FunctionModifier | null}
  */
 function function_modifier_at(input, i) {
-	const modifier = input.startsWith('impure', i)
-		? 'impure'
-		: input.startsWith('suspends', i)
-			? 'suspends'
-			: null;
-	if (modifier === null) return null;
+	const modifier = FUNCTION_MODIFIERS.find((name) => input.startsWith(name, i));
+	if (modifier === undefined) return null;
 	const after = /** @type {number} */ (input.codePointAt(i + modifier.length));
 	return is_identifier_char(after, true) || after === CharCode.backslash ? null : modifier;
+}
+
+/**
+ * The error for the `modifier` written after `word` (`async`, `get`, or
+ * `set`), which come after it: an `owned` function can't be `async` at all.
+ * @param {FunctionModifier} modifier
+ * @param {string} word
+ */
+function modifier_after_word_error(modifier, word) {
+	return modifier === 'owned' && word === 'async'
+		? TSRX_ERRORS.FUNCTION_MODIFIER_CONFLICT(modifier, word)
+		: TSRX_ERRORS.FUNCTION_MODIFIER_ORDER(modifier, word);
 }
 
 /**
@@ -2308,7 +2333,7 @@ function is_arrow_head(input, i) {
 }
 
 /**
- * Where the function that the `impure` or `suspends` at `start` modifies
+ * Where the function that the function modifier at `start` modifies
  * starts, or -1 when the word is a name there. It is a modifier when what
  * follows it on its line starts a function: `function`; `async` and a name,
  * `(`, or `<`; another modifier; an arrow function's parameters, with any type
@@ -2344,8 +2369,9 @@ function function_modifier_target(input, start, modifier) {
 	if (word_end === -1) return -1;
 	const word = input.slice(target, word_end);
 	if (word === 'function') return target;
-	if (word === 'impure' || word === 'suspends') {
-		return function_modifier_target(input, target, word) === -1 ? -1 : target;
+	const modifier_word = function_modifier_at(input, target);
+	if (modifier_word !== null) {
+		return function_modifier_target(input, target, modifier_word) === -1 ? -1 : target;
 	}
 	const next = (
 		word === 'async' ? skip_inline_space_and_comments_from : skip_space_and_comments_from
@@ -2472,8 +2498,8 @@ export function TSRXPlugin(config) {
 			// `.mts`, or `.cts` file. Without JSX, a `<` where an expression starts
 			// is a generic arrow function's or a type assertion's.
 			#jsxFile = true;
-			// Whether `impure` and `suspends` can modify a function, as in a `.tsrx`
-			// file (see `readWord`).
+			// Whether `impure`, `suspends`, and `owned` can modify a function, as in
+			// a `.tsrx` file (see `readWord`).
 			#functionModifiers = true;
 			// The function modifiers that `readWord` has read and no function has
 			// taken, by where what follows them starts (see `#noteFunctionModifier`).
@@ -2485,7 +2511,7 @@ export function TSRXPlugin(config) {
 			// `#checkFunctionModifiers`, and where the function after each starts,
 			// for the nodes around it that start there too (see
 			// `#takeFunctionModifiers`).
-			/** @type {FunctionModifiers[]} */
+			/** @type {TakenFunctionModifiers[]} */
 			#takenFunctionModifiers = [];
 			/** @type {Record<number, { modifiers: FunctionModifiers, end: number } | undefined>} */
 			#movedFunctionStarts = {};
@@ -2849,6 +2875,7 @@ export function TSRXPlugin(config) {
 					const signature = /** @type {AST.TSFunctionType | AST.TSMethodSignature} */ (finished);
 					signature.impure = false;
 					signature.suspends = false;
+					signature.owned = false;
 				}
 				if (this.#functionModifierRead) this.#takeFunctionModifiers(finished, type);
 				if (type === 'Program') {
@@ -2894,8 +2921,8 @@ export function TSRXPlugin(config) {
 			}
 
 			/**
-			 * Give every function `impure` and `suspends` flags, `false` unless
-			 * `#takeFunctionModifiers` sets them, as acorn gives it `async`.
+			 * Give every function `impure`, `suspends`, and `owned` flags, `false`
+			 * unless `#takeFunctionModifiers` sets them, as acorn gives it `async`.
 			 * @type {Parse.Parser['initFunction']}
 			 */
 			initFunction(node) {
@@ -2903,11 +2930,12 @@ export function TSRXPlugin(config) {
 				const fn = /** @type {AST.Function} */ (node);
 				fn.impure = false;
 				fn.suspends = false;
+				fn.owned = false;
 			}
 
 			/**
-			 * Read a word, skipping an `impure` or `suspends` that modifies a
-			 * function (see `function_modifier_target`), so that acorn reads the
+			 * Read a word, skipping an `impure`, `suspends`, or `owned` that modifies
+			 * a function (see `function_modifier_target`), so that acorn reads the
 			 * function as it reads one without it. The function takes it when it
 			 * finishes (see `#takeFunctionModifiers`). Escaped, after `.` or `?.`, or
 			 * in a file that isn't TSRX, the word is a name.
@@ -2917,7 +2945,9 @@ export function TSRXPlugin(config) {
 				const start = this.pos;
 				const ch = this.input.charCodeAt(start);
 				const modifier =
-					(ch === CharCode.lowercaseI || ch === CharCode.lowercaseS) &&
+					(ch === CharCode.lowercaseI ||
+						ch === CharCode.lowercaseS ||
+						ch === CharCode.lowercaseO) &&
 					this.#functionModifiers &&
 					this.type !== tt.dot &&
 					this.type !== tt.questionDot
@@ -2983,7 +3013,7 @@ export function TSRXPlugin(config) {
 				if (regex_line_break.test(this.input.slice(this.end, start))) return false;
 				this.#raiseCheckerError(
 					start,
-					TSRX_ERRORS.FUNCTION_MODIFIER_ORDER(modifier, word),
+					modifier_after_word_error(modifier, word),
 					start + modifier.length,
 				);
 				return true;
@@ -3089,10 +3119,22 @@ export function TSRXPlugin(config) {
 				this.#setEffect(pending, key, undefined);
 				flagged.impure = modifiers.words.some((word) => word.name === 'impure');
 				flagged.suspends = modifiers.words.some((word) => word.name === 'suspends');
-				if (modifiers.words.length > 1) {
-					// Checked for repeats and their order (see `#checkFunctionModifiers`)
+				flagged.owned = modifiers.words.some((word) => word.name === 'owned');
+				const owned = flagged.owned && !modifiers.misplaced;
+				const last_word = modifiers.words[modifiers.words.length - 1];
+				const asyncAt =
+					owned && flagged.async
+						? skip_inline_space_and_comments_from(
+								this.input,
+								last_word.start + last_word.name.length,
+							)
+						: -1;
+				const setter = owned && written.kind === 'set';
+				if (modifiers.words.length > 1 || asyncAt !== -1 || setter) {
+					// Checked for repeats, their order, and what they can't be used with
+					// (see `#checkFunctionModifiers`)
 					this.parseEffects?.willAppend(this.#takenFunctionModifiers);
-					this.#takenFunctionModifiers.push(modifiers);
+					this.#takenFunctionModifiers.push({ words: modifiers.words, asyncAt, setter });
 				}
 				if (modifiers.words[0].start < start) {
 					this.#moveNodeStart(node, modifiers);
@@ -3126,29 +3168,55 @@ export function TSRXPlugin(config) {
 			}
 
 			/**
-			 * Report the modifiers that no function took, and the ones written again
-			 * or after `suspends`, once the module is read: TSRX4004.
+			 * Report the modifiers that no function took, and the ones written again,
+			 * out of order, or with one they can't be used with, once the module is
+			 * read: TSRX4004. `owned` can't be used with `impure` or `async`, which
+			 * are reported at the later of the two words, or on a setter, which is
+			 * reported at `owned`.
 			 */
 			#checkFunctionModifiers() {
-				/** @type {Array<{ name: FunctionModifier, start: number, error: Diagnostic }>} */
+				/** @type {Array<{ name: string, start: number, error: Diagnostic }>} */
 				const found = [];
 				for (const modifiers of Object.values(this.#pendingFunctionModifiers)) {
 					if (!modifiers || modifiers.misplaced) continue;
 					const [first] = modifiers.words;
 					found.push({ ...first, error: TSRX_ERRORS.FUNCTION_MODIFIER_TARGET(first.name) });
 				}
-				for (const { words } of this.#takenFunctionModifiers) {
+				for (const { words, asyncAt, setter } of this.#takenFunctionModifiers) {
 					words.forEach((word, i) => {
 						const before = words.slice(0, i);
+						const rank = FUNCTION_MODIFIERS.indexOf(word.name);
+						const conflict = before.find(
+							(other) =>
+								(other.name === 'impure' && word.name === 'owned') ||
+								(other.name === 'owned' && word.name === 'impure'),
+						);
+						const later = before.find((other) => FUNCTION_MODIFIERS.indexOf(other.name) > rank);
 						if (before.some((other) => other.name === word.name)) {
 							found.push({ ...word, error: TSRX_ERRORS.FUNCTION_MODIFIER_REPEATED(word.name) });
-						} else if (before.length > 0 && word.name === 'impure') {
+						} else if (conflict) {
 							found.push({
 								...word,
-								error: TSRX_ERRORS.FUNCTION_MODIFIER_ORDER('impure', 'suspends'),
+								error: TSRX_ERRORS.FUNCTION_MODIFIER_CONFLICT(word.name, conflict.name),
+							});
+						} else if (later) {
+							found.push({
+								...word,
+								error: TSRX_ERRORS.FUNCTION_MODIFIER_ORDER(word.name, later.name),
 							});
 						}
 					});
+					if (asyncAt !== -1) {
+						found.push({
+							name: 'async',
+							start: asyncAt,
+							error: TSRX_ERRORS.FUNCTION_MODIFIER_CONFLICT('async', 'owned'),
+						});
+					}
+					const owned = words.find((word) => word.name === 'owned');
+					if (setter && owned) {
+						found.push({ ...owned, error: TSRX_ERRORS.FUNCTION_MODIFIER_SETTER(owned.name) });
+					}
 				}
 				found.sort((a, b) => a.start - b.start);
 				for (const { name, start, error } of found) {
@@ -5065,7 +5133,7 @@ export function TSRXPlugin(config) {
 				}
 				if (
 					this.type === tt.name &&
-					(this.value === 'impure' || this.value === 'suspends') &&
+					FUNCTION_MODIFIERS.includes(/** @type {FunctionModifier} */ (this.value)) &&
 					this.#functionModifiers &&
 					!this.containsEsc &&
 					this.potentialArrowAt === this.start
@@ -5144,7 +5212,7 @@ export function TSRXPlugin(config) {
 					const length = errors?.length ?? 0;
 					this.#raiseCheckerError(
 						at,
-						TSRX_ERRORS.FUNCTION_MODIFIER_ORDER(modifier, 'async'),
+						modifier_after_word_error(modifier, 'async'),
 						at + modifier.length,
 					);
 					// Among the errors in the arrow function, which were read first.

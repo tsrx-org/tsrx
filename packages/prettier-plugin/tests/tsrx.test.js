@@ -2744,8 +2744,8 @@ describe('type parameter modifiers', () => {
 });
 
 describe('function modifiers', () => {
-	// Prettier's printer doesn't know `impure` or `suspends`: the plugin writes
-	// them where it writes `async`, before it.
+	// Prettier's printer doesn't know `impure`, `suspends`, or `owned`: the
+	// plugin writes them where it writes `async`, before it.
 	test.each([
 		[
 			'export impure suspends async function f(){}',
@@ -2768,6 +2768,16 @@ describe('function modifiers', () => {
 		[
 			'interface S { impure save(item: Item): void; suspends get size(): number }',
 			'interface S {\n  impure save(item: Item): void;\n  suspends get size(): number;\n}\n',
+		],
+		['export owned function useMenu(){}', 'export owned function useMenu() {}\n'],
+		[
+			'const useUser = suspends owned id => use(load(id))',
+			'const useUser = suspends owned (id) => use(load(id));\n',
+		],
+		['type UseMenu = owned () => Menu', 'type UseMenu = owned () => Menu;\n'],
+		[
+			'class Store { static owned useAll() {} } interface H { owned useCart(): Cart }',
+			'class Store {\n  static owned useAll() {}\n}\ninterface H {\n  owned useCart(): Cart;\n}\n',
 		],
 		[
 			'const o = { impure add() {}, suspends get size() { return 1 }, load: suspends async () => 1 }',
@@ -2846,12 +2856,21 @@ const user = use(load(id))
 		await expect_reported('async impure function g() {}\n', 'TSRX4004', '1:7');
 		await expect_reported('export async impure function g() {}\n', 'TSRX4004', '1:14');
 		await expect_reported('const f = async impure (re = /\\)/) => re;\n', 'TSRX4004', '1:17');
+		await expect_reported('async owned function useA() {}\n', 'TSRX4004', '1:7');
+	});
+
+	// The tree keeps both, so formatting changes nothing the error is about.
+	test('prints `owned` with what it cannot be used with, as written', async () => {
+		await expectFormat(
+			'impure owned function a() {}\nowned async function b() {}\nclass C { owned set v(x) {} }',
+			'impure owned function a() {}\nowned async function b() {}\nclass C {\n  owned set v(x) {}\n}\n',
+		);
 	});
 
 	test('prints a repeated or misordered modifier once, in order', async () => {
 		await expectFormat(
-			'suspends impure impure function f() {}\nclass C { get impure x() { return 1 } }',
-			'impure suspends function f() {}\nclass C {\n  impure get x() {\n    return 1;\n  }\n}\n',
+			'suspends impure impure function f() {}\nclass C { get impure x() { return 1 } }\nowned suspends function useA() {}',
+			'impure suspends function f() {}\nclass C {\n  impure get x() {\n    return 1;\n  }\n}\nsuspends owned function useA() {}\n',
 		);
 	});
 });

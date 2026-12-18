@@ -383,14 +383,18 @@ interface FunctionLikeTS {
 	impure?: boolean;
 	/** Whether the function is written `suspends`, set as `impure` is. */
 	suspends?: boolean;
+	/** Whether the function is written `owned`, set as `impure` is. */
+	owned?: boolean;
 }
 
-/** The `impure` and `suspends` function modifiers (see `FunctionLikeTS`). */
+/** The `impure`, `suspends`, and `owned` function modifiers (see `FunctionLikeTS`). */
 interface FunctionModifierFlags {
 	/** Whether the function is written `impure`. */
 	impure: boolean;
 	/** Whether the function is written `suspends`. */
 	suspends: boolean;
+	/** Whether the function is written `owned`. */
+	owned: boolean;
 }
 
 // TSRX augmentation for ESTree function nodes

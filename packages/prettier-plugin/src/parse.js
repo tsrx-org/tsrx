@@ -294,20 +294,22 @@ function isAsyncConstructor(error) {
 }
 
 /**
- * Whether `error` is for an `impure` or `suspends` modifier that the tree
- * leaves out (TSRX4004): one with no function after it, which formatting would
- * delete, and one after `async`, where the parser reads the function without
- * it. A repeated or misordered one is printed once, in order.
+ * Whether `error` is for a function modifier that the tree leaves out
+ * (TSRX4004): one with no function after it, which formatting would delete, and
+ * one after `async`, where the parser reads the function without it. A
+ * repeated or misordered one is printed once, in order, and one used with what
+ * it can't be is printed as written.
  * @param {ParseError} error
  * @returns {boolean}
  */
 function isLostFunctionModifier(error) {
-	return ['impure', 'suspends'].some((name) =>
-		[
+	return [
+		...['impure', 'suspends', 'owned'].flatMap((name) => [
 			TSRX_ERRORS.FUNCTION_MODIFIER_TARGET(name),
 			TSRX_ERRORS.FUNCTION_MODIFIER_ORDER(name, 'async'),
-		].some(({ code, message }) => error.code === code && error.message === message),
-	);
+		]),
+		TSRX_ERRORS.FUNCTION_MODIFIER_CONFLICT('owned', 'async'),
+	].some(({ code, message }) => error.code === code && error.message === message);
 }
 
 /**

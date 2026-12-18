@@ -15,7 +15,7 @@ const FUNCTION_TYPES = new Set([
 
 /**
  * The functions in `source`, in source order, with their names and modifiers:
- * `impure f`, `impure suspends m`, or `f` for a function with neither.
+ * `impure f`, `impure suspends m`, or `f` for a function with none.
  * @param {string} source
  * @param {string} [filename]
  * @returns {string[]}
@@ -36,7 +36,11 @@ function modified_functions(source, filename = 'App.tsrx') {
 		}
 		if (FUNCTION_TYPES.has(node.type)) {
 			const name = node.id?.name ?? node.key?.name ?? parent?.key?.name ?? '<anonymous>';
-			const modifiers = [node.impure && 'impure', node.suspends && 'suspends'].filter(Boolean);
+			const modifiers = [
+				node.impure && 'impure',
+				node.suspends && 'suspends',
+				node.owned && 'owned',
+			].filter(Boolean);
 			found.push({ start: node.start, text: [...modifiers, name].join(' ') });
 		}
 		for (const [key, value] of Object.entries(node)) {
@@ -179,6 +183,36 @@ interface Store {
 		]);
 	});
 
+	it('mark owned functions, alone and after suspends', () => {
+		expect(
+			modified_functions(`export owned function useMenu() {}
+suspends owned function useUser(id: string) {}
+declare owned function useTheme(): Theme;
+const useCount = owned () => useState(0);
+const useItem = suspends owned (id) => use(load(id));
+const useLabel = owned x => x;
+const useMatch = owned (re = /\\)/) => re;
+type UseMenu = owned () => Menu;
+interface Hooks { owned useCart(): Cart }
+class Store { owned useAll() {} static owned useOne() {} owned get size() { return 1; } }
+const hooks = { owned useTotal() {} };`),
+		).toEqual([
+			'owned useMenu',
+			'suspends owned useUser',
+			'owned useTheme',
+			'owned <anonymous>',
+			'suspends owned <anonymous>',
+			'owned <anonymous>',
+			'owned <anonymous>',
+			'owned <anonymous>',
+			'owned useCart',
+			'owned useAll',
+			'owned useOne',
+			'owned size',
+			'owned useTotal',
+		]);
+	});
+
 	it('modify arrow functions the parser reads speculatively', () => {
 		expect(
 			modified_functions(`const a = <T,>(cb = impure (x: T) => x) => cb;
@@ -262,7 +296,7 @@ const d = impure suspends (x): () => number => () => x;`),
 		]);
 	});
 
-	it('give every function both flags, false when unwritten', () => {
+	it('give every function all three flags, false when unwritten', () => {
 		const ast = /** @type {any} */ (
 			parseModule(
 				`function a() {}
@@ -281,9 +315,10 @@ class F { g() {} }`,
 			d.body.body[0],
 			f.body.body[0].value,
 		]) {
-			expect({ impure: fn.impure, suspends: fn.suspends }).toEqual({
+			expect({ impure: fn.impure, suspends: fn.suspends, owned: fn.owned }).toEqual({
 				impure: false,
 				suspends: false,
+				owned: false,
 			});
 		}
 	});
@@ -336,10 +371,27 @@ class H {
 		).toEqual(['<anonymous>', '<anonymous>', 'g', 'impure', 'impure', 'impure', 'impure']);
 	});
 
+	it('leave `owned` as a name where no function follows', () => {
+		expect(
+			modified_functions(`const owned = new Set<Item>();
+owned.add(item);
+owned(x);
+({ owned });
+const a = flag ? owned : (y) => y;
+type T = owned;
+class C { owned() {} owned = 1; }
+owned
+function g() {}`),
+		).toEqual(['<anonymous>', 'owned', 'g']);
+	});
+
 	it('leave `impure` as a name in a file that is not TSRX', () => {
 		expect(modified_functions('const impure = (x: number) => x; impure(1);', 'helpers.ts')).toEqual(
 			['<anonymous>'],
 		);
+		expect(modified_functions('const owned = (x: number) => x; owned(1);', 'hooks.ts')).toEqual([
+			'<anonymous>',
+		]);
 		expect(parse_error('impure function f() {}', 'helpers.ts')).toBe(
 			'TS1434 Unexpected keyword or identifier.',
 		);
@@ -354,6 +406,9 @@ class H {
 		);
 		expect(parse_error('type C = impure new () => T;')).toBe(
 			'TSRX4004 `impure` must be followed by a function on the same line.',
+		);
+		expect(parse_error('owned useMenu(x);')).toBe(
+			'TSRX4004 `owned` must be followed by a function on the same line.',
 		);
 	});
 
@@ -383,6 +438,55 @@ class H {
 		expect(parse_error('class C { get impure x() { return 1; } }')).toBe(
 			'TSRX4004 `impure` modifier must precede `get` modifier.',
 		);
+		expect(parse_error('owned owned function useA() {}')).toBe(
+			'TSRX4004 `owned` modifier already seen.',
+		);
+		expect(parse_error('owned suspends function useA() {}')).toBe(
+			'TSRX4004 `suspends` modifier must precede `owned` modifier.',
+		);
+	});
+
+	it('report `owned` with `impure`, `async`, or a setter, at the later word', () => {
+		expect(parse_error('impure owned function useA() {}')).toBe(
+			'TSRX4004 `owned` modifier cannot be used with `impure` modifier.',
+		);
+		expect(parse_error('owned impure function useA() {}')).toBe(
+			'TSRX4004 `impure` modifier cannot be used with `owned` modifier.',
+		);
+		expect(parse_error('const useA = impure suspends owned () => 1;')).toBe(
+			'TSRX4004 `owned` modifier cannot be used with `impure` modifier.',
+		);
+		expect(parse_error('owned async function useA() {}')).toBe(
+			'TSRX4004 `async` modifier cannot be used with `owned` modifier.',
+		);
+		expect(parse_error('const useA = suspends owned async (x) => x;')).toBe(
+			'TSRX4004 `async` modifier cannot be used with `owned` modifier.',
+		);
+		expect(parse_error('class C { owned async useA() {} }')).toBe(
+			'TSRX4004 `async` modifier cannot be used with `owned` modifier.',
+		);
+		expect(parse_error('async owned function useA() {}')).toBe(
+			'TSRX4004 `owned` modifier cannot be used with `async` modifier.',
+		);
+		expect(parse_error('const useA = async owned (re = /\\)/) => re;')).toBe(
+			'TSRX4004 `owned` modifier cannot be used with `async` modifier.',
+		);
+		expect(parse_error('class C { owned set value(v: number) {} }')).toBe(
+			'TSRX4004 `owned` modifier cannot appear on a setter.',
+		);
+		expect(parse_error('const o = { owned set value(v: number) {} };')).toBe(
+			'TSRX4004 `owned` modifier cannot appear on a setter.',
+		);
+		expect(
+			collected_errors(`suspends impure owned function a() {}
+owned async function b() {}
+class C { owned set v(x) {} }`),
+		).toEqual([
+			'TSRX4004@9 `impure` modifier must precede `suspends` modifier.',
+			'TSRX4004@16 `owned` modifier cannot be used with `impure` modifier.',
+			'TSRX4004@44 `async` modifier cannot be used with `owned` modifier.',
+			'TSRX4004@76 `owned` modifier cannot appear on a setter.',
+		]);
 	});
 
 	it('record the errors once each when collecting, and keep the module', () => {

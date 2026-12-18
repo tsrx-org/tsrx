@@ -932,6 +932,16 @@ impure track('a');
 		source: `export async impure function track() {}`,
 	},
 	{
+		error: TSRX_ERRORS.FUNCTION_MODIFIER_CONFLICT,
+		source: `export impure owned function useTracker() {}`,
+	},
+	{
+		error: TSRX_ERRORS.FUNCTION_MODIFIER_SETTER,
+		source: `export class Store {
+	owned set value(next: number) {}
+}`,
+	},
+	{
 		error: TSRX_ERRORS.DUPLICATED_ATTRIBUTE_KEY,
 		source: `import data from './data.json' with { type: 'json', type: 'json' };
 export { data };

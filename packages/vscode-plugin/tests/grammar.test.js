@@ -537,6 +537,7 @@ describe('TSRX TextMate grammar: using declarations', () => {
 describe('TSRX TextMate grammar: function modifiers', () => {
 	const IMPURE = 'storage.modifier.impure.js';
 	const SUSPENDS = 'storage.modifier.suspends.js';
+	const OWNED = 'storage.modifier.owned.js';
 
 	it('highlights impure and suspends before functions, arrows, and methods', () => {
 		const tokens = tokenize(
@@ -609,6 +610,42 @@ describe('TSRX TextMate grammar: function modifiers', () => {
 		expect(modifiers).toEqual([]);
 		expect(find(tokens, 'impure', 6).scopes).toContain('entity.name.type.js');
 		expect(find(tokens, 'impure', 8).scopes).toContain('entity.name.function.js');
+	});
+
+	it('highlights owned, alone and after suspends', () => {
+		const tokens = tokenize(
+			[
+				'export owned function useMenu() {}',
+				'export suspends owned function useUser(id: string) {}',
+				'const useCount = owned () => useState(0);',
+				'const useItem = suspends owned (id) => use(load(id));',
+				'type UseMenu = owned () => Menu;',
+				'class Store {',
+				'  owned useAll() {}',
+				'}',
+				'interface Hooks {',
+				'  owned useCart(): Cart;',
+				'}',
+				'const hooks = { owned useTotal() {} };',
+				'const owned = new Set();',
+				'owned(x);',
+			].join('\n'),
+		);
+
+		for (const occurrence of [0, 1, 2, 3, 4, 5, 6, 7]) {
+			expect(find(tokens, 'owned', occurrence).scopes).toContain(OWNED);
+		}
+		for (const occurrence of [8, 9]) {
+			expect(find(tokens, 'owned', occurrence).scopes).not.toContain(OWNED);
+		}
+		for (const occurrence of [0, 1]) {
+			expect(find(tokens, 'suspends', occurrence).scopes).toContain(SUSPENDS);
+		}
+		expect(find(tokens, 'useMenu').scopes).toContain('entity.name.function.js');
+		expect(find(tokens, 'useUser').scopes).toContain('entity.name.function.js');
+		expect(find(tokens, 'useCount').scopes).toContain('entity.name.function.js');
+		expect(find(tokens, 'useAll').scopes).toContain('entity.name.function.js');
+		expect(find(tokens, 'useCart').scopes).toContain('entity.name.function.js');
 	});
 
 	it('starts a declaration on the line after an expression with no semicolon', () => {

@@ -685,9 +685,10 @@ function isMethod(node) {
 
 /**
  * Print the node at `path` with Prettier's estree printer, and give a function
- * the `impure` and `suspends` modifiers it was written with, which that printer
- * doesn't know. They go where it would print `async`, before it: after
- * `export`, `declare`, and a member's own modifiers, and before `get` and `set`.
+ * the `impure`, `suspends`, and `owned` modifiers it was written with, which
+ * that printer doesn't know. They go where it would print `async`, before it:
+ * after `export`, `declare`, and a member's own modifiers, and before `get`
+ * and `set`.
  * @param {AstPath<Node>} path
  * @param {ParserOptions<Node>} options
  * @param {Print} print
@@ -840,7 +841,7 @@ function insertModifiers(doc, fn, find) {
  * @returns {boolean}
  */
 function hasModifiers(fn) {
-	return Boolean(fn?.impure || fn?.suspends);
+	return Boolean(fn?.impure || fn?.suspends || fn?.owned);
 }
 
 /**
@@ -848,7 +849,7 @@ function hasModifiers(fn) {
  * @returns {Doc[]}
  */
 function modifierDocs(fn) {
-	return [fn.impure ? 'impure ' : '', fn.suspends ? 'suspends ' : ''];
+	return [fn.impure ? 'impure ' : '', fn.suspends ? 'suspends ' : '', fn.owned ? 'owned ' : ''];
 }
 
 /**
