@@ -224,7 +224,7 @@ export function notice_for(status) {
 				id: 'typescript-7-unsupported',
 				severity: 'warning',
 				title: 'Fix type checking in .tsrx files',
-				message: `TypeScript 7 uses version ${status.version}. This version cannot type-check .tsrx files. Please use version ${MINIMUM_NATIVE_TYPESCRIPT_VERSION} or newer. To get it, install typescript@next in your project. ${turn_off}`,
+				message: `TypeScript 7 uses version ${status.version}. This version cannot type-check .tsrx files. Please use version ${MINIMUM_NATIVE_TYPESCRIPT_VERSION} or newer. To get it, install typescript@latest in your project. ${turn_off}`,
 				actions: [LEARN_MORE, TURN_OFF_TYPESCRIPT_7],
 			};
 		}

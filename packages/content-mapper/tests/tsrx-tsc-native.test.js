@@ -154,9 +154,9 @@ describe('tsrx-tsc on the TypeScript 7 package', () => {
 		expect(result.output).not.toContain('TS2307');
 	});
 
-	// The pinned nightly predates microsoft/TypeScript#65047; `TSRX_NATIVE_TSC` points
-	// the suite at a newer build (7.1.1-rc or a nightly from 2026-11-12 on) to run the
-	// second test instead.
+	// The pinned 7.1.2 has microsoft/TypeScript#65047; `TSRX_NATIVE_TSC` points the
+	// suite at an older build (7.1.0-beta or a nightly before 2026-11-12) to run the
+	// first test instead.
 	const has_manifest_default = supports_manifest_default_extensions(native_build().version);
 
 	it.skipIf(has_manifest_default)(

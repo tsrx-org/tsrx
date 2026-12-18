@@ -4,16 +4,31 @@
 minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - '@sveltejs/acorn-typescript@1.0.13'
-  # The TypeScript 7.1 nightly of the `native` catalog (ts_native below) and its
-  # platform binaries, newer than the release-age policy. Keep in step with ts_native.
-  - typescript@7.1.0-dev.20260930.4
-  - '@typescript/typescript-darwin-arm64@7.1.0-dev.20260930.4'
-  - '@typescript/typescript-darwin-x64@7.1.0-dev.20260930.4'
-  - '@typescript/typescript-linux-arm@7.1.0-dev.20260930.4'
-  - '@typescript/typescript-linux-arm64@7.1.0-dev.20260930.4'
-  - '@typescript/typescript-linux-x64@7.1.0-dev.20260930.4'
-  - '@typescript/typescript-win32-arm64@7.1.0-dev.20260930.4'
-  - '@typescript/typescript-win32-x64@7.1.0-dev.20260930.4'
+  # The TypeScript 7 build of the `native` catalog (ts_native below) and its
+  # platform binaries, which can be newer than the release-age policy. Keep in step
+  # with ts_native.
+  - typescript@7.1.2
+  - '@typescript/typescript-aix-ppc64@7.1.2'
+  - '@typescript/typescript-android-arm64@7.1.2'
+  - '@typescript/typescript-darwin-arm64@7.1.2'
+  - '@typescript/typescript-darwin-x64@7.1.2'
+  - '@typescript/typescript-freebsd-arm64@7.1.2'
+  - '@typescript/typescript-freebsd-x64@7.1.2'
+  - '@typescript/typescript-linux-arm@7.1.2'
+  - '@typescript/typescript-linux-arm64@7.1.2'
+  - '@typescript/typescript-linux-loong64@7.1.2'
+  - '@typescript/typescript-linux-mips64el@7.1.2'
+  - '@typescript/typescript-linux-ppc64@7.1.2'
+  - '@typescript/typescript-linux-riscv64@7.1.2'
+  - '@typescript/typescript-linux-s390x@7.1.2'
+  - '@typescript/typescript-linux-x64@7.1.2'
+  - '@typescript/typescript-netbsd-arm64@7.1.2'
+  - '@typescript/typescript-netbsd-x64@7.1.2'
+  - '@typescript/typescript-openbsd-arm64@7.1.2'
+  - '@typescript/typescript-openbsd-x64@7.1.2'
+  - '@typescript/typescript-sunos-x64@7.1.2'
+  - '@typescript/typescript-win32-arm64@7.1.2'
+  - '@typescript/typescript-win32-x64@7.1.2'
 minimumReleaseAgeIgnoreMissingTime: true
 minimumReleaseAgeStrict: false
 trustPolicy: no-downgrade
@@ -35,10 +50,10 @@ allowBuilds:
 # variables used in the catalog
 prettier_common: &prettier_common ^3.9.9
 ts_common: &ts_common ^5.9.3
-# The TypeScript 7.1 nightly the repository runs `tsc` from (the root `typescript`,
+# The TypeScript 7 build the repository runs `tsc` from (the root `typescript`,
 # `pnpm typecheck`, the content-mapper tests): the `native` catalog. Its
 # minimumReleaseAgeExclude entries above name the same version.
-ts_native: &ts_native 7.1.0-dev.20260930.4
+ts_native: &ts_native 7.1.2
 # The typescript versions TSRX's tooling supports, the `typescript` peer range of
 # @tsrx/typescript-plugin and @tsrx/language-server (see
 # packages/typescript-plugin/src/typescript-version.js): 5.9 and 6, whose JavaScript

@@ -77,7 +77,7 @@ export const mapper_server_path = path.join(package_dir, 'src', 'server.js');
 /**
  * Absolute path of the native TypeScript 7 binary for this platform: the
  * `@typescript/typescript-<os>-<arch>` package of the repository root's
- * `typescript` (the 7.1 nightly pinned by the `native` catalog in
+ * `typescript` (the TypeScript 7 build pinned by the `native` catalog in
  * `pnpm-workspace.yaml`), found the way its launcher finds it. Throws when it
  * is missing: the native path must be exercised in CI, never skipped.
  * `TSRX_NATIVE_TSC=<path>` overrides it to run the suite against another
@@ -99,7 +99,7 @@ export function native_tsc_path() {
 	const { version } = JSON.parse(fs.readFileSync(typescript_package_json, 'utf8'));
 	if (!is_native_typescript_package(version)) {
 		throw new Error(
-			`The repository root resolves typescript@${version}, not the TypeScript 7 nightly of the native catalog (pnpm install).`,
+			`The repository root resolves typescript@${version}, not the TypeScript 7 build of the native catalog (pnpm install).`,
 		);
 	}
 	return resolve_native_tsc_binary(typescript_package_json);

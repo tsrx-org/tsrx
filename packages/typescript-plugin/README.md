@@ -28,8 +28,8 @@ package is a launcher for the platform binary with no JavaScript API, so when
 `tsrx-tsc` resolves one it runs that binary itself with `--runExternalCode`, which
 lets TypeScript type-check `.tsrx` files through
 [`@tsrx/content-mapper`](https://github.com/tsrx-org/tsrx/tree/main/packages/content-mapper)
-(an optional peer dependency of this package). That needs a TypeScript 7.1 nightly
-(`7.1.0-dev.20260923.1` or newer; the stable 7.0 releases have no content-mapper
+(an optional peer dependency of this package). That needs TypeScript 7.1
+(`7.1.0-dev.20260923.1` or newer; the 7.0 releases have no content-mapper
 protocol, and `tsrx-tsc` stops with an explanation when it resolves one), the
 mapper installed next to the project, and a `contentMappers` entry for `.tsrx` in
 `tsconfig.json`. `tsrx-tsc` refuses to run a project without that entry rather
@@ -111,14 +111,14 @@ in a `.tsrx` file of an ESM package does not report TS1470.
 Install this package, TypeScript, and your target compiler, then run
 `tsrx-tsc --noEmit -p tsconfig.json` to check TypeScript and `.tsrx` files. The
 command follows the installed TypeScript: on 5.9 and 6 it hosts `tsc` through
-Volar; on a TypeScript 7.1 nightly it runs the native compiler with
-`--runExternalCode` and `@tsrx/content-mapper` (see above), so the same
-`package.json` script serves every supported TypeScript. `--runExternalCode` lets
-TypeScript start the mapper, and with it the TSRX compiler, from the workspace;
-`tsrx-tsc` passes the flag because running the command is already the decision to
-execute the project's TSRX compiler, which the classic path does in-process. The
-remaining TypeScript 7 gaps (`--watch`, composite `--build` projects with
-`<script>` bodies, declaration file names) apply on that path; see the
+Volar; on TypeScript 7.1 it runs the native compiler with `--runExternalCode` and
+`@tsrx/content-mapper` (see above), so the same `package.json` script serves every
+supported TypeScript. `--runExternalCode` lets TypeScript start the mapper, and
+with it the TSRX compiler, from the workspace; `tsrx-tsc` passes the flag because
+running the command is already the decision to execute the project's TSRX
+compiler, which the classic path does in-process. The remaining TypeScript 7 gaps
+(`--watch`, composite `--build` projects with `<script>` bodies, declaration file
+names) apply on that path; see the
 [content mapper README](https://github.com/tsrx-org/tsrx/tree/main/packages/content-mapper).
 
 On TypeScript 5.9 and 6, `tsrx-tsc` prints the TSRX compiler's own errors and

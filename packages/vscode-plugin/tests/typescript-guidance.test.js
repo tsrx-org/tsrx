@@ -679,10 +679,10 @@ describe('notices', () => {
 		expect(labels(notice)).toEqual(['Select TypeScript Version', 'Turn Off TypeScript 7']);
 	});
 
-	it('tell a project without TypeScript 7.1 to install typescript@next', () => {
+	it('tell a project without TypeScript 7.1 to install typescript@latest', () => {
 		const notice = notice_for({ kind: 'typescript-7-unsupported', version: '7.0.2' });
 		expect(notice?.message).toBe(
-			"TypeScript 7 uses version 7.0.2. This version cannot type-check .tsrx files. Please use version 7.1.0-dev.20260923.1 or newer. To get it, install typescript@next in your project. To use VS Code's built-in TypeScript instead, click Turn Off TypeScript 7.",
+			"TypeScript 7 uses version 7.0.2. This version cannot type-check .tsrx files. Please use version 7.1.0-dev.20260923.1 or newer. To get it, install typescript@latest in your project. To use VS Code's built-in TypeScript instead, click Turn Off TypeScript 7.",
 		);
 		expect(labels(notice)).toEqual(['Learn More', 'Turn Off TypeScript 7']);
 	});

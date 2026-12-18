@@ -18,11 +18,11 @@ https://github.com/tsrx-org/tsrx/issues/136.
   `7.1.0-dev.20260822.1` (`7.1.0-dev.20260821.1` fails this package's test suite),
   but `tsc --watch` never recompiled on macOS until `7.1.0-dev.20260923.1`
   (microsoft/TypeScript#64351), the oldest nightly that passes the whole suite.
-  The repository runs `7.1.0-dev.20260930.4`. Run the suite against another build
-  with `TSRX_NATIVE_TSC=<path to tsc>`.
+  The repository runs `7.1.2`, the first stable 7.1 release. Run the suite against
+  another build with `TSRX_NATIVE_TSC=<path to tsc>`.
 - **`--runExternalCode`.** TypeScript only spawns the mapper when the user opts
   in; the mapper never enables it. Without the flag, a `contentMappers` entry is
-  an error (TS100024). `tsrx-tsc` passes the flag when it runs TypeScript 7,
+  an error (TS18068). `tsrx-tsc` passes the flag when it runs TypeScript 7,
   because running it is already the decision to execute the project's TSRX
   compiler.
 - **No other TypeScript.** The mapper reads `tsconfig.json` (comments, trailing
@@ -64,12 +64,11 @@ tsc --runExternalCode --noEmit
 ```
 
 `tsrx-tsc` (from `@tsrx/typescript-plugin`) keeps working unchanged for TypeScript
-5.9 and 6, and on a TypeScript 7.1 nightly it runs this same command for you: it
-finds the native binary through the `typescript` launcher package's platform
-package, adds `--runExternalCode`, and refuses to run a tsconfig without a `.tsrx`
-content mapper rather than let TypeScript skip those files. One `package.json`
-script therefore serves every supported TypeScript
-(`tests/tsrx-tsc-native.test.js`).
+5.9 and 6, and on TypeScript 7.1 it runs this same command for you: it finds the
+native binary through the `typescript` launcher package's platform package, adds
+`--runExternalCode`, and refuses to run a tsconfig without a `.tsrx` content
+mapper rather than let TypeScript skip those files. One `package.json` script
+therefore serves every supported TypeScript (`tests/tsrx-tsc-native.test.js`).
 
 ### Options
 
@@ -256,9 +255,11 @@ what editors get:
   server's keyword highlights are consulted exactly there; with several `.tsrx`
   editors visible VS Code only asks multi-document providers, which the TSRX
   server does not register.
-- Without `runExternalCode` the mapper process is never spawned, `.tsrx` is never
-  registered and `.ts` importers report TS2307 for `.tsrx` modules: that is the
-  untrusted-workspace behaviour.
+- Without `runExternalCode` the mapper process is never spawned and `.tsrx` is
+  never registered: that is the untrusted-workspace behaviour. `.ts` importers
+  report TS2306 ("is not a module") for `.tsrx` modules, because TypeScript 7.1.2
+  resolves such an import to an empty file (microsoft/TypeScript#65848); earlier
+  builds report TS2307.
 - `custom/setContentMapperContributions`, exposed by the TypeScript 7 VS Code
   extension as `registerContentMappers`, discovers configured projects for
   contributed file extensions. TSRX registers only `.tsrx`, so opening a `.tsrx`
@@ -271,7 +272,7 @@ The TSRX language server runs beside it with `--typescript-backend=native`; see
 [`@tsrx/language-server`](https://github.com/tsrx-org/tsrx/tree/main/packages/language-server)
 and the VS Code extension's README for the per-editor setup.
 
-### Known limitations (TypeScript 7.1.0-dev.20260930.4)
+### Known limitations (TypeScript 7.1.2)
 
 - `--runExternalCode` is required and is never enabled by the mapper; `tsrx-tsc`
   passes it.
@@ -321,9 +322,9 @@ and installs next to the package.
 
 ### Native TypeScript binary
 
-The repository's root `typescript` is the exact TypeScript 7.1 nightly the mapper
-is tested against: the `native` catalog in `pnpm-workspace.yaml` (`ts_native`).
-The `typescript@7.x` package is only a thin launcher: its `bin/tsc` calls
+The repository's root `typescript` is the exact TypeScript 7 build the mapper is
+tested against: the `native` catalog in `pnpm-workspace.yaml` (`ts_native`). The
+`typescript@7.x` package is only a thin launcher: its `bin/tsc` calls
 `lib/getExePath.js`, which resolves the platform package
 `@typescript/typescript-<os>-<arch>` (an optional dependency of the launcher, so
 pnpm installs only the one matching the current platform) and runs `lib/tsc` (or
@@ -338,14 +339,15 @@ pnpm installs only the one matching the current platform) and runs `lib/tsc` (or
 - Packages whose declaration files import `typescript` without declaring it get it
   as an optional peer through `packageExtensions`, so they take the `typescript`
   of the package that uses them rather than the root launcher.
-- The nightly is also listed under `minimumReleaseAgeExclude` because it is newer
-  than the workspace's release-age policy.
+- The build and its platform packages are also listed under
+  `minimumReleaseAgeExclude`, because a new build is newer than the workspace's
+  release-age policy.
 
 Tests locate the binary the way the launcher does, through the platform package of
 the `typescript` resolved from the repository root. A missing binary fails the
 test instead of skipping it.
 
-To move to a newer nightly, update `ts_native` and the matching
+To move to a newer build, update `ts_native` and the matching
 `minimumReleaseAgeExclude` entries in `pnpm-workspace.yaml`, then run
 `pnpm install`.
 

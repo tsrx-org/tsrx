@@ -9,8 +9,8 @@
  * 6 installed. The native path needs no other TypeScript: `@tsrx/content-mapper`
  * and the TSRX language server's native backend read `tsconfig.json` and resolve
  * compilers themselves (`tsconfig-resolution.js`, `package-resolution.js`), and
- * TypeScript 7 type-checks `.tsrx` files through the mapper, which needs a 7.1
- * nightly: the stable 7.0 releases have no content-mapper protocol. `tsrx-tsc`
+ * TypeScript 7 type-checks `.tsrx` files through the mapper, which needs
+ * TypeScript 7.1: the 7.0 releases have no content-mapper protocol. `tsrx-tsc`
  * runs that native path itself when the installed `typescript` is such a build
  * (`native-tsc.js`), so one command serves every supported TypeScript line.
  */
@@ -193,6 +193,6 @@ export function unsupported_typescript_message(typescript, tool) {
 			if (has_content_mapper_protocol(version)) {
 				return undefined;
 			}
-			return `tsrx-tsc ${resolved} tsrx-tsc runs TypeScript 7 through "tsc --runExternalCode" and @tsrx/content-mapper, which needs a 7.1 nightly with the content-mapper protocol (${MINIMUM_NATIVE_TYPESCRIPT_VERSION} or newer; install typescript@next), or TypeScript ${SUPPORTED_TYPESCRIPT_RANGE} through Volar. ${TYPESCRIPT_7_SUPPORT_NOTE}`;
+			return `tsrx-tsc ${resolved} tsrx-tsc runs TypeScript 7 through "tsc --runExternalCode" and @tsrx/content-mapper, which needs TypeScript 7.1 with the content-mapper protocol (${MINIMUM_NATIVE_TYPESCRIPT_VERSION} or newer; install typescript@latest), or TypeScript ${SUPPORTED_TYPESCRIPT_RANGE} through Volar. ${TYPESCRIPT_7_SUPPORT_NOTE}`;
 	}
 }
