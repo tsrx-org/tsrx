@@ -1921,13 +1921,14 @@ Two paths type-check `.tsrx` files; both use the same target-specific transform.
   server loads it from there so `.ts` importers resolve `.tsrx` modules. VS Code
   ships the plugin and needs no entry. Requires `typescript@^5.9.3 || ^6.0.0`.
 - **TypeScript 7 (native, not complete yet):** install `@tsrx/content-mapper` and
-  a TypeScript 7.1 nightly (`typescript@next`, `7.1.0-dev.20260923.1` or newer;
-  the stable 7.0 releases have no content-mapper protocol), declare the mapper in
-  `tsconfig.json`, and run `tsc --runExternalCode --noEmit`, or keep running
-  `tsrx-tsc --noEmit`: with such a nightly installed it runs the native compiler
-  with `--runExternalCode` itself, and refuses a tsconfig without the mapper entry
-  rather than let TypeScript skip `.tsrx` files. TypeScript 5 and 6 ignore the
-  `contentMappers` key, so one tsconfig and one script serve both paths.
+  TypeScript 7.1 (`typescript@latest`, or a 7.1 nightly from
+  `7.1.0-dev.20260923.1` on; the 7.0 releases have no content-mapper protocol),
+  declare the mapper in `tsconfig.json`, and run `tsc --runExternalCode --noEmit`,
+  or keep running `tsrx-tsc --noEmit`: with such a build installed it runs the
+  native compiler with `--runExternalCode` itself, and refuses a tsconfig without
+  the mapper entry rather than let TypeScript skip `.tsrx` files. TypeScript 5 and
+  6 ignore the `contentMappers` key, so one tsconfig and one script serve both
+  paths.
 
 ```json
 {
@@ -1942,7 +1943,7 @@ Two paths type-check `.tsrx` files; both use the same target-specific transform.
 Editors: in VS Code, VS Code's own TypeScript serves `.tsrx` files: its tsserver
 with the TSRX plugin the extension ships (no tsconfig `plugins` entry needed), or
 TypeScript 7.1 with the mapper from `tsconfig.json`. For TypeScript 7.1, install
-`typescript@next` in the project, set `"js/ts.experimental.useTsgo": true` in the
+`typescript@latest` in the project, set `"js/ts.experimental.useTsgo": true` in the
 VS Code settings, and install the TypeScript 7 extension
 (`TypeScriptTeam.native-preview`), version 1.0.2 or newer. When it asks whether to
 use the project's TypeScript, choose Use Workspace Version. The

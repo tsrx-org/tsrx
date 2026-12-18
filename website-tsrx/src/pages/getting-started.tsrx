@@ -256,7 +256,7 @@ const CONTENT_MAPPER_TSCONFIG_HTML = [
 ].join('\n');
 
 const NATIVE_TYPECHECK_HTML = [
-	'<span class="ln">1</span> <span class="fn">pnpm</span> <span class="prop">install</span> <span class="str">-D</span> <span class="str">typescript@next</span> <span class="str">@tsrx/content-mapper</span>',
+	'<span class="ln">1</span> <span class="fn">pnpm</span> <span class="prop">install</span> <span class="str">-D</span> <span class="str">typescript@latest</span> <span class="str">@tsrx/content-mapper</span>',
 	'<span class="ln">2</span> <span class="fn">tsc</span> <span class="str">--runExternalCode</span> <span class="str">--noEmit</span>',
 ].join('\n');
 
@@ -999,18 +999,16 @@ export function GettingStartedPage() @{
 								any output. It accepts the same flags as <code class="inline-code">tsc</code> and
 								follows the installed TypeScript: on TypeScript 5.9 or 6 (
 								<code class="inline-code">typescript@^5.9.3 || ^6.0.0</code>) it hosts{' '}
-								<code class="inline-code">tsc</code> itself; on a TypeScript 7.1 nightly it runs the
-								native compiler with the content mapper described below, so the same script serves
-								both.
+								<code class="inline-code">tsc</code> itself; on TypeScript 7.1 it runs the native
+								compiler with the content mapper described below, so the same script serves both.
 							</p>
 							<h3 class="subsection-heading">TypeScript 7</h3>
 							<p class="section-body">
 								TypeScript 7 (the native compiler) type checks{' '}
 								<code class="inline-code">.tsrx</code> files itself through{' '}
 								<code class="inline-code">@tsrx/content-mapper</code>, with the same transform. It
-								needs a TypeScript 7.1 nightly (
-								<code class="inline-code">7.1.0-dev.20260923.1</code> or newer; the stable 7.0
-								releases have no content-mapper protocol) and the{' '}
+								needs TypeScript 7.1 (<code class="inline-code">7.1.0-dev.20260923.1</code> or
+								newer; the 7.0 releases have no content-mapper protocol) and the{' '}
 								<code class="inline-code">--runExternalCode</code> flag, which lets TypeScript start
 								the mapper. Declare the mapper in <code class="inline-code">tsconfig.json</code>;
 								TypeScript 5 and 6 ignore the key, so one file serves both paths:
@@ -1023,7 +1021,7 @@ export function GettingStartedPage() @{
 							</pre>
 							<p class="section-body">
 								<code class="inline-code">tsrx-tsc --noEmit</code> does the same once the installed{' '}
-								<code class="inline-code">typescript</code> is such a nightly: it finds the native
+								<code class="inline-code">typescript</code> is such a build: it finds the native
 								compiler, adds <code class="inline-code">--runExternalCode</code>, and refuses to
 								run a <code class="inline-code">tsconfig.json</code> without the mapper entry rather
 								than let TypeScript skip your <code class="inline-code">.tsrx</code> files. A
@@ -1071,7 +1069,7 @@ export function GettingStartedPage() @{
 								version, 5.9 or 6) through the TSRX TypeScript plugin the extension ships, so no
 								tsconfig plugins entry is needed in VS Code, or TypeScript 7.1 through the content
 								mapper declared in tsconfig.json. For TypeScript 7.1, install{' '}
-								<code class="inline-code">typescript@next</code> in the project, set{' '}
+								<code class="inline-code">typescript@latest</code> in the project, set{' '}
 								<code class="inline-code">"js/ts.experimental.useTsgo": true</code> in your VS Code
 								settings, and install the{' '}
 								<a

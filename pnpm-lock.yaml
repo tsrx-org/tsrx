@@ -197,8 +197,8 @@ catalogs:
       version: 4.3.6
   native:
     typescript:
-      specifier: 7.1.0-dev.20260930.4
-      version: 7.1.0-dev.20260930.4
+      specifier: 7.1.2
+      version: 7.1.2
   peer:
     eslint:
       specifier: '>=9.0.0'
@@ -247,7 +247,7 @@ importers:
         version: link:packages/tsrx-react
       '@tsrx/ripple':
         specifier: catalog:default
-        version: 0.2.11(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))(typescript@7.1.0-dev.20260930.4)
+        version: 0.2.11(@typescript-eslint/types@8.56.1(typescript@7.1.2))(typescript@7.1.2)
       '@tsrx/solid':
         specifier: workspace:*
         version: link:packages/tsrx-solid
@@ -274,7 +274,7 @@ importers:
         version: 3.9.9
       rulesync:
         specifier: catalog:default
-        version: 8.17.0(supports-color@7.2.0)(valibot@1.4.2(typescript@7.1.0-dev.20260930.4))
+        version: 8.17.0(supports-color@7.2.0)(valibot@1.4.2(typescript@7.1.2))
       solid-js:
         specifier: catalog:default
         version: 2.0.0-rc.3
@@ -286,7 +286,7 @@ importers:
         version: 5.6.0
       typescript:
         specifier: catalog:native
-        version: 7.1.0-dev.20260930.4
+        version: 7.1.2
       vite-plugin-solid:
         specifier: 3.0.0-next.5
         version: 3.0.0-next.5(@solidjs/web@2.0.0-rc.3(solid-js@2.0.0-rc.3))(@testing-library/jest-dom@6.9.1)(solid-js@2.0.0-rc.3)(supports-color@7.2.0)(vite@8.1.5(@types/node@24.11.0)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1))
@@ -1243,7 +1243,7 @@ importers:
         version: hono@4.13.7
       typescript:
         specifier: catalog:native
-        version: 7.1.0-dev.20260930.4
+        version: 7.1.2
       vite:
         specifier: catalog:default
         version: 8.1.5(@types/node@25.3.3)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1)
@@ -1441,7 +1441,7 @@ importers:
         version: link:../../packages/vite-plugin-hono
       typescript:
         specifier: catalog:native
-        version: 7.1.0-dev.20260930.4
+        version: 7.1.2
       vite:
         specifier: catalog:default
         version: 8.1.5(@types/node@25.3.3)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1)
@@ -1478,7 +1478,7 @@ importers:
         version: 19.2.3(@types/react@19.2.14)
       typescript:
         specifier: catalog:native
-        version: 7.1.0-dev.20260930.4
+        version: 7.1.2
       vite:
         specifier: catalog:default
         version: 8.1.5(@types/node@25.3.3)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1)
@@ -1509,7 +1509,7 @@ importers:
         version: link:../../packages/vite-plugin-solid
       typescript:
         specifier: catalog:native
-        version: 7.1.0-dev.20260930.4
+        version: 7.1.2
       vite:
         specifier: catalog:default
         version: 8.1.5(@types/node@25.3.3)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1)
@@ -1521,7 +1521,7 @@ importers:
     dependencies:
       vue:
         specifier: 3.6.0-rc.14
-        version: 3.6.0-rc.14(typescript@7.1.0-dev.20260930.4)
+        version: 3.6.0-rc.14(typescript@7.1.2)
     devDependencies:
       '@tsrx/content-mapper':
         specifier: workspace:*
@@ -1540,13 +1540,13 @@ importers:
         version: link:../../packages/tsrx-vue
       typescript:
         specifier: catalog:native
-        version: 7.1.0-dev.20260930.4
+        version: 7.1.2
       vite:
         specifier: catalog:default
         version: 8.1.5(@types/node@25.3.3)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1)
       vue-jsx-vapor:
         specifier: ^3.2.29
-        version: 3.2.29(esbuild@0.27.3)(vite@8.1.5(@types/node@25.3.3)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1))(vue@3.6.0-rc.14(typescript@7.1.0-dev.20260930.4))
+        version: 3.2.29(esbuild@0.27.3)(vite@8.1.5(@types/node@25.3.3)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1))(vue@3.6.0-rc.14(typescript@7.1.2))
 
   website-mcp:
     dependencies:
@@ -1561,7 +1561,7 @@ importers:
         version: link:../packages/tsrx-react
       '@tsrx/ripple':
         specifier: catalog:default
-        version: 0.2.11(@typescript-eslint/types@8.56.1(typescript@6.0.3))(typescript@6.0.3)
+        version: 0.2.11(@typescript-eslint/types@8.56.1(typescript@7.1.2))(typescript@7.1.2)
       '@tsrx/solid':
         specifier: workspace:*
         version: link:../packages/tsrx-solid
@@ -1600,7 +1600,7 @@ importers:
         version: link:../packages/tsrx-react
       '@tsrx/ripple':
         specifier: catalog:default
-        version: 0.2.11(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))(typescript@7.1.0-dev.20260930.4)
+        version: 0.2.11(@typescript-eslint/types@8.56.1(typescript@7.1.2))(typescript@7.1.2)
       '@tsrx/solid':
         specifier: workspace:*
         version: link:../packages/tsrx-solid
@@ -1609,7 +1609,7 @@ importers:
         version: link:../packages/tsrx-vue
       octane:
         specifier: ^0.1.6
-        version: 0.1.6(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))
+        version: 0.1.6(@typescript-eslint/types@8.56.1(typescript@7.1.2))
       prettier:
         specifier: 'catalog:'
         version: 3.9.9
@@ -1618,11 +1618,11 @@ importers:
         version: 4.0.1
       vue:
         specifier: 3.6.0-rc.14
-        version: 3.6.0-rc.14(typescript@7.1.0-dev.20260930.4)
+        version: 3.6.0-rc.14(typescript@7.1.2)
     devDependencies:
       '@ripple-ts/vite-plugin':
         specifier: catalog:default
-        version: 0.6.1(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))(typescript@7.1.0-dev.20260930.4)(vite@8.1.5(@types/node@24.11.0)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1))
+        version: 0.6.1(@typescript-eslint/types@8.56.1(typescript@7.1.2))(typescript@7.1.2)(vite@8.1.5(@types/node@24.11.0)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1))
       '@tsrx/typescript-plugin':
         specifier: workspace:*
         version: link:../packages/typescript-plugin
@@ -1631,10 +1631,10 @@ importers:
         version: 24.11.0
       ripple:
         specifier: catalog:default
-        version: 0.6.1(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))(typescript@7.1.0-dev.20260930.4)
+        version: 0.6.1(@typescript-eslint/types@8.56.1(typescript@7.1.2))(typescript@7.1.2)
       typescript:
         specifier: catalog:native
-        version: 7.1.0-dev.20260930.4
+        version: 7.1.2
       vite:
         specifier: catalog:default
         version: 8.1.5(@types/node@24.11.0)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1)
@@ -3803,44 +3803,128 @@ packages:
     resolution: {integrity: sha512-KiROIzYdEV85YygXw6BI/Dx4fnBlFQu6Mq4QE4MOH9fFnhohw6wX/OAvDY2/C+ut0I3RSPKenvZJIVYqJNkhEw==}
     engines: {node: ^18.18.0 || ^20.9.0 || >=21.1.0}
 
-  '@typescript/typescript-darwin-arm64@7.1.0-dev.20260930.4':
-    resolution: {integrity: sha512-/k0in+czN7835T9HwQ7r73/PmhkLn+5yhreiO9zPGpErXkv7P97ksHK9ImSFSAs2/gXboazzPpsOl+mk0zA1iQ==}
+  '@typescript/typescript-aix-ppc64@7.1.2':
+    resolution: {integrity: sha512-YsNgZa+GznqU44qLeZgixR7cwSCJO9WHuI0bf7CtPV8Z1knfzy5kIU/I+P5b4BLtNNLyz6OAbDHLzCFN+jJLpg==}
+    engines: {node: '>=16.20.0'}
+    cpu: [ppc64]
+    os: [aix]
+
+  '@typescript/typescript-android-arm64@7.1.2':
+    resolution: {integrity: sha512-n2PyVOnlJtU4vqVxi2U3DknIcKjuGwGgXBiOjo3UOmF2isK3a14iZGTeNBjUZSGcmaU2t8OBuEXOtq3oPv5Iqw==}
+    engines: {node: '>=16.20.0'}
+    cpu: [arm64]
+    os: [android]
+
+  '@typescript/typescript-darwin-arm64@7.1.2':
+    resolution: {integrity: sha512-ROVgh8dtipoZEPF/9iT0KXjmSYYqEvJkE0lZ04hCOXuJM7aaZk/cqorkjTTxTg5flNNmgTkinIMKLso7xsqQAA==}
     engines: {node: '>=16.20.0'}
     cpu: [arm64]
     os: [darwin]
 
-  '@typescript/typescript-darwin-x64@7.1.0-dev.20260930.4':
-    resolution: {integrity: sha512-ITDKKWveMkFtQYPwpWqerAKmYAwh1kGIzzn2NEomufg/LBrbdo0F4LSotLmO2wq0vDQlTFZBMjikNOgQpxU09w==}
+  '@typescript/typescript-darwin-x64@7.1.2':
+    resolution: {integrity: sha512-M6lYqP/RRk/R7qhC1/1w529Ta9j+xPmPC07VVqJffPRDcSeV6gapFu3z6kpjv8pt5D3ukjjonG7OZ+6laa4A9Q==}
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [darwin]
 
-  '@typescript/typescript-linux-arm64@7.1.0-dev.20260930.4':
-    resolution: {integrity: sha512-3zBDMDf+XNflm7d7JlL+eCeSq8eb0TtYE5GTs7c8NkA6RxlabvUTYsfH7MEPvEpawODuU89knqE5AsOlpNQxEg==}
+  '@typescript/typescript-freebsd-arm64@7.1.2':
+    resolution: {integrity: sha512-HwXqnoIqGZw5Tqkg6rErOfs2LSsvQDJ1+QwoPVVVlS5UI9mUIc0/h+yAO6guvSn4gg9RqfcvxP2kcIIV4CxGGw==}
+    engines: {node: '>=16.20.0'}
+    cpu: [arm64]
+    os: [freebsd]
+
+  '@typescript/typescript-freebsd-x64@7.1.2':
+    resolution: {integrity: sha512-rrb0b6dPAgqvLCu6/dz7+urwmnikpWlbo7f75GjZTL1yZzM0KTiDH3o+2uKorWW0U2+EoUHnzDxMKKWOFXB/0A==}
+    engines: {node: '>=16.20.0'}
+    cpu: [x64]
+    os: [freebsd]
+
+  '@typescript/typescript-linux-arm64@7.1.2':
+    resolution: {integrity: sha512-zq0kYEeJC23DfgGqh8muxOJEAhNxbWpsHpjz1iSex7sO7mX5tGZsLPmIGQO7IkJPQYNLxSQRX4FHpvH094uT1w==}
     engines: {node: '>=16.20.0'}
     cpu: [arm64]
     os: [linux]
 
-  '@typescript/typescript-linux-arm@7.1.0-dev.20260930.4':
-    resolution: {integrity: sha512-0qLPMj5LqB/0dQLIdysmpF/CBoj4JWKaXrCtls7eIy3wRj+zxLJH9xw6EjIznxH3cTw0K/auVzGd11rRa09xaQ==}
+  '@typescript/typescript-linux-arm@7.1.2':
+    resolution: {integrity: sha512-FyanH4+/SarhqHEKDgTEObfKxoIWAlyMCwU37gAoZY9S3Fz6IOttqXQzL4QWac2hGZglbLw8RWyNiDcU9gGO0Q==}
     engines: {node: '>=16.20.0'}
     cpu: [arm]
     os: [linux]
 
-  '@typescript/typescript-linux-x64@7.1.0-dev.20260930.4':
-    resolution: {integrity: sha512-nit0a2o1oZLc15Vxx01WmEwxh58mNru+fbdrl2w2ntsrs277G4E5bTVlmjusQTMQrYaoGPQ87dHP4iiGCwGR0w==}
+  '@typescript/typescript-linux-loong64@7.1.2':
+    resolution: {integrity: sha512-0KSGwfqibTsLMvWZ7Y7jqZNeGYLpi8ckcbW9Ucm9/nuyIrbo305TcQcpDw0Cr+Mq5+LNnCLyYBjAsqtOb9q13w==}
+    engines: {node: '>=16.20.0'}
+    cpu: [loong64]
+    os: [linux]
+
+  '@typescript/typescript-linux-mips64el@7.1.2':
+    resolution: {integrity: sha512-XOOBsphHfdsTli6N7YE7NjkEVimdEABnlM1uebgI7nkmPJfJNjWcx9+y90UnKL/vY6w84XriVtClZySTb4VUTQ==}
+    engines: {node: '>=16.20.0'}
+    cpu: [mips64el]
+    os: [linux]
+
+  '@typescript/typescript-linux-ppc64@7.1.2':
+    resolution: {integrity: sha512-39qp4v0NxL4XMmTpFks6IMSgsDmJnXKXCF7X/QQav3saRdETDIqd2CVN+z3zr/h9xywlwSt3/d+Wf7lmcn3Yow==}
+    engines: {node: '>=16.20.0'}
+    cpu: [ppc64]
+    os: [linux]
+
+  '@typescript/typescript-linux-riscv64@7.1.2':
+    resolution: {integrity: sha512-DLoZiLLG20x0PijSJ6dNzxrrzyTNRSzxg5tJQitP1kUp7noNuaZgVR2LGBnv0/wZQzvTNJZZ1JY5Accsu5GLXQ==}
+    engines: {node: '>=16.20.0'}
+    cpu: [riscv64]
+    os: [linux]
+
+  '@typescript/typescript-linux-s390x@7.1.2':
+    resolution: {integrity: sha512-QM2qw0r6ipAknjGP+MAudLz8A6AWOy+Omy0MI7sFGRfP4XqcHOStZLS4IQa24wyfB6IilEo0jBnEcBpmIcRwyQ==}
+    engines: {node: '>=16.20.0'}
+    cpu: [s390x]
+    os: [linux]
+
+  '@typescript/typescript-linux-x64@7.1.2':
+    resolution: {integrity: sha512-LSv/JtN5OWFCbptROBUlqgGaYF1f7oF8jDCvrZiGIUQJZZEfCWI6QPVzV3L/o8at0PavPSzrjVhfUPdpJvg0cg==}
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [linux]
 
-  '@typescript/typescript-win32-arm64@7.1.0-dev.20260930.4':
-    resolution: {integrity: sha512-+82D46C7JiTuMEY9R8sbSphs68rJcMZs9QvN0yx+PwQkuFx64OfrC5mQ2XYHKBgmx2y9MYaVsb9/3eZsCOuf6A==}
+  '@typescript/typescript-netbsd-arm64@7.1.2':
+    resolution: {integrity: sha512-SIdelBM3Ez7gnKRKX7E+G3amRZxOfFOXNBG1+ctQ2o1WwXu1xv9vFUJZMNtEphmAA+X/kn1qMICra3Ere6xnBw==}
+    engines: {node: '>=16.20.0'}
+    cpu: [arm64]
+    os: [netbsd]
+
+  '@typescript/typescript-netbsd-x64@7.1.2':
+    resolution: {integrity: sha512-2ARc0RcV2C4ZMk5IGY2F7CwxQG109haDqKhW/ipjcqwcpirBA6Hsco80Fd1BEmEsEZZxRCNRsOTYDmry4hmvjg==}
+    engines: {node: '>=16.20.0'}
+    cpu: [x64]
+    os: [netbsd]
+
+  '@typescript/typescript-openbsd-arm64@7.1.2':
+    resolution: {integrity: sha512-7jGJg4ONS55EDZ1XM9NjAh8KMzs12d8Z5D9fNmXZCENUV9w9DsbTi6+tuJkZz+duv/2qwG4DN/uAjl/Hjld/mw==}
+    engines: {node: '>=16.20.0'}
+    cpu: [arm64]
+    os: [openbsd]
+
+  '@typescript/typescript-openbsd-x64@7.1.2':
+    resolution: {integrity: sha512-9eVxgWWbFYKitj1QdWooGuGtkRi9/G0voRkavzDSofnCeKk66fGTRnpl77JoeQvrQURQu2NdbE6W+1giO6Mpnw==}
+    engines: {node: '>=16.20.0'}
+    cpu: [x64]
+    os: [openbsd]
+
+  '@typescript/typescript-sunos-x64@7.1.2':
+    resolution: {integrity: sha512-o38jupUDH8Q+JE1i8CKZU4Qo54LTmpwXec0zajQ9L/hxSR/C/9NRYWa1oTM5KOBIAiPKThx5zCWNs0UNEfIeLg==}
+    engines: {node: '>=16.20.0'}
+    cpu: [x64]
+    os: [sunos]
+
+  '@typescript/typescript-win32-arm64@7.1.2':
+    resolution: {integrity: sha512-rX04yghyJ/j+MHeTZ4tF+UEGxJd5ou3vN8/MhEP1HyiGwxDx+di6AWv7jfQppBW5L31d9eIraIgkI64SDwYiFA==}
     engines: {node: '>=16.20.0'}
     cpu: [arm64]
     os: [win32]
 
-  '@typescript/typescript-win32-x64@7.1.0-dev.20260930.4':
-    resolution: {integrity: sha512-bwUDNgcarVhWX6HF5uOFtPStCfOE9tLtDMYO8auDoLMp1GYXWxlet7Lh+SN2x506wtA8170nY1+3IHZwWPwd/w==}
+  '@typescript/typescript-win32-x64@7.1.2':
+    resolution: {integrity: sha512-SNVdGaIOq1Ju3DwgbFp6ZgO3mLjR2Glav8VZkTVcfl3yrVVnU5XXKHLHzSNuuQzh/eB72A/+ekqeJ3vr8ofvgQ==}
     engines: {node: '>=16.20.0'}
     cpu: [x64]
     os: [win32]
@@ -7062,8 +7146,8 @@ packages:
     engines: {node: '>=14.17'}
     hasBin: true
 
-  typescript@7.1.0-dev.20260930.4:
-    resolution: {integrity: sha512-SHLXGxB3FtSbkBdHOIPJibBMRJinqsXaYHzcheJO5cKYP6x2Sdmq3c9iU8lnGwEBU7D9KEBsWZiTz7nA1DO4Kw==}
+  typescript@7.1.2:
+    resolution: {integrity: sha512-cdQgy9zeZD9/O33DgeCRmRCC2Krndfwy28I/iE3smiIe94nXIxVHOHTWDa/uVFOXVjsUlc6IWAgtn7cGAVIEog==}
     engines: {node: '>=16.20.0'}
     hasBin: true
 
@@ -8984,11 +9068,11 @@ snapshots:
       - '@typescript-eslint/types'
       - typescript
 
-  '@ripple-ts/vite-plugin@0.6.1(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))(typescript@7.1.0-dev.20260930.4)(vite@8.1.5(@types/node@24.11.0)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1))':
+  '@ripple-ts/vite-plugin@0.6.1(@typescript-eslint/types@8.56.1(typescript@7.1.2))(typescript@7.1.2)(vite@8.1.5(@types/node@24.11.0)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1))':
     dependencies:
       '@ripple-ts/adapter': 0.6.1
-      '@tsrx/core': 0.3.3(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))
-      '@tsrx/ripple': 0.2.11(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))(typescript@7.1.0-dev.20260930.4)
+      '@tsrx/core': 0.3.3(@typescript-eslint/types@8.56.1(typescript@7.1.2))
+      '@tsrx/ripple': 0.2.11(@typescript-eslint/types@8.56.1(typescript@7.1.2))(typescript@7.1.2)
     optionalDependencies:
       vite: 8.1.5(@types/node@24.11.0)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1)
     transitivePeerDependencies:
@@ -9498,7 +9582,7 @@ snapshots:
     transitivePeerDependencies:
       - '@typescript-eslint/types'
 
-  '@tsrx/core@0.1.40(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))':
+  '@tsrx/core@0.1.40(@typescript-eslint/types@8.56.1(typescript@7.1.2))':
     dependencies:
       '@jridgewell/sourcemap-codec': 1.5.5
       '@noble/hashes': 2.2.0
@@ -9506,7 +9590,7 @@ snapshots:
       '@types/estree': 1.0.8
       '@types/estree-jsx': 1.0.5
       acorn: 8.16.0
-      esrap: 2.3.2(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))
+      esrap: 2.3.2(@typescript-eslint/types@8.56.1(typescript@7.1.2))
       is-reference: 3.0.3
       magic-string: 0.30.21
       zimmerframe: 1.1.4
@@ -9529,7 +9613,7 @@ snapshots:
     transitivePeerDependencies:
       - '@typescript-eslint/types'
 
-  '@tsrx/core@0.3.3(@typescript-eslint/types@8.56.1(typescript@6.0.3))':
+  '@tsrx/core@0.3.3(@typescript-eslint/types@8.56.1(typescript@7.1.2))':
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
       '@noble/hashes': 2.2.0
@@ -9538,23 +9622,7 @@ snapshots:
       '@types/estree': 1.0.8
       '@types/estree-jsx': 1.0.5
       acorn: 8.18.0
-      esrap: 2.3.2(@typescript-eslint/types@8.56.1(typescript@6.0.3))
-      get-tsconfig: 5.0.0-beta.6
-      magic-string: 0.30.21
-      zimmerframe: 1.1.4
-    transitivePeerDependencies:
-      - '@typescript-eslint/types'
-
-  '@tsrx/core@0.3.3(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))':
-    dependencies:
-      '@jridgewell/sourcemap-codec': 1.6.0
-      '@noble/hashes': 2.2.0
-      '@sveltejs/acorn-typescript': 1.0.13(acorn@8.18.0)
-      '@tsrx/runtime': 0.2.3
-      '@types/estree': 1.0.8
-      '@types/estree-jsx': 1.0.5
-      acorn: 8.18.0
-      esrap: 2.3.2(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))
+      esrap: 2.3.2(@typescript-eslint/types@8.56.1(typescript@7.1.2))
       get-tsconfig: 5.0.0-beta.6
       magic-string: 0.30.21
       zimmerframe: 1.1.4
@@ -9573,27 +9641,15 @@ snapshots:
     transitivePeerDependencies:
       - '@typescript-eslint/types'
 
-  '@tsrx/ripple@0.2.11(@typescript-eslint/types@8.56.1(typescript@6.0.3))(typescript@6.0.3)':
+  '@tsrx/ripple@0.2.11(@typescript-eslint/types@8.56.1(typescript@7.1.2))(typescript@7.1.2)':
     dependencies:
-      '@tsrx/core': 0.3.3(@typescript-eslint/types@8.56.1(typescript@6.0.3))
-      esrap: 2.3.2(@typescript-eslint/types@8.56.1(typescript@6.0.3))
+      '@tsrx/core': 0.3.3(@typescript-eslint/types@8.56.1(typescript@7.1.2))
+      esrap: 2.3.2(@typescript-eslint/types@8.56.1(typescript@7.1.2))
       is-reference: 3.0.3
       source-map: 0.7.6
       zimmerframe: 1.1.4
     optionalDependencies:
-      typescript: 6.0.3
-    transitivePeerDependencies:
-      - '@typescript-eslint/types'
-
-  '@tsrx/ripple@0.2.11(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))(typescript@7.1.0-dev.20260930.4)':
-    dependencies:
-      '@tsrx/core': 0.3.3(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))
-      esrap: 2.3.2(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))
-      is-reference: 3.0.3
-      source-map: 0.7.6
-      zimmerframe: 1.1.4
-    optionalDependencies:
-      typescript: 7.1.0-dev.20260930.4
+      typescript: 7.1.2
     transitivePeerDependencies:
       - '@typescript-eslint/types'
 
@@ -9742,14 +9798,9 @@ snapshots:
     optionalDependencies:
       typescript: 5.9.3
 
-  '@typescript-eslint/types@8.56.1(typescript@6.0.3)':
+  '@typescript-eslint/types@8.56.1(typescript@7.1.2)':
     optionalDependencies:
-      typescript: 6.0.3
-    optional: true
-
-  '@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4)':
-    optionalDependencies:
-      typescript: 7.1.0-dev.20260930.4
+      typescript: 7.1.2
     optional: true
 
   '@typescript-eslint/typescript-estree@8.56.1(supports-color@7.2.0)(typescript@5.9.3)':
@@ -9774,25 +9825,67 @@ snapshots:
     transitivePeerDependencies:
       - typescript
 
-  '@typescript/typescript-darwin-arm64@7.1.0-dev.20260930.4':
+  '@typescript/typescript-aix-ppc64@7.1.2':
     optional: true
 
-  '@typescript/typescript-darwin-x64@7.1.0-dev.20260930.4':
+  '@typescript/typescript-android-arm64@7.1.2':
     optional: true
 
-  '@typescript/typescript-linux-arm64@7.1.0-dev.20260930.4':
+  '@typescript/typescript-darwin-arm64@7.1.2':
     optional: true
 
-  '@typescript/typescript-linux-arm@7.1.0-dev.20260930.4':
+  '@typescript/typescript-darwin-x64@7.1.2':
     optional: true
 
-  '@typescript/typescript-linux-x64@7.1.0-dev.20260930.4':
+  '@typescript/typescript-freebsd-arm64@7.1.2':
     optional: true
 
-  '@typescript/typescript-win32-arm64@7.1.0-dev.20260930.4':
+  '@typescript/typescript-freebsd-x64@7.1.2':
     optional: true
 
-  '@typescript/typescript-win32-x64@7.1.0-dev.20260930.4':
+  '@typescript/typescript-linux-arm64@7.1.2':
+    optional: true
+
+  '@typescript/typescript-linux-arm@7.1.2':
+    optional: true
+
+  '@typescript/typescript-linux-loong64@7.1.2':
+    optional: true
+
+  '@typescript/typescript-linux-mips64el@7.1.2':
+    optional: true
+
+  '@typescript/typescript-linux-ppc64@7.1.2':
+    optional: true
+
+  '@typescript/typescript-linux-riscv64@7.1.2':
+    optional: true
+
+  '@typescript/typescript-linux-s390x@7.1.2':
+    optional: true
+
+  '@typescript/typescript-linux-x64@7.1.2':
+    optional: true
+
+  '@typescript/typescript-netbsd-arm64@7.1.2':
+    optional: true
+
+  '@typescript/typescript-netbsd-x64@7.1.2':
+    optional: true
+
+  '@typescript/typescript-openbsd-arm64@7.1.2':
+    optional: true
+
+  '@typescript/typescript-openbsd-x64@7.1.2':
+    optional: true
+
+  '@typescript/typescript-sunos-x64@7.1.2':
+    optional: true
+
+  '@typescript/typescript-win32-arm64@7.1.2':
+    optional: true
+
+  '@typescript/typescript-win32-x64@7.1.2':
     optional: true
 
   '@typescript/typescript6@6.0.2':
@@ -9809,9 +9902,9 @@ snapshots:
 
   '@ungap/structured-clone@1.3.0': {}
 
-  '@valibot/to-json-schema@1.6.0(valibot@1.4.2(typescript@7.1.0-dev.20260930.4))':
+  '@valibot/to-json-schema@1.6.0(valibot@1.4.2(typescript@7.1.2))':
     dependencies:
-      valibot: 1.4.2(typescript@7.1.0-dev.20260930.4)
+      valibot: 1.4.2(typescript@7.1.2)
 
   '@vitest/expect@3.2.4':
     dependencies:
@@ -10075,14 +10168,14 @@ snapshots:
       esbuild: 0.27.3
       vite: 8.1.5(@types/node@25.3.3)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1)
 
-  '@vue-jsx-vapor/macros@3.2.29(esbuild@0.27.3)(vite@8.1.5(@types/node@25.3.3)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1))(vue@3.6.0-rc.14(typescript@7.1.0-dev.20260930.4))':
+  '@vue-jsx-vapor/macros@3.2.29(esbuild@0.27.3)(vite@8.1.5(@types/node@25.3.3)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1))(vue@3.6.0-rc.14(typescript@7.1.2))':
     dependencies:
       hash-sum: 2.0.0
       magic-string: 0.30.21
       ts-macro: 0.3.7
       unplugin: 3.0.0
       unplugin-utils: 0.3.1
-      vue: 3.6.0-rc.14(typescript@7.1.0-dev.20260930.4)
+      vue: 3.6.0-rc.14(typescript@7.1.2)
     optionalDependencies:
       esbuild: 0.27.3
       vite: 8.1.5(@types/node@25.3.3)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1)
@@ -10091,9 +10184,9 @@ snapshots:
     dependencies:
       vue: 3.6.0-rc.14(typescript@5.9.3)
 
-  '@vue-jsx-vapor/runtime@3.2.29(vue@3.6.0-rc.14(typescript@7.1.0-dev.20260930.4))':
+  '@vue-jsx-vapor/runtime@3.2.29(vue@3.6.0-rc.14(typescript@7.1.2))':
     dependencies:
-      vue: 3.6.0-rc.14(typescript@7.1.0-dev.20260930.4)
+      vue: 3.6.0-rc.14(typescript@7.1.2)
 
   '@vue/compiler-core@3.5.44':
     dependencies:
@@ -11016,17 +11109,11 @@ snapshots:
     optionalDependencies:
       '@typescript-eslint/types': 8.56.1(typescript@5.9.3)
 
-  esrap@2.3.2(@typescript-eslint/types@8.56.1(typescript@6.0.3)):
+  esrap@2.3.2(@typescript-eslint/types@8.56.1(typescript@7.1.2)):
     dependencies:
       '@jridgewell/sourcemap-codec': 1.6.0
     optionalDependencies:
-      '@typescript-eslint/types': 8.56.1(typescript@6.0.3)
-
-  esrap@2.3.2(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4)):
-    dependencies:
-      '@jridgewell/sourcemap-codec': 1.6.0
-    optionalDependencies:
-      '@typescript-eslint/types': 8.56.1(typescript@7.1.0-dev.20260930.4)
+      '@typescript-eslint/types': 8.56.1(typescript@7.1.2)
 
   esrap@2.4.2(@typescript-eslint/types@8.56.1(typescript@5.9.3)):
     dependencies:
@@ -11034,11 +11121,11 @@ snapshots:
     optionalDependencies:
       '@typescript-eslint/types': 8.56.1(typescript@5.9.3)
 
-  esrap@2.4.2(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4)):
+  esrap@2.4.2(@typescript-eslint/types@8.56.1(typescript@7.1.2)):
     dependencies:
       '@jridgewell/sourcemap-codec': 1.5.5
     optionalDependencies:
-      '@typescript-eslint/types': 8.56.1(typescript@7.1.0-dev.20260930.4)
+      '@typescript-eslint/types': 8.56.1(typescript@7.1.2)
 
   esrecurse@4.3.0:
     dependencies:
@@ -11158,7 +11245,7 @@ snapshots:
     dependencies:
       fast-string-width: 3.0.2
 
-  fastmcp@3.34.0(@valibot/to-json-schema@1.6.0(valibot@1.4.2(typescript@7.1.0-dev.20260930.4)))(effect@3.20.0)(supports-color@7.2.0)(sury@10.0.4):
+  fastmcp@3.34.0(@valibot/to-json-schema@1.6.0(valibot@1.4.2(typescript@7.1.2)))(effect@3.20.0)(supports-color@7.2.0)(sury@10.0.4):
     dependencies:
       '@modelcontextprotocol/sdk': 1.29.0(supports-color@7.2.0)(zod@4.3.6)
       '@standard-schema/spec': 1.1.0
@@ -11170,7 +11257,7 @@ snapshots:
       strict-event-emitter-types: 2.0.0
       undici: 7.25.0
       uri-templates: 0.2.0
-      xsschema: 0.4.4(@valibot/to-json-schema@1.6.0(valibot@1.4.2(typescript@7.1.0-dev.20260930.4)))(effect@3.20.0)(sury@10.0.4)(zod-to-json-schema@3.25.1(zod@4.3.6))(zod@4.3.6)
+      xsschema: 0.4.4(@valibot/to-json-schema@1.6.0(valibot@1.4.2(typescript@7.1.2)))(effect@3.20.0)(sury@10.0.4)(zod-to-json-schema@3.25.1(zod@4.3.6))(zod@4.3.6)
       yargs: 18.0.0
       zod: 4.3.6
       zod-to-json-schema: 3.25.1(zod@4.3.6)
@@ -12122,11 +12209,11 @@ snapshots:
     transitivePeerDependencies:
       - '@typescript-eslint/types'
 
-  octane@0.1.6(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4)):
+  octane@0.1.6(@typescript-eslint/types@8.56.1(typescript@7.1.2)):
     dependencies:
-      '@tsrx/core': 0.1.40(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))
+      '@tsrx/core': 0.1.40(@typescript-eslint/types@8.56.1(typescript@7.1.2))
       devalue: 5.8.1
-      esrap: 2.4.2(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))
+      esrap: 2.4.2(@typescript-eslint/types@8.56.1(typescript@7.1.2))
     transitivePeerDependencies:
       - '@typescript-eslint/types'
 
@@ -12657,10 +12744,10 @@ snapshots:
       - '@typescript-eslint/types'
       - typescript
 
-  ripple@0.6.1(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))(typescript@7.1.0-dev.20260930.4):
+  ripple@0.6.1(@typescript-eslint/types@8.56.1(typescript@7.1.2))(typescript@7.1.2):
     dependencies:
-      '@tsrx/core': 0.3.3(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))
-      '@tsrx/ripple': 0.2.11(@typescript-eslint/types@8.56.1(typescript@7.1.0-dev.20260930.4))(typescript@7.1.0-dev.20260930.4)
+      '@tsrx/core': 0.3.3(@typescript-eslint/types@8.56.1(typescript@7.1.2))
+      '@tsrx/ripple': 0.2.11(@typescript-eslint/types@8.56.1(typescript@7.1.2))(typescript@7.1.2)
       '@types/trusted-types': 2.0.7
       csstype: 3.2.3
       devalue: 6.0.3
@@ -12737,17 +12824,17 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  rulesync@8.17.0(supports-color@7.2.0)(valibot@1.4.2(typescript@7.1.0-dev.20260930.4)):
+  rulesync@8.17.0(supports-color@7.2.0)(valibot@1.4.2(typescript@7.1.2)):
     dependencies:
       '@modelcontextprotocol/sdk': 1.27.1(supports-color@7.2.0)(zod@4.3.6)
       '@octokit/request-error': 7.1.0
       '@octokit/rest': 22.0.1
       '@toon-format/toon': 2.1.0
-      '@valibot/to-json-schema': 1.6.0(valibot@1.4.2(typescript@7.1.0-dev.20260930.4))
+      '@valibot/to-json-schema': 1.6.0(valibot@1.4.2(typescript@7.1.2))
       commander: 14.0.3
       effect: 3.20.0
       es-toolkit: 1.45.1
-      fastmcp: 3.34.0(@valibot/to-json-schema@1.6.0(valibot@1.4.2(typescript@7.1.0-dev.20260930.4)))(effect@3.20.0)(supports-color@7.2.0)(sury@10.0.4)
+      fastmcp: 3.34.0(@valibot/to-json-schema@1.6.0(valibot@1.4.2(typescript@7.1.2)))(effect@3.20.0)(supports-color@7.2.0)(sury@10.0.4)
       globby: 16.1.1
       gray-matter: 4.0.3
       js-yaml: 4.1.1
@@ -13308,15 +13395,29 @@ snapshots:
 
   typescript@6.0.3: {}
 
-  typescript@7.1.0-dev.20260930.4:
+  typescript@7.1.2:
     optionalDependencies:
-      '@typescript/typescript-darwin-arm64': 7.1.0-dev.20260930.4
-      '@typescript/typescript-darwin-x64': 7.1.0-dev.20260930.4
-      '@typescript/typescript-linux-arm': 7.1.0-dev.20260930.4
-      '@typescript/typescript-linux-arm64': 7.1.0-dev.20260930.4
-      '@typescript/typescript-linux-x64': 7.1.0-dev.20260930.4
-      '@typescript/typescript-win32-arm64': 7.1.0-dev.20260930.4
-      '@typescript/typescript-win32-x64': 7.1.0-dev.20260930.4
+      '@typescript/typescript-aix-ppc64': 7.1.2
+      '@typescript/typescript-android-arm64': 7.1.2
+      '@typescript/typescript-darwin-arm64': 7.1.2
+      '@typescript/typescript-darwin-x64': 7.1.2
+      '@typescript/typescript-freebsd-arm64': 7.1.2
+      '@typescript/typescript-freebsd-x64': 7.1.2
+      '@typescript/typescript-linux-arm': 7.1.2
+      '@typescript/typescript-linux-arm64': 7.1.2
+      '@typescript/typescript-linux-loong64': 7.1.2
+      '@typescript/typescript-linux-mips64el': 7.1.2
+      '@typescript/typescript-linux-ppc64': 7.1.2
+      '@typescript/typescript-linux-riscv64': 7.1.2
+      '@typescript/typescript-linux-s390x': 7.1.2
+      '@typescript/typescript-linux-x64': 7.1.2
+      '@typescript/typescript-netbsd-arm64': 7.1.2
+      '@typescript/typescript-netbsd-x64': 7.1.2
+      '@typescript/typescript-openbsd-arm64': 7.1.2
+      '@typescript/typescript-openbsd-x64': 7.1.2
+      '@typescript/typescript-sunos-x64': 7.1.2
+      '@typescript/typescript-win32-arm64': 7.1.2
+      '@typescript/typescript-win32-x64': 7.1.2
 
   uc.micro@2.1.0: {}
 
@@ -13407,9 +13508,9 @@ snapshots:
 
   uuid@8.3.2: {}
 
-  valibot@1.4.2(typescript@7.1.0-dev.20260930.4):
+  valibot@1.4.2(typescript@7.1.2):
     optionalDependencies:
-      typescript: 7.1.0-dev.20260930.4
+      typescript: 7.1.2
 
   validate-html-nesting@1.2.4: {}
 
@@ -13652,17 +13753,17 @@ snapshots:
       esbuild: 0.27.3
       vite: 8.1.5(@types/node@25.3.3)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1)
 
-  vue-jsx-vapor@3.2.29(esbuild@0.27.3)(vite@8.1.5(@types/node@25.3.3)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1))(vue@3.6.0-rc.14(typescript@7.1.0-dev.20260930.4)):
+  vue-jsx-vapor@3.2.29(esbuild@0.27.3)(vite@8.1.5(@types/node@25.3.3)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1))(vue@3.6.0-rc.14(typescript@7.1.2)):
     dependencies:
       '@vue-jsx-vapor/compiler-rs': 3.2.29
-      '@vue-jsx-vapor/macros': 3.2.29(esbuild@0.27.3)(vite@8.1.5(@types/node@25.3.3)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1))(vue@3.6.0-rc.14(typescript@7.1.0-dev.20260930.4))
-      '@vue-jsx-vapor/runtime': 3.2.29(vue@3.6.0-rc.14(typescript@7.1.0-dev.20260930.4))
+      '@vue-jsx-vapor/macros': 3.2.29(esbuild@0.27.3)(vite@8.1.5(@types/node@25.3.3)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1))(vue@3.6.0-rc.14(typescript@7.1.2))
+      '@vue-jsx-vapor/runtime': 3.2.29(vue@3.6.0-rc.14(typescript@7.1.2))
       '@vue/shared': 3.6.0-rc.13
       pathe: 2.0.3
       ts-macro: 0.3.7
       unplugin: 3.0.0
       unplugin-utils: 0.3.1
-      vue: 3.6.0-rc.14(typescript@7.1.0-dev.20260930.4)
+      vue: 3.6.0-rc.14(typescript@7.1.2)
     optionalDependencies:
       esbuild: 0.27.3
       vite: 8.1.5(@types/node@25.3.3)(esbuild@0.27.3)(jiti@2.6.1)(yaml@2.9.1)
@@ -13678,7 +13779,7 @@ snapshots:
     optionalDependencies:
       typescript: 5.9.3
 
-  vue@3.6.0-rc.14(typescript@7.1.0-dev.20260930.4):
+  vue@3.6.0-rc.14(typescript@7.1.2):
     dependencies:
       '@vue/compiler-dom': 3.6.0-rc.14
       '@vue/compiler-sfc': 3.6.0-rc.14
@@ -13687,7 +13788,7 @@ snapshots:
       '@vue/server-renderer': 3.6.0-rc.14
       '@vue/shared': 3.6.0-rc.14
     optionalDependencies:
-      typescript: 7.1.0-dev.20260930.4
+      typescript: 7.1.2
 
   w3c-keyname@2.2.8: {}
 
@@ -13772,9 +13873,9 @@ snapshots:
 
   xmlchars@2.2.0: {}
 
-  xsschema@0.4.4(@valibot/to-json-schema@1.6.0(valibot@1.4.2(typescript@7.1.0-dev.20260930.4)))(effect@3.20.0)(sury@10.0.4)(zod-to-json-schema@3.25.1(zod@4.3.6))(zod@4.3.6):
+  xsschema@0.4.4(@valibot/to-json-schema@1.6.0(valibot@1.4.2(typescript@7.1.2)))(effect@3.20.0)(sury@10.0.4)(zod-to-json-schema@3.25.1(zod@4.3.6))(zod@4.3.6):
     optionalDependencies:
-      '@valibot/to-json-schema': 1.6.0(valibot@1.4.2(typescript@7.1.0-dev.20260930.4))
+      '@valibot/to-json-schema': 1.6.0(valibot@1.4.2(typescript@7.1.2))
       effect: 3.20.0
       sury: 10.0.4
       zod: 4.3.6

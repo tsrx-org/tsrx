@@ -168,7 +168,7 @@ describe('TypeScript version support', () => {
 		expect(tsc).toContain(SUPPORTED_TYPESCRIPT_RANGE);
 		expect(tsc).toContain('tsc --runExternalCode');
 		expect(tsc).toContain(MINIMUM_NATIVE_TYPESCRIPT_VERSION);
-		expect(tsc).toContain('typescript@next');
+		expect(tsc).toContain('typescript@latest');
 		expect(tsc).toContain(TYPESCRIPT_7_TRACKING_URL);
 		expect(unsupported_typescript_message('7.1.0-dev.20260821.1', 'tsrx-tsc')).toContain(
 			'tsrx-tsc resolved typescript@7.1.0-dev.20260821.1',

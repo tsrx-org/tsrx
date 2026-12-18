@@ -98,15 +98,15 @@ one that is not listed there, please file a new issue.
 
 To type-check `.tsrx` files with TypeScript 7.1 in VS Code:
 
-1. Install `typescript@next` in your project (TypeScript 7.1 is not released yet):
+1. Install TypeScript 7.1 or newer in your project:
 
    ```sh
-   npm install -D typescript@next
+   npm install -D typescript@latest
    # or
-   pnpm add -D typescript@next
+   pnpm add -D typescript@latest
    ```
 
-   `typescript@rc` and `typescript@beta` work too.
+   `typescript@next`, `typescript@rc` and `typescript@beta` work too.
 
 2. Add this setting to your VS Code user settings:
 
@@ -173,8 +173,9 @@ To type-check `.tsrx` files with TypeScript 7.1 in VS Code:
    that, TypeScript 7 is on for everyone who opens the project. The prompt's
    button of the same name does not add it.
 
-_Note: These steps will get simpler once TypeScript 7.1 is released
-(tsrx-org/tsrx#991)._
+_Note: These steps are written for the TypeScript 7 extension 1.0.2, whose
+built-in compiler is 7.0.2. Version 1.1.0 bundles TypeScript 7.1.2; simplifying
+the steps for it is tracked in tsrx-org/tsrx#991._
 
 ### Which TypeScript versions work
 

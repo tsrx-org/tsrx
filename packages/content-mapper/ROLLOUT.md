@@ -51,9 +51,9 @@ TypeScript 7 plain `tsc --runExternalCode` can be used directly instead.
   native backend). The `typescript@7` package has no JavaScript API: the classic
   language server stops with an explanation when it resolves one, and `tsrx-tsc`
   runs the native path instead (next bullet).
-- **`tsrx-tsc` on TypeScript 7.** When the installed `typescript` is a 7.1 nightly
-  with the content-mapper protocol, `tsrx-tsc` finds the native binary through the
-  launcher's platform package and runs it with `--runExternalCode` for the
+- **`tsrx-tsc` on TypeScript 7.** When the installed `typescript` is TypeScript
+  7.1 with the content-mapper protocol, `tsrx-tsc` finds the native binary through
+  the launcher's platform package and runs it with `--runExternalCode` for the
   project's `contentMappers` entry, so one `package.json` script serves TypeScript
   5.9, 6 and 7. A TypeScript 7 build without the protocol (stable 7.0, earlier
   nightlies) is explained, and a tsconfig without a `.tsrx` mapper is refused
@@ -137,18 +137,18 @@ long as TypeScript 5.9 and 6 are supported.
 
 ### Command-line type checking
 
-1. Install a TypeScript 7.1 nightly (`7.1.0-dev.20260923.1` or newer) or
-   `7.1.0-beta` (the stable 7.0 releases have no content-mapper protocol) and the
-   mapper next to the project:
+1. Install TypeScript 7.1 or newer (a 7.1 nightly from `7.1.0-dev.20260923.1` on
+   works too; the 7.0 releases have no content-mapper protocol) and the mapper
+   next to the project:
 
    ```sh
-   pnpm add -D typescript@next @tsrx/content-mapper
+   pnpm add -D typescript@latest @tsrx/content-mapper
    ```
 
-   Use the exact nightly this repository runs (`ts_native` in
-   `pnpm-workspace.yaml`) if you need the tested build; the `README.md` "Native
-   TypeScript binary" section explains the launcher and platform packages. The
-   mapper needs no other TypeScript.
+   Use the exact build this repository runs (`ts_native` in `pnpm-workspace.yaml`)
+   if you need the tested build; the `README.md` "Native TypeScript binary"
+   section explains the launcher and platform packages. The mapper needs no other
+   TypeScript.
 
 2. Declare the mapper in every `tsconfig.json` that contains `.tsrx` files.
    TypeScript 5 ignores the key, so the same file keeps working with `tsrx-tsc`:
@@ -172,7 +172,7 @@ long as TypeScript 5.9 and 6 are supported.
    ```
 
    or keep running `tsrx-tsc --noEmit`, which does the same once the installed
-   `typescript` is a 7.1 nightly (and refuses to run without the `contentMappers`
+   `typescript` is TypeScript 7.1 (and refuses to run without the `contentMappers`
    entry from step 2). `--runExternalCode` lets TypeScript start the mapper (and
    therefore the TSRX target compiler) from the workspace. Treat it like any other
    script that runs workspace code: fine for your own projects and CI, a decision
@@ -190,7 +190,7 @@ long as TypeScript 5.9 and 6 are supported.
 
 ### VS Code
 
-1. Install `typescript@next` in the project (step 1 above), add
+1. Install TypeScript 7.1 in the project (step 1 above), add
    `"js/ts.experimental.useTsgo": true` to the VS Code user settings, and install
    the
    [TypeScript 7 extension](https://marketplace.visualstudio.com/items?itemName=TypeScriptTeam.native-preview),
@@ -262,6 +262,6 @@ classification and evidence for each.
   microsoft/TypeScript#64120.
 - Diagnostics are pull-only; clients without pull support get none from TypeScript
   7 (microsoft/TypeScript#63921).
-- Only TypeScript 7.1 nightlies from `7.1.0-dev.20260923.1` on are supported (the
+- Only TypeScript 7 builds from `7.1.0-dev.20260923.1` on are supported (the
   protocol arrived in `7.1.0-dev.20260822.1`, `--watch` recompiles from
   `7.1.0-dev.20260923.1`); `typescript@7.0.x` has no protocol.

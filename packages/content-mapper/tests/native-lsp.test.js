@@ -14,10 +14,15 @@ import {
 	consumer_fixture_files,
 	create_native_workspace,
 	mapper_server_path,
+	native_tsc_path,
 	repo_root,
 	typescript_mapper_code,
 } from './fixture-utils.js';
 import { parse_jsonc } from '@tsrx/typescript-plugin/src/jsonc.js';
+import {
+	compare_typescript_versions,
+	MINIMUM_NATIVE_TYPESCRIPT_VERSION,
+} from '@tsrx/typescript-plugin/src/typescript-version.js';
 import { NativeLspClient, position_of, range_text } from './lsp-client.js';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -1618,8 +1623,26 @@ describe.each(Object.keys(target_dependencies))('native language server on %s', 
 	});
 });
 
+/**
+ * Whether the native build under test still resolves a `.tsrx` import it may not map
+ * (no `runExternalCode`), to an empty file: microsoft/TypeScript#65848, in 7.1.2 and
+ * the 7.2 nightlies from 2026-12-09 on. Older builds leave the import unresolved.
+ * @returns {boolean}
+ */
+function resolves_unmapped_imports() {
+	const manifest = path.join(path.dirname(path.dirname(native_tsc_path())), 'package.json');
+	const version = fs.existsSync(manifest)
+		? JSON.parse(fs.readFileSync(manifest, 'utf8')).version
+		: MINIMUM_NATIVE_TYPESCRIPT_VERSION;
+	const first = version.startsWith('7.1.') ? '7.1.2' : '7.2.0-dev.20261209.1';
+	return compare_typescript_versions(version, first) >= 0;
+}
+
 describe('trust gate: runExternalCode', () => {
 	const files = workspace_files();
+	// The import of an unmapped `.tsrx` file: "is not a module" (TS2306) where the
+	// build resolves it to an empty file, "Cannot find module" (TS2307) before.
+	const unmapped_import = resolves_unmapped_imports() ? 2306 : 2307;
 	/** @type {ReturnType<typeof create_native_workspace>} */
 	let workspace;
 	/** @type {string} */
@@ -1660,8 +1683,8 @@ describe('trust gate: runExternalCode', () => {
 			client.open('main.ts', files['main.ts']);
 			const diagnostics = await client.diagnostics('main.ts');
 			expect(diagnostics.map((d) => [d.code, range_text(files['main.ts'], d.range)])).toEqual([
-				[2307, "'./Button.tsrx'"],
-				[2307, "'./Panel.tsrx'"],
+				[unmapped_import, "'./Button.tsrx'"],
+				[unmapped_import, "'./Panel.tsrx'"],
 			]);
 			expect(client.registrations.map((r) => r.id)).not.toContain('content-mapper-did-open');
 			client.open('Panel.tsrx', files['Panel.tsrx']);

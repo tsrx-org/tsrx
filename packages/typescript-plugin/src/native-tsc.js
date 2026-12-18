@@ -4,7 +4,7 @@
  * this module runs the platform binary itself with `--runExternalCode`, which
  * lets TypeScript start `@tsrx/content-mapper` for the `.tsrx` files the
  * project's `tsconfig.json` declares under `contentMappers`. The mapper is
- * never enabled on the command line by TypeScript itself (TS100024 without the
+ * never enabled on the command line by TypeScript itself (TS18068 without the
  * flag); `tsrx-tsc` turns it on because running it is already the decision to
  * execute the project's TSRX compiler, exactly as the classic path does
  * in-process.
@@ -292,7 +292,7 @@ export function declares_tsrx_content_mapper(
  */
 export function missing_content_mapper_message(config_path, reason = 'missing') {
 	if (reason === 'needs-extensions') {
-		return `tsrx-tsc: ${config_path} lists ${CONTENT_MAPPER_PACKAGE} without "extensions", and the installed TypeScript does not read default extensions from the mapper's package manifest (TypeScript ${MINIMUM_MANIFEST_EXTENSIONS_TYPESCRIPT_VERSION} or newer does), so the entry would not cover .tsrx files. Add "extensions": [".tsrx"] to the entry, or install typescript@rc or typescript@next. ${TYPESCRIPT_7_SUPPORT_NOTE}`;
+		return `tsrx-tsc: ${config_path} lists ${CONTENT_MAPPER_PACKAGE} without "extensions", and the installed TypeScript does not read default extensions from the mapper's package manifest (TypeScript ${MINIMUM_MANIFEST_EXTENSIONS_TYPESCRIPT_VERSION} or newer does), so the entry would not cover .tsrx files. Add "extensions": [".tsrx"] to the entry, or install typescript@latest. ${TYPESCRIPT_7_SUPPORT_NOTE}`;
 	}
 	return `tsrx-tsc: ${config_path} declares no content mapper for .tsrx files, so TypeScript 7 would not check them. Install ${CONTENT_MAPPER_PACKAGE} next to the project and add "contentMappers": [{ "package": "${CONTENT_MAPPER_PACKAGE}", "extensions": [".tsrx"] }] at the top level of tsconfig.json (TypeScript 5 and 6 ignore the key, so the same file keeps working with the classic path). ${TYPESCRIPT_7_SUPPORT_NOTE}`;
 }
