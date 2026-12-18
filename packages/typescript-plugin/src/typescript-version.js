@@ -31,10 +31,11 @@ export const MINIMUM_NATIVE_TYPESCRIPT_VERSION = '7.1.0-dev.20260923.1';
  * The oldest TypeScript 7 build that reads a content mapper's default
  * `extensions` from its package manifest (`typescript.contentMapper.extensions`,
  * microsoft/TypeScript#65047, merged 2026-11-11), so a `contentMappers` entry may
- * leave out `"extensions"`. The first nightly cut after the merge. Older builds
- * ignore the manifest field and reject an entry without `"extensions"`, and so
- * does `7.1.0-beta`, which is dated before the merge although it ranks above every
- * 7.1.0 nightly by version order. `7.1.1-rc` has it.
+ * leave out `"extensions"`. Users get it from 7.1.2, the first stable release of
+ * TypeScript 7.1; this is the first nightly cut after the merge, and `7.1.1-rc`
+ * has it too. Older builds ignore the manifest field and reject an entry without
+ * `"extensions"`, and so does `7.1.0-beta`, which is dated before the merge
+ * although it ranks above every 7.1.0 nightly by version order.
  */
 export const MINIMUM_MANIFEST_EXTENSIONS_TYPESCRIPT_VERSION = '7.1.0-dev.20261112.1';
 
