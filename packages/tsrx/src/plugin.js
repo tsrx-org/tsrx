@@ -2293,67 +2293,18 @@ function skip_type_parameters(input, i) {
 }
 
 /**
- * Whether the type that starts at `i`, an arrow function's return type, is
- * followed by `=>`: one outside any bracket, before a `;`, `,`, `=`, or a
- * bracket that closes.
- * @param {string} input
- * @param {number} i
- */
-function type_ends_in_arrow(input, i) {
-	let angles = 0;
-	while (i < input.length) {
-		const skipped = skip_literal_or_comment(input, i);
-		if (skipped === -1) return false;
-		if (skipped !== i) {
-			i = skipped;
-			continue;
-		}
-		const ch = input.charCodeAt(i);
-		if (ch === CharCode.openParen || ch === CharCode.openBracket || ch === CharCode.openBrace) {
-			i = skip_balanced(input, i);
-			if (i === -1) return false;
-			continue;
-		}
-		if (ch === CharCode.equals) {
-			if (input.charCodeAt(i + 1) !== CharCode.greaterThan) return false;
-			if (angles === 0) return true;
-			i++;
-		} else if (ch === CharCode.lessThan) {
-			angles++;
-		} else if (ch === CharCode.greaterThan) {
-			if (angles === 0) return false;
-			angles--;
-		} else if (
-			ch === CharCode.semicolon ||
-			ch === CharCode.closeParen ||
-			ch === CharCode.closeBracket ||
-			ch === CharCode.closeBrace ||
-			(ch === CharCode.comma && angles === 0)
-		) {
-			return false;
-		}
-		i++;
-	}
-	return false;
-}
-
-/**
  * Whether the `(` at `i` starts an arrow function's parameters: `=>` follows
- * them, or a return type and `=>`.
+ * them. Not before a return type (`impure (x): T => x`), which the parser
+ * reads (see `#parseModifiedArrow`): the `=>` after `(…):` can be another
+ * function's, of a method's return type (`impure(): () => T`) or the other
+ * operand of a conditional (`c ? !impure(x) : y => y`).
  * @param {string} input
  * @param {number} i
- * @param {boolean} colon_ends_operand See `function_modifier_target`
  */
-function is_arrow_head(input, i, colon_ends_operand) {
+function is_arrow_head(input, i) {
 	const close = skip_balanced(input, i);
 	const next = close === -1 ? -1 : skip_space_and_comments_from(input, close);
-	if (next === -1) return false;
-	if (input.startsWith('=>', next)) return true;
-	return (
-		!colon_ends_operand &&
-		input.charCodeAt(next) === CharCode.colon &&
-		type_ends_in_arrow(input, next + 1)
-	);
+	return next !== -1 && input.startsWith('=>', next);
 }
 
 /**
@@ -2361,7 +2312,7 @@ function is_arrow_head(input, i, colon_ends_operand) {
  * starts, or -1 when the word is a name there. It is a modifier when what
  * follows it on its line starts a function: `function`; `async` and a name,
  * `(`, or `<`; another modifier; an arrow function's parameters, with any type
- * parameters and return type, and `=>`; a parameter name and `=>`; or a
+ * parameters, and `=>`; a parameter name and `=>`; or a
  * method's name, after any `get` or `set`, and its `(` or `<`. Like
  * `looks_like_generic_arrow`, it reads the text, not tokens. A word that has
  * no function after it, as in `impure foo(x)`, is reported when the module is
@@ -2369,23 +2320,21 @@ function is_arrow_head(input, i, colon_ends_operand) {
  * @param {string} input
  * @param {number} start
  * @param {FunctionModifier} modifier The modifier there
- * @param {boolean} colon_ends_operand Whether it follows a `?` or `case`, where
- *   `(a): b` is an operand and the `:` after it, not parameters and a return type
  * @returns {number}
  */
-function function_modifier_target(input, start, modifier, colon_ends_operand) {
+function function_modifier_target(input, start, modifier) {
 	const target = skip_inline_space_and_comments_from(input, start + modifier.length);
 	if (target === -1) return -1;
 	const ch = input.charCodeAt(target);
 	if (ch === CharCode.openParen) {
-		return is_arrow_head(input, target, colon_ends_operand) ? target : -1;
+		return is_arrow_head(input, target) ? target : -1;
 	}
 	if (ch === CharCode.lessThan) {
 		const parameters_end = skip_type_parameters(input, target);
 		const paren = parameters_end === -1 ? -1 : skip_space_and_comments_from(input, parameters_end);
 		return paren !== -1 &&
 			input.charCodeAt(paren) === CharCode.openParen &&
-			is_arrow_head(input, paren, colon_ends_operand)
+			is_arrow_head(input, paren)
 			? target
 			: -1;
 	}
@@ -2396,7 +2345,7 @@ function function_modifier_target(input, start, modifier, colon_ends_operand) {
 	const word = input.slice(target, word_end);
 	if (word === 'function') return target;
 	if (word === 'impure' || word === 'suspends') {
-		return function_modifier_target(input, target, word, colon_ends_operand) === -1 ? -1 : target;
+		return function_modifier_target(input, target, word) === -1 ? -1 : target;
 	}
 	const next = (
 		word === 'async' ? skip_inline_space_and_comments_from : skip_space_and_comments_from
@@ -2975,12 +2924,7 @@ export function TSRXPlugin(config) {
 						? function_modifier_at(this.input, start)
 						: null;
 				if (modifier !== null) {
-					const target = function_modifier_target(
-						this.input,
-						start,
-						modifier,
-						this.type === tt.question || this.type === tt._case,
-					);
+					const target = function_modifier_target(this.input, start, modifier);
 					if (target !== -1) {
 						if (!this.isLookahead) {
 							this.#noteFunctionModifier(
@@ -3013,7 +2957,7 @@ export function TSRXPlugin(config) {
 				let at = skip_inline_space_and_comments_from(this.input, this.pos);
 				let modifier = at === -1 ? null : function_modifier_at(this.input, at);
 				while (modifier !== null) {
-					const target = function_modifier_target(this.input, at, modifier, false);
+					const target = function_modifier_target(this.input, at, modifier);
 					if (target === -1) return false;
 					if (this.input.slice(target, scan_identifier_from(this.input, target)) === 'function') {
 						return true;
@@ -5135,15 +5079,17 @@ export function TSRXPlugin(config) {
 			/**
 			 * The arrow function that the modifiers from `first` on modify, when
 			 * `readWord` read the first as a name: the current token, or after the
-			 * `async` that is (`async impure (…) => …`, out of order).
-			 * `function_modifier_target` finds the end of an arrow function's
-			 * parameters in the text, so a bracket or quote in a regular expression
-			 * or JSX text there hides its `=>` (`impure (re = /\)/) => re`). The
-			 * parser reads them here instead, on from the `(` or `<` after the
-			 * modifiers, which it notes as `readWord` does, and reports after `async`
-			 * as `#checkModifierAfterWord` does once the arrow function is read.
-			 * `null` when no arrow function starts there, as in `impure (x)`, or,
-			 * after `?` or `case`, one with a return type (see `is_arrow_head`).
+			 * `async` that is (`async impure (…) => …`, out of order), where an
+			 * assignment expression starts (`potentialArrowAt`). The text scan leaves
+			 * an arrow function with a return type to it (`impure (x): T => x`, see
+			 * `is_arrow_head`), and misses the `=>` that a bracket or quote in a
+			 * regular expression or JSX text in the parameters hides
+			 * (`impure (re = /\)/) => re`). The parser reads them here instead, on
+			 * from the `(` or `<` after the modifiers, which it notes as `readWord`
+			 * does, and reports after `async` as `#checkModifierAfterWord` does once
+			 * the arrow function is read. `null` when no arrow function starts there,
+			 * as in `impure (x)`, or, after `?` or `case`, one with a return type,
+			 * where `(a): b` is the operand before the `:`.
 			 * @param {Parameters<Parse.Parser['parseExprAtom']>[1]} forInit
 			 * @param {number} [first] Where the first modifier starts
 			 * @returns {AST.ArrowFunctionExpression | null}

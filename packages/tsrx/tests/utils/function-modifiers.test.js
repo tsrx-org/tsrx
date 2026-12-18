@@ -233,6 +233,35 @@ const b = impure suspends <T,>(x: T, label = <p>Don't</p>): T => x;`),
 		expect(modified_functions('const a = flag ? impure (x) : (y) => y;')).toEqual(['<anonymous>']);
 	});
 
+	it('stay names before parameters and a return type whose `=>` is another function’s', () => {
+		// The `=>` is of the method's return type, or starts the conditional's
+		// other operand.
+		expect(
+			modified_functions(`class C { impure(): () => number { return () => 1 } }
+interface I { suspends(): (x: number) => number; impure<T>(x: T): () => T; }
+const o = { impure(): () => number { return () => 1 } };
+const a = flag ? !impure(x) : (y) => y;
+const b = flag ? c && suspends(x) : (y) => y;
+const d = impure suspends (x): () => number => () => x;`),
+		).toEqual([
+			'impure',
+			'<anonymous>',
+			'<anonymous>',
+			'suspends',
+			'<anonymous>',
+			'impure',
+			'<anonymous>',
+			'impure',
+			'<anonymous>',
+			'<anonymous>',
+			'<anonymous>',
+			'<anonymous>',
+			'impure suspends <anonymous>',
+			'<anonymous>',
+			'<anonymous>',
+		]);
+	});
+
 	it('give every function both flags, false when unwritten', () => {
 		const ast = /** @type {any} */ (
 			parseModule(
