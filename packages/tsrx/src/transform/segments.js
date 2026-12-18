@@ -2771,7 +2771,20 @@ export function convert_source_map_to_mappings(
 				}
 				return;
 			} else if (node.type === 'MemberExpression') {
-				if (has_location(node)) {
+				if (node.metadata?.spread_ref_read && has_location(node)) {
+					// The read of a spread's `ref` (`bag?.ref`) carries the spread's
+					// location, which the JSX spread printed from the same spread starts
+					// at too. The token picks the occurrence that prints the read, so
+					// TypeScript's error on the whole read maps to the spread alone.
+					const bag = node.object.type === 'Identifier' ? node.object.name : '';
+					tokens.push({
+						source: source.slice(node.start, node.end),
+						generated: `${bag}?.ref`,
+						loc: node.loc,
+						metadata: {},
+						mappingData: mapping_data_verify_only,
+					});
+				} else if (has_location(node)) {
 					const mapping = get_mapping_from_node(
 						node,
 						src_to_gen_map,

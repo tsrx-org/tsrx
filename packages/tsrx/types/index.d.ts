@@ -319,6 +319,8 @@ export interface BaseNodeMetaData {
 	generated_local_helpers?: AST.Statement[];
 	has_unmappable_value?: boolean;
 	synthetic_ref?: boolean;
+	/** The generated read of a spread bag's `ref` (`bag?.ref`); it carries the spread's location for diagnostics only. */
+	spread_ref_read?: boolean;
 	/** An element's own `ref`, assigned to a binding where it is written; the merged ref goes last. */
 	own_ref_bound?: boolean;
 	tsrx_reactive_block?: boolean;

@@ -5530,4 +5530,135 @@ export function Static() {
 			});
 		}
 	});
+
+	describe(`[${name}] a spread's ref composed with an explicit ref (#1636)`, () => {
+		// The compiler reads each spread's `ref` (`bag?.ref`) next to the element's
+		// own, so one error on a spread's ref is reported on that read. It maps to
+		// the spread that supplies it, and a JSX spread printed from the same
+		// source position keeps the mappings it had.
+		const READ = /\w+__spread_props\d+\?\.ref/g;
+
+		/**
+		 * Where TypeScript's error on each generated read of a spread's ref lands
+		 * in the source, through the verification mappings the editor uses.
+		 * @param {string} source
+		 */
+		function ref_read_errors(source) {
+			const result = compile_to_volar_mappings(source, 'App.tsrx', { loose: true });
+			expect(result.errors).toEqual([]);
+			const map = new SourceMap(result.mappings);
+			return {
+				result,
+				errors: [...result.code.matchAll(READ)].map((match) => {
+					const start = /** @type {number} */ (match.index);
+					const ranges = [
+						...map.toSourceRange(
+							start,
+							start + match[0].length,
+							true,
+							(data) => !!data.verification,
+						),
+					];
+					return ranges.map(([from, to]) => source.slice(from, to));
+				}),
+			};
+		}
+
+		it('maps the read to the spread, one spread to one read', () => {
+			const source = `export function App({ a, b, local }) @{
+	<button {...a()} {...b()} ref={local} />
+}`;
+			const { errors } = ref_read_errors(source);
+			expect(errors).toEqual([['{...a()}'], ['{...b()}']]);
+		});
+
+		it('maps a read of a spread with a nullish value to the spread', () => {
+			const source = `export function App({ a, local, on }: { a: { ref: any }; local: any; on: boolean }) @{
+	<button {...(on ? a : null)} {...a} ref={local} />
+}`;
+			const { result, errors } = ref_read_errors(source);
+			expect(errors).toEqual([['{...(on ? a : null)}'], ['{...a}']]);
+			expect(output_type_errors(result.code)).toEqual([]);
+		});
+
+		it('keeps the mappings of the spread and its value', () => {
+			const source = `export function App({ a, b, local }) @{
+	<button {...a()} {...b()} ref={local} />
+}`;
+			const { result } = ref_read_errors(source);
+			for (const text of ['a()', 'b()']) {
+				expect(
+					result.mappings.filter(
+						(mapping) =>
+							mapping.sourceOffsets[0] === source.indexOf(text) &&
+							mapping.lengths[0] === text.length &&
+							mapping.data.verification,
+					),
+					text,
+				).toHaveLength(1);
+			}
+			// The read's mapping is for diagnostics only, so a completion, a hover or
+			// a definition on the spread still goes to its value.
+			for (const text of ['{...a()}', '{...b()}']) {
+				const read_mappings = result.mappings.filter(
+					(mapping) => mapping.sourceOffsets[0] === source.indexOf(text),
+				);
+				expect(read_mappings, text).toHaveLength(1);
+				const [mapping] = read_mappings;
+				expect(mapping.lengths[0]).toBe(text.length);
+				expect(
+					result.code
+						.slice(
+							mapping.generatedOffsets[0],
+							mapping.generatedOffsets[0] + mapping.generatedLengths[0],
+						)
+						.endsWith('?.ref'),
+					text,
+				).toBe(true);
+				expect(mapping.data).toEqual({ verification: true, customData: {} });
+			}
+		});
+
+		it('leaves the build output and its source map as they were', () => {
+			const source = `export function App({ a, b, local }) @{
+	<button {...a()} {...b()} ref={local} />
+}`;
+			const build = compile(source, 'App.tsrx');
+			const lines = build.code.split('\n');
+			const line_offsets = build_source_line_offsets(source);
+			const segments = decode(build.map.mappings);
+			const reads = [...build.code.matchAll(READ)];
+			// A build binds the bags another way where its JSX compiler needs it to
+			// (Solid's `spread_ref_bags`), and then has no read to check.
+			expect(reads.length === 2 || reads.length === 0).toBe(true);
+			for (const read of reads) {
+				const line = build.code.slice(0, read.index).split('\n').length - 1;
+				const column =
+					/** @type {number} */ (read.index) -
+					lines.slice(0, line).join('\n').length -
+					(line ? 1 : 0);
+				// No segment starts at the read, so it has no place in the source.
+				const offsets = segments[line]
+					.filter((segment) => segment[0] === column && segment.length > 1)
+					.map((segment) => line_offsets[/** @type {number} */ (segment[2])] + (segment[3] ?? 0));
+				expect(offsets).not.toContain(source.indexOf('{...a()}'));
+				expect(offsets).not.toContain(source.indexOf('{...b()}'));
+			}
+		});
+
+		it('keeps an error on a separate explicit ref on that ref', () => {
+			const source = `export function App({ a, b, local }) @{
+	<button {...a()} {...b()} ref={local} />
+}`;
+			const { result, errors } = ref_read_errors(source);
+			expect(errors).toEqual([['{...a()}'], ['{...b()}']]);
+			const map = new SourceMap(result.mappings);
+			const start = result.code.indexOf('local', result.code.indexOf('return <'));
+			expect(
+				[
+					...map.toSourceRange(start, start + 'local'.length, true, (data) => !!data.verification),
+				].map(([from, to]) => source.slice(from, to)),
+			).toEqual(['local']);
+		});
+	});
 }
