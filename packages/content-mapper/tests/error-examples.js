@@ -918,6 +918,20 @@ export {};
 `,
 	},
 	{
+		error: TSRX_ERRORS.FUNCTION_MODIFIER_TARGET,
+		source: `declare function track(name: string): void;
+impure track('a');
+`,
+	},
+	{
+		error: TSRX_ERRORS.FUNCTION_MODIFIER_REPEATED,
+		source: `export impure impure function track() {}`,
+	},
+	{
+		error: TSRX_ERRORS.FUNCTION_MODIFIER_ORDER,
+		source: `export async impure function track() {}`,
+	},
+	{
 		error: TSRX_ERRORS.DUPLICATED_ATTRIBUTE_KEY,
 		source: `import data from './data.json' with { type: 'json', type: 'json' };
 export { data };

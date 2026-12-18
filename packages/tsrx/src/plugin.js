@@ -2997,6 +2997,32 @@ export function TSRXPlugin(config) {
 			}
 
 			/**
+			 * `async` before function modifiers and `function` on its line, out of
+			 * order (`async impure function f() {}`), starts an async function as
+			 * `async function` does. acorn looks for `function` right after `async`,
+			 * so it read a declaration after `export` as an export list and failed at
+			 * `async`. The modifiers are reported as they are read (see
+			 * `#checkModifierAfterWord`).
+			 * @type {Parse.Parser['isAsyncFunction']}
+			 */
+			isAsyncFunction() {
+				if (super.isAsyncFunction()) return true;
+				if (!this.#functionModifiers || !this.isContextual('async')) return false;
+				let at = skip_inline_space_and_comments_from(this.input, this.pos);
+				let modifier = at === -1 ? null : function_modifier_at(this.input, at);
+				while (modifier !== null) {
+					const target = function_modifier_target(this.input, at, modifier, false);
+					if (target === -1) return false;
+					if (this.input.slice(target, scan_identifier_from(this.input, target)) === 'function') {
+						return true;
+					}
+					at = target;
+					modifier = function_modifier_at(this.input, at);
+				}
+				return false;
+			}
+
+			/**
 			 * Report the `modifier` at `start` when it follows `async`, `get`, or
 			 * `set` on its line, which come after it: TSRX4004. It is reported here,
 			 * as it is read, because acorn reads `async impure function f() {}` as
@@ -5091,7 +5117,59 @@ export function TSRXPlugin(config) {
 					const atom = this.#parseAsyncBeforeWord(refDestructuringErrors, forInit, forNew);
 					if (atom) return atom;
 				}
+				if (
+					this.type === tt.name &&
+					(this.value === 'impure' || this.value === 'suspends') &&
+					this.#functionModifiers &&
+					!this.containsEsc &&
+					this.potentialArrowAt === this.start
+				) {
+					const arrow = this.#parseModifiedArrow(this.value, forInit);
+					if (arrow) return arrow;
+				}
 				return super.parseExprAtom(refDestructuringErrors, forInit, forNew);
+			}
+
+			/**
+			 * The arrow function that the current token, an `impure` or `suspends`
+			 * that `readWord` read as a name, modifies. `function_modifier_target`
+			 * finds the end of an arrow function's parameters in the text, so a
+			 * bracket or quote in a regular expression or JSX text there hides its
+			 * `=>` (`impure (re = /\)/) => re`). The parser reads them here instead,
+			 * on from the `(` or `<` as `readWord` reads past a modifier. `null` when
+			 * no arrow function starts there, as in `impure (x)`, or, after `?` or
+			 * `case`, one with a return type (see `is_arrow_head`).
+			 * @param {FunctionModifier} modifier
+			 * @param {Parameters<Parse.Parser['parseExprAtom']>[1]} forInit
+			 * @returns {AST.ArrowFunctionExpression | null}
+			 */
+			#parseModifiedArrow(modifier, forInit) {
+				const start = this.start;
+				const target = skip_inline_space_and_comments_from(this.input, this.end);
+				const ch = target === -1 ? -1 : this.input.charCodeAt(target);
+				if (ch !== CharCode.openParen && ch !== CharCode.lessThan) return null;
+				const colon_ends_operand = this.preToken === tt.question || this.preToken === tt._case;
+				const result = this.tryParse((abort) => {
+					// `#noteFunctionModifier` locates the modifier at `pos`.
+					this.pos = start;
+					this.#noteFunctionModifier(modifier, start, target, false);
+					// The token before the modifier, which an expression can follow.
+					this.pos = target;
+					this.type = /** @type {Parse.TokenType} */ (this.preToken);
+					this.value = this.preValue;
+					this.exprAllowed = true;
+					this.nextToken();
+					const node = this.parseMaybeAssign(forInit);
+					if (
+						node.type !== 'ArrowFunctionExpression' ||
+						node.start !== start ||
+						(colon_ends_operand && node.returnType)
+					) {
+						abort();
+					}
+					return /** @type {AST.ArrowFunctionExpression} */ (node);
+				});
+				return result.aborted || result.thrown ? null : result.node;
 			}
 
 			// UPSTREAM(sveltejs/acorn-typescript#175): remove once a release includes the fix

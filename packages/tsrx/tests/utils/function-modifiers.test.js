@@ -198,6 +198,24 @@ const e = (impure) => impure;`),
 		]);
 	});
 
+	it('modify arrow functions whose parameters hold a bracket or quote in a regular expression or JSX text', () => {
+		expect(
+			modified_functions(`const a = impure (re = /[)'"]/) => re;
+const b = suspends ({ label = <p>Don't (yet</p> }) => label;
+const c = flag ? impure (x = /\\)/) => x : null;
+const d = impure <T,>(x: T, re = /\\(/): T => x;
+const e = impure (x = /\\)/) + 1;`),
+		).toEqual([
+			'impure <anonymous>',
+			'suspends <anonymous>',
+			'impure <anonymous>',
+			'impure <anonymous>',
+		]);
+		expect(parse_error('const f = flag ? impure (x = /\\)/): number => x : null;')).toBe(
+			"TS1005 ',' expected.",
+		);
+	});
+
 	it('modify an arrow function with a return type in a conditional only in parentheses', () => {
 		// `flag ? impure (a) : b => b` calls `impure`, so after `?` a `:` after the
 		// parameters ends the operand.
@@ -312,6 +330,9 @@ class H {
 		expect(parse_error('async impure function f() {}')).toBe(
 			'TSRX4004 `impure` modifier must precede `async` modifier.',
 		);
+		expect(parse_error('export async suspends impure function f() {}')).toBe(
+			'TSRX4004 `suspends` modifier must precede `async` modifier.',
+		);
 		expect(parse_error('class C { async suspends m() {} }')).toBe(
 			'TSRX4004 `suspends` modifier must precede `async` modifier.',
 		);
@@ -325,11 +346,13 @@ class H {
 			collected_errors(`impure foo(x);
 async impure function f() {}
 impure impure function g() {}
-export impure function ok() {}`),
+export impure function ok() {}
+export async suspends function h() {}`),
 		).toEqual([
 			'TSRX4004@0 `impure` must be followed by a function on the same line.',
 			'TSRX4004@21 `impure` modifier must precede `async` modifier.',
 			'TSRX4004@51 `impure` modifier already seen.',
+			'TSRX4004@118 `suspends` modifier must precede `async` modifier.',
 		]);
 	});
 });

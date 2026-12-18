@@ -2818,6 +2818,17 @@ const user = use(load(id))
 		);
 	});
 
+	test('keeps the modifier of an arrow function with a regular expression or JSX text in its parameters', async () => {
+		await expectFormat(
+			"const f = impure (re = /[)']/) => re",
+			"const f = impure (re = /[)']/) => re;\n",
+		);
+		await expectFormat(
+			"const g = suspends ({ label = <p>Don't</p> }) => label",
+			"const g = suspends ({ label = <p>Don't</p> }) => label;\n",
+		);
+	});
+
 	test('keeps the modifiers with arrowParens "avoid"', async () => {
 		await expectFormat('const f = impure (x) => x;', 'const f = impure x => x;\n', {
 			arrowParens: 'avoid',
@@ -2829,6 +2840,7 @@ const user = use(load(id))
 		await expect_reported('impure foo(x);\n', 'TSRX4004', '1:1');
 		await expect_reported('const f = async suspends (x) => x;\n', 'TSRX4004', '1:17');
 		await expect_reported('async impure function g() {}\n', 'TSRX4004', '1:7');
+		await expect_reported('export async impure function g() {}\n', 'TSRX4004', '1:14');
 	});
 
 	test('prints a repeated or misordered modifier once, in order', async () => {

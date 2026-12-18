@@ -2303,10 +2303,10 @@ export namespace Parse {
 		// ============================================================
 		/**
 		 * Try to parse, returning result with error info if failed
-		 * @param fn Parsing function to try
+		 * @param fn Parsing function to try, given the function that abandons it
 		 * @returns Result with node, error, thrown, aborted, failState
 		 */
-		tryParse<T>(fn: () => T): {
+		tryParse<T>(fn: (abort: () => never) => T): {
 			node: T | null;
 			error: Error | null;
 			thrown: boolean;
