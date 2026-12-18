@@ -26,12 +26,12 @@ the Command Palette. It restarts the TSRX language server and the TypeScript
 server that serves `.tsrx` files, which also reloads its projects. VS Code's own
 **TypeScript: Reload Projects** only runs in TypeScript and JavaScript files.
 
-On TypeScript 7, if your project's TypeScript changed in place since the server
-started, as `npm install -D typescript@next` does, the TypeScript 7 extension does
-not restart its server. It shows "One or more extensions are using a TypeScript
-installation that has been modified on disk" instead. Click **Restart Extensions**
-to use the new version. It does this because TSRX reads the running compiler from
-its API.
+On TypeScript 7, if the extension runs your project's TypeScript and that changed
+in place since the server started, as `npm install -D typescript@latest` does, the
+TypeScript 7 extension does not restart its server. It shows "One or more
+extensions are using a TypeScript installation that has been modified on disk"
+instead. Click **Restart Extensions** to use the new version. It does this because
+TSRX reads the running compiler from its API.
 
 ### Go to Project Configuration
 
@@ -98,29 +98,15 @@ one that is not listed there, please file a new issue.
 
 To type-check `.tsrx` files with TypeScript 7.1 in VS Code:
 
-1. Install TypeScript 7.1 or newer in your project:
-
-   ```sh
-   npm install -D typescript@latest
-   # or
-   pnpm add -D typescript@latest
-   ```
-
-   `typescript@next`, `typescript@rc` and `typescript@beta` work too.
-
-2. Add this setting to your VS Code user settings:
-
-   ```json
-   {
-     "js/ts.experimental.useTsgo": true
-   }
-   ```
-
-3. Install the
+1. Install the
    [TypeScript 7 extension](https://marketplace.visualstudio.com/items?itemName=TypeScriptTeam.native-preview),
-   version 1.0.2 or newer. Older versions do not find `node_modules/typescript`.
+   version 1.1.0 or newer. Its built-in compiler is TypeScript 7.1.2, which runs
+   the content mapper. On its first start it turns TypeScript 7 on in your user
+   settings (`"js/ts.experimental.useTsgo": true`), unless that setting is already
+   set. Older versions have TypeScript 7.0.2 built in, which cannot check `.tsrx`
+   files.
 
-4. Declare the mapper in every `tsconfig.json` that contains `.tsrx` files, and
+2. Declare the mapper in every `tsconfig.json` that contains `.tsrx` files, and
    install `@tsrx/content-mapper` next to it. TypeScript 7 reads that entry itself
    and resolves `.tsrx` imports across the whole project:
 
@@ -136,60 +122,51 @@ To type-check `.tsrx` files with TypeScript 7.1 in VS Code:
    without the `contentMappers` entry) gets no TypeScript features on the native
    backend.
 
-5. The workspace must be trusted. Neither the mapper nor the TSRX compilers run in
+3. The workspace must be trusted. Neither the mapper nor the TSRX compilers run in
    Restricted Mode.
 
-6. Open the project. The TypeScript 7 extension finds your project's TypeScript
-   and asks whether to use it:
+VS Code needs no TypeScript in your project. To type-check from the command line,
+install TypeScript 7.1 or newer there (`npm install -D typescript@latest`; see the
+[`@tsrx/content-mapper` README](https://github.com/tsrx-org/tsrx/tree/main/packages/content-mapper)).
 
-   > This workspace has TypeScript 7 installed (7.1.0-dev.20260930.4). Would you
-   > like to use it?
+If your project installs TypeScript 7, the TypeScript 7 extension asks whether to
+use it:
 
-   Choose **Use Workspace Version**. The extension adds `js/ts.tsdk.path` to the
-   workspace settings (`.vscode/settings.json`, or the `.code-workspace` file in a
-   saved multi-root workspace) and remembers your answer for this workspace, and
-   VS Code's extensions restart once. Until you choose it, the extension uses its
-   built-in 7.0.2, which cannot check `.tsrx` files, and `.tsrx` files get no
-   TypeScript features.
+> This workspace has TypeScript 7 installed (7.1.2). Would you like to use it?
 
-   TSRX shows a notice about the same problem. Its **Use Project TypeScript**
-   button adds `js/ts.tsdk.path` to your user settings instead, and the extension
-   then uses your project's TypeScript. The extension does not count a user
-   setting as an answer, though: it asks the question above each time it starts,
-   until you choose **Use Workspace Version** or **Never in this Workspace**.
+Either answer works if that version is 7.1 or newer. **Use Workspace Version**
+gives the editor the same TypeScript as the command line: the extension adds
+`js/ts.tsdk.path` to the workspace settings (`.vscode/settings.json`, or the
+`.code-workspace` file in a saved multi-root workspace) and remembers your answer
+for this workspace, and VS Code's extensions restart once. **Dismiss** keeps the
+built-in compiler, and the extension asks again at its next start. **Never in this
+Workspace** keeps the built-in compiler and stops asking. If your project is on
+TypeScript 7.0, do not choose **Use Workspace Version**: 7.0 cannot check `.tsrx`
+files.
 
-   The button also works if only a package in a monorepo installs TypeScript,
-   which the TypeScript 7 extension does not find, because it looks only at the
-   root of each workspace folder. TSRX then adds the setting to the workspace
-   settings, and the TypeScript 7 extension asks once to allow it.
+If you commit `.vscode/settings.json`, the TypeScript 7 extension asks each
+teammate whether to allow the TypeScript it names. Until they choose **Allow**, it
+uses its built-in compiler.
 
-   If you commit `.vscode/settings.json`, the TypeScript 7 extension asks each
-   teammate whether to use that TypeScript. **Allow** is remembered for the
-   workspace, and **Dismiss** means it asks again at its next start. Until then it
-   uses its built-in 7.0.2, and TSRX's notice offers **Select TypeScript
-   Version**, which opens the extension's version picker. **Use Workspace
-   Version** there works like **Allow**, but it also adds
-   `"js/ts.experimental.useTsgo": true` to the workspace settings. If you commit
-   that, TypeScript 7 is on for everyone who opens the project. The prompt's
-   button of the same name does not add it.
-
-_Note: These steps are written for the TypeScript 7 extension 1.0.2, whose
-built-in compiler is 7.0.2. Version 1.1.0 bundles TypeScript 7.1.2; simplifying
-the steps for it is tracked in tsrx-org/tsrx#991._
+When TypeScript 7 runs a compiler that cannot check `.tsrx` files, TSRX's status
+item for `.tsrx` files names it, and a notice says how to fix it. That happens
+with a TypeScript 7 extension older than 1.1.0, or with a `js/ts.tsdk.path` that
+names TypeScript 7.0.
 
 ### Which TypeScript versions work
 
 This table shows what each TypeScript version does with `.tsrx` files. We tested
-it with the TypeScript 7 extension 1.0.2 and TypeScript `7.1.0-dev.20260930.4`. To
-run the same tests, use `pnpm --filter @tsrx/vscode-plugin test:editor`. We
-checked `7.1.0-beta` by hand, and it behaves like the 7.1 nightly here.
+it in VS Code 1.140 with the TypeScript 7 extensions 1.1.0 and 1.0.2, and a
+project on TypeScript 7.1.2. To run the same tests, use
+`pnpm --filter @tsrx/vscode-plugin test:editor`. We checked `7.1.0-beta` in the
+project by hand, and it behaves like the 7.1 nightly here.
 
-| TypeScript version                                             | Who runs it                                                                | `.tsrx` files                                                                       |
-| -------------------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| 5.9 or 6                                                       | VS Code's built-in TypeScript, with TypeScript 7 off                       | Work (classic backend)                                                              |
-| 7.1 nightly or beta in the project's `node_modules/typescript` | TypeScript 7 extension, once you choose **Use Workspace Version** (step 6) | Work (native backend)                                                               |
-| 7.1 nightly or beta in the project, before you choose it       | TypeScript 7 extension, which then uses its built-in 7.0.2                 | Get no TypeScript features. A TSRX notice offers to fix this.                       |
-| 7.0, including the 7.0.2 built into the TypeScript 7 extension | TypeScript 7 extension                                                     | Get no TypeScript features, because TypeScript 7.0 does not support content mappers |
+| TypeScript version                                                          | Who runs it                                                       | `.tsrx` files                                                                                                         |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| 5.9 or 6                                                                    | VS Code's built-in TypeScript, with TypeScript 7 off              | Work (classic backend)                                                                                                |
+| 7.1.2, built into the TypeScript 7 extension 1.1.0                          | TypeScript 7 extension, unless a setting names another compiler   | Work (native backend)                                                                                                 |
+| 7.1 or a 7.1 nightly in the project's `node_modules/typescript`             | TypeScript 7 extension, once you choose **Use Workspace Version** | Work (native backend)                                                                                                 |
+| 7.0, including the 7.0.2 built into the TypeScript 7 extension before 1.1.0 | TypeScript 7 extension                                            | Get no TypeScript features, because TypeScript 7.0 does not support content mappers. A TSRX notice says how to fix it |
 
 ### How TypeScript features start
 

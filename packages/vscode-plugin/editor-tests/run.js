@@ -82,6 +82,8 @@ const ACTION_WAIT_MS = 5000;
 /** @type {Record<string, string>} */
 const EXTENSION_SOURCES = {
 	ts7: 'TypeScriptTeam.native-preview',
+	// An install of one version is pinned: VS Code does not update it.
+	'ts7-1.0.2': 'TypeScriptTeam.native-preview@1.0.2',
 	'ts7-nightly': 'TypeScriptTeam.vscode-typescript-nightly',
 };
 

@@ -17,14 +17,17 @@
  *
  * `extensions` are installed into the instance's own extensions directory:
  * `tsrx` is the VSIX under test, `ts7` the marketplace TypeScript 7 extension
- * (`TypeScriptTeam.native-preview`), `ts7-nightly` its TypeScript 7 Nightly
- * companion (`TypeScriptTeam.vscode-typescript-nightly`, a 7.1 nightly
- * compiler). `settings` are that instance's user settings; `${project}` is the
- * fixture copy's path. `projectTypeScript` links the repository's TypeScript
- * 7.1 nightly into the fixture's `node_modules`, with `'classic'` the TypeScript 5.9
- * or 6 that `@tsrx/typescript-plugin` develops against, or with `'no-binary'` the 7.1
- * nightly's manifest without its platform package. `workspaceSettings` go in the
- * fixture's `.vscode/settings.json`.
+ * (`TypeScriptTeam.native-preview`, 1.1.0 or newer: its built-in compiler, 7.1.2 in
+ * 1.1.0, runs the mapper), `ts7-1.0.2` its version 1.0.2 (built-in compiler 7.0.2,
+ * which cannot), as a user who has not updated has it, and `ts7-nightly` its
+ * TypeScript 7 Nightly companion (`TypeScriptTeam.vscode-typescript-nightly`, a 7.1
+ * nightly compiler). `result.typescript7` has the installed TypeScript 7
+ * extension's version and built-in compiler. `settings` are that instance's user
+ * settings; `${project}` is the fixture copy's path. `projectTypeScript` links the
+ * repository's TypeScript 7 (`ts_native`) into the fixture's `node_modules`, with
+ * `'classic'` the TypeScript 5.9 or 6 that `@tsrx/typescript-plugin` develops
+ * against, or with `'no-binary'` the TypeScript 7 manifest without its platform
+ * package. `workspaceSettings` go in the fixture's `.vscode/settings.json`.
  *
  * `typescript` is what the TSRX extension's status item says serves the file
  * (`src/typescript-guidance.js`), and `notice` the ids of the notices it showed,
@@ -42,15 +45,15 @@
  * `closingTag` is the text the runner expects after it types `<b>` inside the
  * fixture's button, or the tag that `typedTag` names (`<$Foo>` for `$Foo`). On
  * TypeScript 7 the TSRX extension closes it (`tsrx.autoClosingTags.enabled`), even when
- * no compiler serves the file. A compiler with the content mapper, from extension 1.0.2,
- * closes it as well (`js/ts.autoClosingTags.enabled`).
+ * no compiler serves the file. A compiler with the content mapper closes it as well
+ * (`js/ts.autoClosingTags.enabled`).
  *
  * @typedef {'typescript-7' | 'vscode-typescript' | 'nothing'} Server
  * @typedef {'vscode' | 'typescript-7' | 'typescript-7-unsupported'} Status
  * @typedef {{
  * 	name: string,
  * 	description: string,
- * 	extensions: Array<'tsrx' | 'ts7' | 'ts7-nightly'>,
+ * 	extensions: Array<'tsrx' | 'ts7' | 'ts7-1.0.2' | 'ts7-nightly'>,
  * 	settings?: Record<string, unknown>,
  * 	projectTypeScript?: boolean | 'classic' | 'no-binary',
  * 	expect: Server,
@@ -69,8 +72,6 @@
  * }} Scenario
  */
 
-const PROJECT_NIGHTLY = '7.1.0-dev.20260930.4';
-
 /**
  * @param {Record<string, any>} result
  * @param {string} version
@@ -79,6 +80,45 @@ function status_version(result, version) {
 	return result.typescriptStatus?.version === version
 		? undefined
 		: `expected the status to name TypeScript ${version}, got ${result.typescriptStatus?.version}`;
+}
+
+/**
+ * Whether the TypeScript 7 server runs the extension's built-in compiler or the
+ * project's, by the `package.json` it reports: they can share a version.
+ * @param {{ packageJson?: string } | undefined} running
+ * @param {'bundled' | 'project'} from
+ */
+function runs(running, from) {
+	const actual = running?.packageJson
+		? /[\\/]typescriptteam\.native-preview-/i.test(running.packageJson)
+			? 'bundled'
+			: 'project'
+		: undefined;
+	return actual === from
+		? undefined
+		: `expected the TypeScript 7 server to run the ${from === 'bundled' ? "extension's built-in" : "project's"} compiler, got ${JSON.stringify(running)}`;
+}
+
+/**
+ * The status names the TypeScript 7 extension's built-in compiler, and the server runs it.
+ * @param {Record<string, any>} result
+ */
+function bundled_status(result) {
+	const bundled = result.typescript7?.bundled;
+	return typeof bundled === 'string'
+		? (status_version(result, bundled) ?? runs(result.typescript7.running, 'bundled'))
+		: `expected the TypeScript 7 extension to name its built-in compiler, got ${JSON.stringify(result.typescript7)}`;
+}
+
+/**
+ * The status names the project's TypeScript, and the server runs it.
+ * @param {Record<string, any> | undefined} status
+ * @param {{ packageJson?: string } | undefined} running
+ */
+function project_status(status, running) {
+	return status?.version !== status?.project?.version
+		? `expected the status to name the project's TypeScript ${status?.project?.version}, got ${JSON.stringify(status)}`
+		: runs(running, 'project');
 }
 
 /**
@@ -203,14 +243,14 @@ export const SCENARIOS = [
 	{
 		name: 'ts7-user-tsdk',
 		description:
-			'TypeScript 7 extension, useTsgo and js/ts.tsdk.path = node_modules/typescript in the user settings, project has the 7.1 nightly',
+			'TypeScript 7 extension, useTsgo and js/ts.tsdk.path = node_modules/typescript in the user settings, project has TypeScript 7.1',
 		extensions: ['tsrx', 'ts7'],
 		settings: USER_TSDK,
 		projectTypeScript: true,
 		expect: 'typescript-7',
 		typescript: 'typescript-7',
 		closingTag: '<b></b>',
-		check: (result) => status_version(result, PROJECT_NIGHTLY),
+		check: (result) => project_status(result.typescriptStatus, result.typescript7?.running),
 	},
 	{
 		name: 'ts7-user-tsdk-dollar-tag',
@@ -272,61 +312,55 @@ export const SCENARIOS = [
 	},
 	{
 		name: 'ts7-user-tsdk-no-project-typescript',
-		description: 'ts7-user-tsdk in a project without typescript: the built-in 7.0.2 serves',
+		description:
+			'ts7-user-tsdk in a project without typescript: the setting names nothing, the built-in compiler serves',
 		extensions: ['tsrx', 'ts7'],
 		settings: USER_TSDK,
-		expect: 'nothing',
-		typescript: 'typescript-7-unsupported',
-		notice: 'typescript-7-unsupported',
+		expect: 'typescript-7',
+		typescript: 'typescript-7',
 		closingTag: '<b></b>',
-		check: (result) => notice_actions(result, ['Learn More', 'Turn Off TypeScript 7']),
+		check: bundled_status,
 	},
 	{
 		name: 'ts7-user-tsdk-classic-project',
 		description:
-			'ts7-user-tsdk in a project on TypeScript 5.9: the setting is skipped, the built-in 7.0.2 serves',
+			'ts7-user-tsdk in a project on TypeScript 5.9: the setting is skipped, the built-in compiler serves',
 		extensions: ['tsrx', 'ts7'],
 		settings: USER_TSDK,
 		projectTypeScript: 'classic',
-		expect: 'nothing',
-		typescript: 'typescript-7-unsupported',
-		notice: 'typescript-7-unsupported',
+		expect: 'typescript-7',
+		typescript: 'typescript-7',
 		closingTag: '<b></b>',
+		check: bundled_status,
 	},
 	{
 		name: 'ts7-bundled',
-		description: 'TypeScript 7 extension on without js/ts.tsdk.path, project has the 7.1 nightly',
+		description:
+			"TypeScript 7 extension on without js/ts.tsdk.path, project has TypeScript 7.1: the built-in compiler serves while the extension's prompt to use the project's waits",
 		extensions: ['tsrx', 'ts7'],
 		settings: { 'js/ts.experimental.useTsgo': true },
 		projectTypeScript: true,
-		expect: 'nothing',
-		typescript: 'typescript-7-unsupported',
-		notice: 'typescript-7-unsupported',
+		expect: 'typescript-7',
+		typescript: 'typescript-7',
 		closingTag: '<b></b>',
-		gap: "The TypeScript 7 extension finds the project's `node_modules/typescript` (microsoft/TypeScript#64565) but only offers it: until the user accepts (`ts7-workspace-prompt`) it runs its built-in 7.0.2, which has no content-mapper protocol, and VS Code's own TypeScript stands down while TypeScript 7 is on. The TSRX extension's notice offers the same switch.",
-		check: (result) =>
-			status_version(result, '7.0.2') ??
-			notice_actions(result, ['Use Project TypeScript', 'Turn Off TypeScript 7']),
+		check: bundled_status,
 	},
 	{
 		name: 'ts7-workspace-prompt',
 		description:
-			"The README's setup: TypeScript 7 extension on, project has the 7.1 nightly, and the user accepts the extension's prompt to use it",
+			"ts7-bundled, and the user accepts the extension's prompt to use the project's TypeScript",
 		extensions: ['tsrx', 'ts7'],
 		settings: { 'js/ts.experimental.useTsgo': true },
 		projectTypeScript: true,
 		workspacePrompt: true,
 		expect: 'typescript-7',
 		typescript: 'typescript-7',
-		// TSRX shows this notice before the user answers the prompt. The extension host
-		// restart that follows the answer in a real window clears it; a test run holds it.
-		notice: 'typescript-7-unsupported',
 		closingTag: '<b></b>',
 		check: (result) =>
 			result.workspacePrompt?.workspace !== 'node_modules/typescript' ||
 			result.workspacePrompt?.user !== undefined
 				? `expected the prompt to write js/ts.tsdk.path node_modules/typescript to the workspace settings only, got ${JSON.stringify(result.workspacePrompt)}`
-				: status_version(result, PROJECT_NIGHTLY),
+				: project_status(result.typescriptStatus, result.typescript7?.running),
 	},
 	{
 		name: 'ts7-user-tsdk-prompt',
@@ -348,33 +382,27 @@ export const SCENARIOS = [
 	{
 		name: 'ts7-user-tsdk-no-platform-binary',
 		description:
-			"ts7-user-tsdk, the project's TypeScript lacks its platform package: the extension skips it, and the built-in 7.0.2 serves",
+			"ts7-user-tsdk, the project's TypeScript lacks its platform package: the extension skips it, and the built-in compiler serves",
 		extensions: ['tsrx', 'ts7'],
 		settings: USER_TSDK,
 		projectTypeScript: 'no-binary',
-		expect: 'nothing',
-		typescript: 'typescript-7-unsupported',
-		notice: 'typescript-7-unsupported',
+		expect: 'typescript-7',
+		typescript: 'typescript-7',
 		closingTag: '<b></b>',
-		check: (result) =>
-			status_version(result, '7.0.2') ??
-			notice_actions(result, ['Learn More', 'Turn Off TypeScript 7']),
+		check: bundled_status,
 	},
 	{
 		name: 'ts7-workspace-tsdk-not-allowed',
 		description:
-			'js/ts.tsdk.path in the workspace settings, not allowed yet: the built-in 7.0.2 serves, and the server says so',
+			'js/ts.tsdk.path in the workspace settings, not allowed yet: the built-in compiler serves',
 		extensions: ['tsrx', 'ts7'],
 		settings: { 'js/ts.experimental.useTsgo': true },
 		workspaceSettings: { 'js/ts.tsdk.path': 'node_modules/typescript' },
 		projectTypeScript: true,
-		expect: 'nothing',
-		typescript: 'typescript-7-unsupported',
-		notice: 'typescript-7-unsupported',
+		expect: 'typescript-7',
+		typescript: 'typescript-7',
 		closingTag: '<b></b>',
-		check: (result) =>
-			status_version(result, '7.0.2') ??
-			notice_actions(result, ['Select TypeScript Version', 'Turn Off TypeScript 7']),
+		check: bundled_status,
 	},
 	{
 		name: 'ts7-workspace-tsdk-allowed',
@@ -387,16 +415,62 @@ export const SCENARIOS = [
 		workspacePrompt: true,
 		expect: 'typescript-7',
 		typescript: 'typescript-7',
-		// TSRX shows this notice once the server reports 7.0.2, before the user answers.
-		notice: 'typescript-7-unsupported',
 		closingTag: '<b></b>',
-		check: (result) => status_version(result, PROJECT_NIGHTLY),
+		check: (result) => project_status(result.typescriptStatus, result.typescript7?.running),
 	},
 	{
-		name: 'ts7-bundled-use-project-typescript',
+		name: 'ts7-first-run',
 		description:
-			"ts7-bundled, then the notice's Use Project TypeScript: TSRX writes js/ts.tsdk.path and restarts TypeScript 7",
+			"The README's setup: TypeScript 7 extension installed, no settings: its first start turns itself on, and its built-in compiler serves",
 		extensions: ['tsrx', 'ts7'],
+		expect: 'typescript-7',
+		typescript: 'typescript-7',
+		closingTag: '<b></b>',
+		check: (result) =>
+			result.useTsgoAtEnd?.user !== true
+				? 'expected the TypeScript 7 extension to turn `js/ts.experimental.useTsgo` on in the user settings'
+				: bundled_status(result),
+	},
+	{
+		name: 'ts7-1.0.2-first-run',
+		description:
+			'TypeScript 7 extension 1.0.2, not updated, no settings: its built-in 7.0.2 serves, and TSRX says to update it',
+		extensions: ['tsrx', 'ts7-1.0.2'],
+		expect: 'nothing',
+		typescript: 'typescript-7-unsupported',
+		notice: 'typescript-7-unsupported',
+		closingTag: '<b></b>',
+		gap: "The TypeScript 7 extension's built-in compiler before 1.1.0, 7.0.2, has no content-mapper protocol. TSRX's notice says to update the extension.",
+		check: (result) =>
+			result.useTsgoAtEnd?.user !== true
+				? 'expected the TypeScript 7 extension to turn `js/ts.experimental.useTsgo` on in the user settings'
+				: (status_version(result, '7.0.2') ??
+					notice_actions(result, ['Learn More', 'Turn Off TypeScript 7']) ??
+					(/update the TypeScript 7 extension/.test(result.notices?.[0]?.message ?? '')
+						? undefined
+						: `expected the notice to say to update the TypeScript 7 extension, got ${JSON.stringify(result.notices?.[0]?.message)}`)),
+	},
+	{
+		name: 'ts7-1.0.2-bundled',
+		description:
+			'TypeScript 7 extension 1.0.2 on without js/ts.tsdk.path, project has TypeScript 7.1: its built-in 7.0.2 serves until the user accepts its prompt',
+		extensions: ['tsrx', 'ts7-1.0.2'],
+		settings: { 'js/ts.experimental.useTsgo': true },
+		projectTypeScript: true,
+		expect: 'nothing',
+		typescript: 'typescript-7-unsupported',
+		notice: 'typescript-7-unsupported',
+		closingTag: '<b></b>',
+		gap: "Same as ts7-1.0.2-first-run. The TSRX notice offers to use the project's TypeScript, as the extension's own prompt does.",
+		check: (result) =>
+			status_version(result, '7.0.2') ??
+			notice_actions(result, ['Use Project TypeScript', 'Turn Off TypeScript 7']),
+	},
+	{
+		name: 'ts7-1.0.2-use-project-typescript',
+		description:
+			"ts7-1.0.2-bundled, then the notice's Use Project TypeScript: TSRX writes js/ts.tsdk.path and restarts TypeScript 7",
+		extensions: ['tsrx', 'ts7-1.0.2'],
 		settings: { 'js/ts.experimental.useTsgo': true },
 		projectTypeScript: true,
 		expect: 'nothing',
@@ -407,16 +481,14 @@ export const SCENARIOS = [
 		check: (result) =>
 			result.afterAction?.tsdkPath !== 'node_modules/typescript'
 				? `expected js/ts.tsdk.path node_modules/typescript in the user settings, got ${JSON.stringify(result.afterAction?.tsdkPath)}`
-				: result.afterAction?.typescriptStatus?.version !== PROJECT_NIGHTLY
-					? `expected the status to name ${PROJECT_NIGHTLY} afterwards, got ${JSON.stringify(result.afterAction?.typescriptStatus)}`
-					: /number/.test(result.afterAction?.hover ?? '')
-						? undefined
-						: `expected TypeScript 7 to serve the file afterwards, got the hover ${JSON.stringify(result.afterAction?.hover)}`,
+				: !/number/.test(result.afterAction?.hover ?? '')
+					? `expected TypeScript 7 to serve the file afterwards, got the hover ${JSON.stringify(result.afterAction?.hover)}`
+					: project_status(result.afterAction?.typescriptStatus, result.afterAction?.running),
 	},
 	{
-		name: 'ts7-bundled-turn-off',
-		description: "ts7-bundled, then the notice's Turn Off TypeScript 7",
-		extensions: ['tsrx', 'ts7'],
+		name: 'ts7-1.0.2-turn-off',
+		description: "ts7-1.0.2-bundled, then the notice's Turn Off TypeScript 7",
+		extensions: ['tsrx', 'ts7-1.0.2'],
 		settings: { 'js/ts.experimental.useTsgo': true },
 		projectTypeScript: true,
 		expect: 'nothing',
@@ -434,18 +506,21 @@ export const SCENARIOS = [
 						: `expected VS Code's TypeScript to serve the file afterwards, got the hover ${JSON.stringify(result.afterAction?.hover)}`,
 	},
 	{
-		name: 'ts7-first-run',
-		description: 'TypeScript 7 extension installed, no settings: its first start turns itself on',
-		extensions: ['tsrx', 'ts7'],
+		name: 'ts7-1.0.2-workspace-tsdk-not-allowed',
+		description:
+			'TypeScript 7 extension 1.0.2, js/ts.tsdk.path in the workspace settings, not allowed yet: its built-in 7.0.2 serves, and TSRX sends the user to its version picker',
+		extensions: ['tsrx', 'ts7-1.0.2'],
+		settings: { 'js/ts.experimental.useTsgo': true },
+		workspaceSettings: { 'js/ts.tsdk.path': 'node_modules/typescript' },
+		projectTypeScript: true,
 		expect: 'nothing',
 		typescript: 'typescript-7-unsupported',
 		notice: 'typescript-7-unsupported',
 		closingTag: '<b></b>',
-		gap: 'Same as ts7-bundled: on its first start the TypeScript 7 extension sets `js/ts.experimental.useTsgo` to true in the user settings.',
+		gap: 'Same as ts7-1.0.2-first-run.',
 		check: (result) =>
-			result.useTsgoAtEnd?.user !== true
-				? 'expected the TypeScript 7 extension to turn `js/ts.experimental.useTsgo` on in the user settings'
-				: notice_actions(result, ['Learn More', 'Turn Off TypeScript 7']),
+			status_version(result, '7.0.2') ??
+			notice_actions(result, ['Select TypeScript Version', 'Turn Off TypeScript 7']),
 	},
 	{
 		name: 'ts7-nightly-extension',
@@ -540,7 +615,7 @@ export const SCENARIOS = [
 	{
 		name: 'vscode-typescript-project-ts7',
 		description:
-			'TSRX extension only, project has the TypeScript 7.1 nightly: VS Code cannot run it, so its bundled TypeScript serves',
+			'TSRX extension only, project has TypeScript 7.1: VS Code cannot run it, so its bundled TypeScript serves',
 		extensions: ['tsrx'],
 		projectTypeScript: true,
 		expect: 'vscode-typescript',
@@ -551,7 +626,7 @@ export const SCENARIOS = [
 	{
 		name: 'vscode-typescript-tsdk-ts7-project',
 		description:
-			"TSRX extension only, js/ts.tsdk.path = node_modules/typescript, project has the 7.1 nightly: VS Code's own TypeScript still serves",
+			"TSRX extension only, js/ts.tsdk.path = node_modules/typescript, project has TypeScript 7.1: VS Code's own TypeScript still serves",
 		extensions: ['tsrx'],
 		settings: { 'js/ts.tsdk.path': 'node_modules/typescript' },
 		projectTypeScript: true,
