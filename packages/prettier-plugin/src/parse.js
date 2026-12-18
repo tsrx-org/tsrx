@@ -2,7 +2,7 @@
  * @import { ParserOptions } from 'prettier'
  */
 
-import { DIAGNOSTIC_CODES, parseModule, TS_ERRORS } from '@tsrx/core';
+import { DIAGNOSTIC_CODES, parseModule, TS_ERRORS, TSRX_ERRORS } from '@tsrx/core';
 import { parsers as acornParsers } from 'prettier/plugins/acorn';
 
 /**
@@ -294,6 +294,25 @@ function isAsyncConstructor(error) {
 }
 
 /**
+ * Whether `error` is for a function modifier that the tree leaves out
+ * (TSRX4004): one with no function after it, which formatting would delete, and
+ * one after `async`, where the parser reads the function without it. A
+ * repeated or misordered one is printed once, in order, and one used with what
+ * it can't be is printed as written.
+ * @param {ParseError} error
+ * @returns {boolean}
+ */
+function isLostFunctionModifier(error) {
+	return [
+		...['impure', 'suspends', 'owned'].flatMap((name) => [
+			TSRX_ERRORS.FUNCTION_MODIFIER_TARGET(name),
+			TSRX_ERRORS.FUNCTION_MODIFIER_ORDER(name, 'async'),
+		]),
+		TSRX_ERRORS.FUNCTION_MODIFIER_CONFLICT('owned', 'async'),
+	].some(({ code, message }) => error.code === code && error.message === message);
+}
+
+/**
  * Whether `error` is for a `using` or `await using` declaration's name without
  * an initializer (`using x;`, TS1155), which Prettier's `typescript` parser
  * rejects, where it formats a `const` one's (`const x;`, TS1155 too).
@@ -336,7 +355,8 @@ function isRejected(error, text, run) {
 			isAbstractInBlock(error, text) ||
 			isDeclareUsingInBlock(error, text, run) ||
 			isAsyncConstructor(error) ||
-			isUsingWithoutInitializer(error))
+			isUsingWithoutInitializer(error) ||
+			isLostFunctionModifier(error))
 	);
 }
 

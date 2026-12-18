@@ -376,6 +376,25 @@ interface FunctionLikeTS {
 	returnType?: AST.TSTypeAnnotation;
 	typeParameters?: AST.TSTypeParameterDeclaration;
 	typeAnnotation?: AST.TSTypeAnnotation;
+	/**
+	 * Whether the function is written `impure`. Always set by the TSRX parser,
+	 * like `async`; a method's is on its function.
+	 */
+	impure?: boolean;
+	/** Whether the function is written `suspends`, set as `impure` is. */
+	suspends?: boolean;
+	/** Whether the function is written `owned`, set as `impure` is. */
+	owned?: boolean;
+}
+
+/** The `impure`, `suspends`, and `owned` function modifiers (see `FunctionLikeTS`). */
+interface FunctionModifierFlags {
+	/** Whether the function is written `impure`. */
+	impure: boolean;
+	/** Whether the function is written `suspends`. */
+	suspends: boolean;
+	/** Whether the function is written `owned`. */
+	owned: boolean;
 }
 
 // TSRX augmentation for ESTree function nodes
@@ -1391,10 +1410,13 @@ declare module 'estree' {
 		typeParameters: TSTypeParameterDeclaration | undefined;
 		typeAnnotation: TSTypeAnnotation | undefined;
 	}
-	interface TSDeclareFunction extends Omit<
-		AcornTSNode<TSESTree.TSDeclareFunction>,
-		'id' | 'params' | 'typeParameters' | 'returnType'
-	> {
+	interface TSDeclareFunction
+		extends
+			Omit<
+				AcornTSNode<TSESTree.TSDeclareFunction>,
+				'id' | 'params' | 'typeParameters' | 'returnType'
+			>,
+			FunctionModifierFlags {
 		id: AST.Identifier;
 		params: Parameter[];
 		typeParameters: TSTypeParameterDeclaration | undefined;
@@ -1427,10 +1449,10 @@ declare module 'estree' {
 	> {
 		expression: StringLiteral;
 	}
-	interface TSFunctionType extends Omit<
-		AcornTSNode<TSESTree.TSFunctionType>,
-		'typeParameters' | 'params' | 'returnType'
-	> {
+	interface TSFunctionType
+		extends
+			Omit<AcornTSNode<TSESTree.TSFunctionType>, 'typeParameters' | 'params' | 'returnType'>,
+			FunctionModifierFlags {
 		typeAnnotation: TSTypeAnnotation | undefined;
 		typeParameters: TSTypeParameterDeclaration | undefined;
 		parameters: Parameter[];
@@ -1508,10 +1530,13 @@ declare module 'estree' {
 		typeParameter: TSTypeParameter;
 		nameType: TypeNode | null;
 	}
-	interface TSMethodSignature extends Omit<
-		AcornTSNode<TSESTree.TSMethodSignature>,
-		'key' | 'typeParameters' | 'params' | 'returnType'
-	> {
+	interface TSMethodSignature
+		extends
+			Omit<
+				AcornTSNode<TSESTree.TSMethodSignature>,
+				'key' | 'typeParameters' | 'params' | 'returnType'
+			>,
+			FunctionModifierFlags {
 		key: PropertyNameComputed | PropertyNameNonComputed;
 		typeParameters: TSTypeParameterDeclaration | undefined;
 		parameters: Parameter[];

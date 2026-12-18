@@ -102,6 +102,31 @@ const CLAUSE_PLACEMENT = {
  */
 
 /**
+ * The `impure`, `suspends`, and `owned` modifiers written before a function,
+ * as `readWord` read them: each with where it starts, and the first's location
+ * (see `#noteFunctionModifier`). `misplaced` marks them as already reported
+ * out of order (see `#checkModifierAfterWord`).
+ * @typedef {{
+ *   words: Array<{ name: FunctionModifier, start: number }>,
+ *   startLoc: AST.Position | undefined,
+ *   misplaced: boolean,
+ * }} FunctionModifiers
+ */
+
+/** @typedef {'impure' | 'suspends' | 'owned'} FunctionModifier */
+
+/**
+ * The modifiers a function took, for `#checkFunctionModifiers`: `asyncAt` is
+ * where the `async` after an `owned` starts, or -1, and `setter` whether it
+ * is an `owned` setter.
+ * @typedef {{
+ *   words: FunctionModifiers['words'],
+ *   asyncAt: number,
+ *   setter: boolean,
+ * }} TakenFunctionModifiers
+ */
+
+/**
  * An open namespace or module body, at `depth` in the scope stack, and the
  * export specifiers in it that name what it hasn't declared yet (see
  * `tsParseModuleBlock`). `scope` is the body's scope, kept once it has one.
@@ -154,9 +179,11 @@ const CharCode = Object.freeze({
 	lineFeed: 10,
 	carriageReturn: 13,
 	space: 32,
+	doubleQuote: 34,
 	numberSign: 35,
 	dollar: 36,
 	ampersand: 38,
+	singleQuote: 39,
 	openParen: 40,
 	closeParen: 41,
 	comma: 44,
@@ -164,10 +191,12 @@ const CharCode = Object.freeze({
 	asterisk: 42,
 	dot: 46,
 	slash: 47,
+	colon: 58,
 	semicolon: 59,
 	lessThan: 60,
 	equals: 61,
 	greaterThan: 62,
+	questionMark: 63,
 	at: 64,
 	digit0: 48,
 	digit9: 57,
@@ -177,7 +206,11 @@ const CharCode = Object.freeze({
 	backslash: 92,
 	closeBracket: 93,
 	underscore: 95,
+	backtick: 96,
 	lowercaseA: 97,
+	lowercaseI: 105,
+	lowercaseO: 111,
+	lowercaseS: 115,
 	lowercaseZ: 122,
 	openBrace: 123,
 	closeBrace: 125,
@@ -217,6 +250,10 @@ const { isIdentifierChar: is_identifier_char, isIdentifierStart: is_identifier_s
 // The files TypeScript reads without JSX, and the ones where it reserves the
 // syntax a JSX file would read as a tag (TS7059, TS7060).
 const regex_file_without_jsx = /\.[cm]?ts$/;
+// The files the parser reads as TypeScript or JavaScript, where `impure`,
+// `suspends`, and `owned` are always names: they mark a function with a
+// directive instead.
+const regex_file_without_function_modifiers = /\.[cm]?[jt]sx?$/;
 const regex_reserved_jsx_like_file = /\.[cm]ts$/;
 
 const regex_line_break = /\r\n?|[\n\u2028\u2029]/;
@@ -2126,6 +2163,236 @@ function is_lone_equals(input, i) {
 	return next !== CharCode.equals && next !== CharCode.greaterThan;
 }
 
+// The words after an operand that a `(` or `<` can follow. After a function
+// modifier, they make it a name: `impure as (A)`, `impure extends (B) ? C : D`.
+const OPERAND_FOLLOWING_WORDS = new Set([
+	'as',
+	'extends',
+	'in',
+	'instanceof',
+	'is',
+	'of',
+	'satisfies',
+]);
+
+// The function modifiers, in the order they are written.
+/** @type {readonly FunctionModifier[]} */
+const FUNCTION_MODIFIERS = ['impure', 'suspends', 'owned'];
+
+/**
+ * The function modifier, `impure`, `suspends`, or `owned`, that is the word
+ * at `i`, or null, as for a longer word (`impurely`, `impure\u0078`).
+ * @param {string} input
+ * @param {number} i
+ * @returns {FunctionModifier | null}
+ */
+function function_modifier_at(input, i) {
+	const modifier = FUNCTION_MODIFIERS.find((name) => input.startsWith(name, i));
+	if (modifier === undefined) return null;
+	const after = /** @type {number} */ (input.codePointAt(i + modifier.length));
+	return is_identifier_char(after, true) || after === CharCode.backslash ? null : modifier;
+}
+
+/**
+ * The error for the `modifier` written after `word` (`async`, `get`, or
+ * `set`), which come after it: an `owned` function can't be `async` at all.
+ * @param {FunctionModifier} modifier
+ * @param {string} word
+ */
+function modifier_after_word_error(modifier, word) {
+	return modifier === 'owned' && word === 'async'
+		? TSRX_ERRORS.FUNCTION_MODIFIER_CONFLICT(modifier, word)
+		: TSRX_ERRORS.FUNCTION_MODIFIER_ORDER(modifier, word);
+}
+
+/**
+ * `skip_space_and_comments_from`, within a line: -1 when a line break, in a
+ * comment or not, comes before the next token.
+ * @param {string} input
+ * @param {number} i
+ */
+function skip_inline_space_and_comments_from(input, i) {
+	const end = skip_space_and_comments_from(input, i);
+	return end === -1 || regex_line_break.test(input.slice(i, end)) ? -1 : end;
+}
+
+/**
+ * The index after the string, template literal, or comment that starts at
+ * `i`; `i` when none does, and -1 when it isn't closed.
+ * @param {string} input
+ * @param {number} i
+ */
+function skip_literal_or_comment(input, i) {
+	const ch = input.charCodeAt(i);
+	if (ch === CharCode.doubleQuote || ch === CharCode.singleQuote) {
+		const end = string_end(input, i);
+		return input.charCodeAt(end) === ch ? end + 1 : -1;
+	}
+	if (ch === CharCode.backtick) {
+		for (let j = i + 1; j < input.length; j++) {
+			const c = input.charCodeAt(j);
+			if (c === CharCode.backslash) {
+				j++;
+			} else if (c === CharCode.backtick) {
+				return j + 1;
+			} else if (c === CharCode.dollar && input.charCodeAt(j + 1) === CharCode.openBrace) {
+				j = skip_balanced(input, j + 1);
+				if (j === -1) return -1;
+				j--;
+			}
+		}
+		return -1;
+	}
+	return ch === CharCode.slash ? skip_space_and_comments_from(input, i) : i;
+}
+
+/**
+ * The index after the `)`, `]`, or `}` that closes the bracket at `i`, or -1.
+ * It counts brackets of any kind, past strings, template literals, and
+ * comments, but not regular expressions.
+ * @param {string} input
+ * @param {number} i
+ */
+function skip_balanced(input, i) {
+	let depth = 0;
+	while (i < input.length) {
+		const skipped = skip_literal_or_comment(input, i);
+		if (skipped === -1) return -1;
+		if (skipped !== i) {
+			i = skipped;
+			continue;
+		}
+		const ch = input.charCodeAt(i);
+		if (ch === CharCode.openParen || ch === CharCode.openBracket || ch === CharCode.openBrace) {
+			depth++;
+		} else if (
+			ch === CharCode.closeParen ||
+			ch === CharCode.closeBracket ||
+			ch === CharCode.closeBrace
+		) {
+			if (--depth === 0) return i + 1;
+		}
+		i++;
+	}
+	return -1;
+}
+
+/**
+ * The index after the type parameters whose `<` is at `i`, or -1.
+ * @param {string} input
+ * @param {number} i
+ */
+function skip_type_parameters(input, i) {
+	let depth = 0;
+	while (i < input.length) {
+		const skipped = skip_literal_or_comment(input, i);
+		if (skipped === -1) return -1;
+		if (skipped !== i) {
+			i = skipped;
+			continue;
+		}
+		const ch = input.charCodeAt(i);
+		if (ch === CharCode.openParen || ch === CharCode.openBracket || ch === CharCode.openBrace) {
+			i = skip_balanced(input, i);
+			if (i === -1) return -1;
+			continue;
+		}
+		if (ch === CharCode.lessThan) {
+			depth++;
+		} else if (ch === CharCode.greaterThan) {
+			if (--depth === 0) return i + 1;
+		} else if (ch === CharCode.equals && input.charCodeAt(i + 1) === CharCode.greaterThan) {
+			// A function type's `=>`, in a constraint or a default
+			i++;
+		} else if (
+			ch === CharCode.semicolon ||
+			ch === CharCode.closeParen ||
+			ch === CharCode.closeBracket ||
+			ch === CharCode.closeBrace
+		) {
+			return -1;
+		}
+		i++;
+	}
+	return -1;
+}
+
+/**
+ * Whether the `(` at `i` starts an arrow function's parameters: `=>` follows
+ * them. Not before a return type (`impure (x): T => x`), which the parser
+ * reads (see `#parseModifiedArrow`): the `=>` after `(…):` can be another
+ * function's, of a method's return type (`impure(): () => T`) or the other
+ * operand of a conditional (`c ? !impure(x) : y => y`).
+ * @param {string} input
+ * @param {number} i
+ */
+function is_arrow_head(input, i) {
+	const close = skip_balanced(input, i);
+	const next = close === -1 ? -1 : skip_space_and_comments_from(input, close);
+	return next !== -1 && input.startsWith('=>', next);
+}
+
+/**
+ * Where the function that the function modifier at `start` modifies
+ * starts, or -1 when the word is a name there. It is a modifier when what
+ * follows it on its line starts a function: `function`; `async` and a name,
+ * `(`, or `<`; another modifier; an arrow function's parameters, with any type
+ * parameters, and `=>`; a parameter name and `=>`; or a
+ * method's name, after any `get` or `set`, and its `(` or `<`. Like
+ * `looks_like_generic_arrow`, it reads the text, not tokens. A word that has
+ * no function after it, as in `impure foo(x)`, is reported when the module is
+ * read (see `#checkFunctionModifiers`).
+ * @param {string} input
+ * @param {number} start
+ * @param {FunctionModifier} modifier The modifier there
+ * @returns {number}
+ */
+function function_modifier_target(input, start, modifier) {
+	const target = skip_inline_space_and_comments_from(input, start + modifier.length);
+	if (target === -1) return -1;
+	const ch = input.charCodeAt(target);
+	if (ch === CharCode.openParen) {
+		return is_arrow_head(input, target) ? target : -1;
+	}
+	if (ch === CharCode.lessThan) {
+		const parameters_end = skip_type_parameters(input, target);
+		const paren = parameters_end === -1 ? -1 : skip_space_and_comments_from(input, parameters_end);
+		return paren !== -1 &&
+			input.charCodeAt(paren) === CharCode.openParen &&
+			is_arrow_head(input, paren)
+			? target
+			: -1;
+	}
+	// A private method's name
+	const name = ch === CharCode.numberSign ? target + 1 : target;
+	const word_end = scan_identifier_from(input, name);
+	if (word_end === -1) return -1;
+	const word = input.slice(target, word_end);
+	if (word === 'function') return target;
+	const modifier_word = function_modifier_at(input, target);
+	if (modifier_word !== null) {
+		return function_modifier_target(input, target, modifier_word) === -1 ? -1 : target;
+	}
+	const next = (
+		word === 'async' ? skip_inline_space_and_comments_from : skip_space_and_comments_from
+	)(input, word_end);
+	if (next === -1) return -1;
+	const code = /** @type {number} */ (input.codePointAt(next));
+	if (
+		(word === 'async' || word === 'get' || word === 'set') &&
+		(code === CharCode.numberSign || is_identifier_start(code, true))
+	) {
+		return target;
+	}
+	if (OPERAND_FOLLOWING_WORDS.has(word)) return -1;
+	return code === CharCode.openParen ||
+		code === CharCode.lessThan ||
+		(code === CharCode.questionMark && input.charCodeAt(next + 1) === CharCode.openParen) ||
+		(code === CharCode.equals && input.charCodeAt(next + 1) === CharCode.greaterThan)
+		? target
+		: -1;
+}
+
 /**
  * The type parameter that the opening tag `open` reads as in a `.ts` file,
  * where `<T>(x) => x` is a generic arrow function: `T` for `<T>` and `const T`
@@ -2231,6 +2498,26 @@ export function TSRXPlugin(config) {
 			// `.mts`, or `.cts` file. Without JSX, a `<` where an expression starts
 			// is a generic arrow function's or a type assertion's.
 			#jsxFile = true;
+			// Whether `impure`, `suspends`, and `owned` can modify a function, as in
+			// a `.tsrx` file (see `readWord`).
+			#functionModifiers = true;
+			// The function modifiers that `readWord` has read and no function has
+			// taken, by where what follows them starts (see `#noteFunctionModifier`).
+			// Changed through acorn-typescript's undo log, so an abandoned parse
+			// forgets what it read.
+			/** @type {Record<number, FunctionModifiers | undefined>} */
+			#pendingFunctionModifiers = {};
+			// The function modifiers that functions have taken, for
+			// `#checkFunctionModifiers`, and where the function after each starts,
+			// for the nodes around it that start there too (see
+			// `#takeFunctionModifiers`).
+			/** @type {TakenFunctionModifiers[]} */
+			#takenFunctionModifiers = [];
+			/** @type {Record<number, { modifiers: FunctionModifiers, end: number } | undefined>} */
+			#movedFunctionStarts = {};
+			// Whether `readWord` has read a function modifier, so that `finishNode`
+			// looks for one.
+			#functionModifierRead = false;
 			// Where a `<` must not start a type assertion, while
 			// `#parseArrowOrTypeAssertion` reads it as a generic arrow function's.
 			#arrowFirstAt = -1;
@@ -2583,7 +2870,18 @@ export function TSRXPlugin(config) {
 				const finished = super.finishNode(node, type);
 				// See `semicolon`.
 				if (type === 'VariableDeclarator') this.#declaratorEnd = this.lastTokEnd;
-				if (type === 'Program') this.#reportDuplicateExports(/** @type {AST.Program} */ (finished));
+				if (type === 'TSFunctionType' || type === 'TSMethodSignature') {
+					// `initFunction` gives the other function nodes theirs.
+					const signature = /** @type {AST.TSFunctionType | AST.TSMethodSignature} */ (finished);
+					signature.impure = false;
+					signature.suspends = false;
+					signature.owned = false;
+				}
+				if (this.#functionModifierRead) this.#takeFunctionModifiers(finished, type);
+				if (type === 'Program') {
+					if (this.#functionModifierRead) this.#checkFunctionModifiers();
+					this.#reportDuplicateExports(/** @type {AST.Program} */ (finished));
+				}
 				this.#reportAwaitInNamespace(finished);
 				if (DECORATABLE_NODE_TYPES.has(type)) {
 					// acorn-typescript sets `decorators` only when there is one. Give every
@@ -2623,6 +2921,313 @@ export function TSRXPlugin(config) {
 			}
 
 			/**
+			 * Give every function `impure`, `suspends`, and `owned` flags, `false`
+			 * unless `#takeFunctionModifiers` sets them, as acorn gives it `async`.
+			 * @type {Parse.Parser['initFunction']}
+			 */
+			initFunction(node) {
+				super.initFunction(node);
+				const fn = /** @type {AST.Function} */ (node);
+				fn.impure = false;
+				fn.suspends = false;
+				fn.owned = false;
+			}
+
+			/**
+			 * Read a word, skipping an `impure`, `suspends`, or `owned` that modifies
+			 * a function (see `function_modifier_target`), so that acorn reads the
+			 * function as it reads one without it. The function takes it when it
+			 * finishes (see `#takeFunctionModifiers`). Escaped, after `.` or `?.`, or
+			 * in a file that isn't TSRX, the word is a name.
+			 * @type {Parse.Parser['readWord']}
+			 */
+			readWord() {
+				const start = this.pos;
+				const ch = this.input.charCodeAt(start);
+				const modifier =
+					(ch === CharCode.lowercaseI ||
+						ch === CharCode.lowercaseS ||
+						ch === CharCode.lowercaseO) &&
+					this.#functionModifiers &&
+					this.type !== tt.dot &&
+					this.type !== tt.questionDot
+						? function_modifier_at(this.input, start)
+						: null;
+				if (modifier !== null) {
+					const target = function_modifier_target(this.input, start, modifier);
+					if (target !== -1) {
+						if (!this.isLookahead) {
+							this.#noteFunctionModifier(
+								modifier,
+								start,
+								target,
+								this.#checkModifierAfterWord(modifier, start),
+							);
+						}
+						this.pos = start + modifier.length;
+						this.nextToken();
+						return this.type;
+					}
+				}
+				return super.readWord();
+			}
+
+			/**
+			 * `async` before function modifiers and `function` on its line, out of
+			 * order (`async impure function f() {}`), starts an async function as
+			 * `async function` does. acorn looks for `function` right after `async`,
+			 * so it read a declaration after `export` as an export list and failed at
+			 * `async`. The modifiers are reported as they are read (see
+			 * `#checkModifierAfterWord`).
+			 * @type {Parse.Parser['isAsyncFunction']}
+			 */
+			isAsyncFunction() {
+				if (super.isAsyncFunction()) return true;
+				if (!this.#functionModifiers || !this.isContextual('async')) return false;
+				let at = skip_inline_space_and_comments_from(this.input, this.pos);
+				let modifier = at === -1 ? null : function_modifier_at(this.input, at);
+				while (modifier !== null) {
+					const target = function_modifier_target(this.input, at, modifier);
+					if (target === -1) return false;
+					if (this.input.slice(target, scan_identifier_from(this.input, target)) === 'function') {
+						return true;
+					}
+					at = target;
+					modifier = function_modifier_at(this.input, at);
+				}
+				return false;
+			}
+
+			/**
+			 * Report the `modifier` at `start` when it follows `async`, `get`, or
+			 * `set` on its line, which come after it: TSRX4004. It is reported here,
+			 * as it is read, because acorn reads `async impure function f() {}` as
+			 * `async` and a function without it, and a method takes it either way.
+			 * @param {FunctionModifier} modifier
+			 * @param {number} start
+			 * @returns {boolean} Whether it was reported
+			 */
+			#checkModifierAfterWord(modifier, start) {
+				const word = this.type === tt.name ? /** @type {string} */ (this.value) : '';
+				if (word !== 'async' && word !== 'get' && word !== 'set') return false;
+				if (regex_line_break.test(this.input.slice(this.end, start))) return false;
+				this.#raiseCheckerError(
+					start,
+					modifier_after_word_error(modifier, word),
+					start + modifier.length,
+				);
+				return true;
+			}
+
+			/**
+			 * Note the `modifier` at `start`, which modifies the function at
+			 * `target`: after any noted before it, which modify it (at `start`).
+			 * @param {FunctionModifier} modifier
+			 * @param {number} start
+			 * @param {number} target
+			 * @param {boolean} misplaced See `FunctionModifiers`
+			 */
+			#noteFunctionModifier(modifier, start, target, misplaced) {
+				const pending = this.#pendingFunctionModifiers;
+				const before = pending[start];
+				const word = { name: modifier, start };
+				/** @type {FunctionModifiers} */
+				const modifiers = before
+					? { ...before, words: [...before.words, word], misplaced: before.misplaced || misplaced }
+					: {
+							words: [word],
+							startLoc: this.options.locations ? this.curPosition() : undefined,
+							misplaced,
+						};
+				if (before) this.#setEffect(pending, start, undefined);
+				this.#setEffect(pending, target, modifiers);
+				this.#functionModifierRead = true;
+			}
+
+			/**
+			 * Set `target[key]` through acorn-typescript's undo log.
+			 * @template T
+			 * @param {Record<number, T>} target
+			 * @param {number} key
+			 * @param {T} value
+			 */
+			#setEffect(target, key, value) {
+				this.parseEffects?.willSet(target, String(key));
+				target[key] = value;
+			}
+
+			/**
+			 * Give `node`, a function, method, or function type that has just
+			 * finished, the modifiers written before it, and start it, and the nodes
+			 * around it that start where it did, at the first modifier. A
+			 * method's modifiers are its function's, and come after its own
+			 * modifiers (`static impure m() {}`), so they can start inside it.
+			 * @param {AST.Node} node
+			 * @param {string} type
+			 */
+			#takeFunctionModifiers(node, type) {
+				const pending = this.#pendingFunctionModifiers;
+				const start = /** @type {number} */ (node.start);
+				/** @type {any} */
+				const written = node;
+				/** @type {any} */
+				let flagged = node;
+				// Where what follows the modifiers can start: at the node, or after
+				// the modifiers of a method or a `declare function`.
+				let last = start;
+				switch (type) {
+					case 'FunctionDeclaration':
+					case 'FunctionExpression':
+					case 'ArrowFunctionExpression':
+					case 'TSFunctionType':
+						break;
+					case 'TSDeclareFunction':
+						if (written.declare && written.id) last = written.id.start;
+						break;
+					case 'MethodDefinition':
+					case 'TSAbstractMethodDefinition':
+					case 'Property':
+					case 'TSMethodSignature':
+						if (type === 'Property' && !written.method && written.kind === 'init') return;
+						if (type !== 'TSMethodSignature') flagged = written.value;
+						last = written.key.start;
+						break;
+					default:
+						last = -1;
+				}
+				/** @type {number | undefined} */
+				let key;
+				if (last === -1) {
+					// Not a function
+				} else if (pending[start]) {
+					key = start;
+				} else if (last > start) {
+					for (const pending_key in pending) {
+						const at = Number(pending_key);
+						if (pending[at] && at >= start && at <= last) key = at;
+					}
+				}
+				if (key === undefined) {
+					// A node around a function whose start moved to its modifiers.
+					const moved = this.#movedFunctionStarts[start];
+					if (moved && /** @type {number} */ (node.end) >= moved.end) {
+						this.#moveNodeStart(node, moved.modifiers);
+					}
+					return;
+				}
+				const modifiers = /** @type {FunctionModifiers} */ (pending[key]);
+				this.#setEffect(pending, key, undefined);
+				flagged.impure = modifiers.words.some((word) => word.name === 'impure');
+				flagged.suspends = modifiers.words.some((word) => word.name === 'suspends');
+				flagged.owned = modifiers.words.some((word) => word.name === 'owned');
+				const owned = flagged.owned && !modifiers.misplaced;
+				const last_word = modifiers.words[modifiers.words.length - 1];
+				const asyncAt =
+					owned && flagged.async
+						? skip_inline_space_and_comments_from(
+								this.input,
+								last_word.start + last_word.name.length,
+							)
+						: -1;
+				const setter = owned && written.kind === 'set';
+				if (modifiers.words.length > 1 || asyncAt !== -1 || setter) {
+					// Checked for repeats, their order, and what they can't be used with
+					// (see `#checkFunctionModifiers`)
+					this.parseEffects?.willAppend(this.#takenFunctionModifiers);
+					this.#takenFunctionModifiers.push({ words: modifiers.words, asyncAt, setter });
+				}
+				if (modifiers.words[0].start < start) {
+					this.#moveNodeStart(node, modifiers);
+					this.#setEffect(this.#movedFunctionStarts, start, {
+						modifiers,
+						end: /** @type {number} */ (node.end),
+					});
+				}
+			}
+
+			/**
+			 * acorn-typescript finishes a generic arrow function at its `(`, then
+			 * starts it at its type parameters, where the modifiers before it lead.
+			 * @type {Parse.Parser['resetStartLocation']}
+			 */
+			resetStartLocation(node, start, startLoc) {
+				super.resetStartLocation(node, start, startLoc);
+				if (this.#functionModifierRead) this.#takeFunctionModifiers(node, node.type);
+			}
+
+			/**
+			 * Start `node` at the first of `modifiers`.
+			 * @param {AST.Node} node
+			 * @param {FunctionModifiers} modifiers
+			 */
+			#moveNodeStart(node, modifiers) {
+				const { start } = modifiers.words[0];
+				node.start = start;
+				if (node.loc && modifiers.startLoc) node.loc.start = modifiers.startLoc;
+				if (node.range) node.range[0] = start;
+			}
+
+			/**
+			 * Report the modifiers that no function took, and the ones written again,
+			 * out of order, or with one they can't be used with, once the module is
+			 * read: TSRX4004. `owned` can't be used with `impure` or `async`, which
+			 * are reported at the later of the two words, or on a setter, which is
+			 * reported at `owned`.
+			 */
+			#checkFunctionModifiers() {
+				/** @type {Array<{ name: string, start: number, error: Diagnostic }>} */
+				const found = [];
+				for (const modifiers of Object.values(this.#pendingFunctionModifiers)) {
+					if (!modifiers || modifiers.misplaced) continue;
+					const [first] = modifiers.words;
+					found.push({ ...first, error: TSRX_ERRORS.FUNCTION_MODIFIER_TARGET(first.name) });
+				}
+				for (const { words, asyncAt, setter } of this.#takenFunctionModifiers) {
+					words.forEach((word, i) => {
+						const before = words.slice(0, i);
+						const rank = FUNCTION_MODIFIERS.indexOf(word.name);
+						const conflict = before.find(
+							(other) =>
+								(other.name === 'impure' && word.name === 'owned') ||
+								(other.name === 'owned' && word.name === 'impure'),
+						);
+						const later = before.find((other) => FUNCTION_MODIFIERS.indexOf(other.name) > rank);
+						if (before.some((other) => other.name === word.name)) {
+							found.push({ ...word, error: TSRX_ERRORS.FUNCTION_MODIFIER_REPEATED(word.name) });
+						} else if (conflict) {
+							found.push({
+								...word,
+								error: TSRX_ERRORS.FUNCTION_MODIFIER_CONFLICT(word.name, conflict.name),
+							});
+						} else if (later) {
+							found.push({
+								...word,
+								error: TSRX_ERRORS.FUNCTION_MODIFIER_ORDER(word.name, later.name),
+							});
+						}
+					});
+					if (asyncAt !== -1) {
+						found.push({
+							name: 'async',
+							start: asyncAt,
+							error: TSRX_ERRORS.FUNCTION_MODIFIER_CONFLICT('async', 'owned'),
+						});
+					}
+					const owned = words.find((word) => word.name === 'owned');
+					if (setter && owned) {
+						found.push({ ...owned, error: TSRX_ERRORS.FUNCTION_MODIFIER_SETTER(owned.name) });
+					}
+				}
+				found.sort((a, b) => a.start - b.start);
+				for (const { name, start, error } of found) {
+					const errors = this.#errors;
+					const length = errors?.length ?? 0;
+					this.#raiseCheckerError(start, error, start + name.length);
+					if (errors && errors.length > length) this.#placeLateError(errors, length);
+				}
+			}
+
+			/**
 			 * @param {Parse.Options} options
 			 * @param {string} input
 			 */
@@ -2636,6 +3241,7 @@ export function TSRXPlugin(config) {
 				this.#errors = tsrx_options?.errors;
 				this.#filename = tsrx_options?.filename || null;
 				this.#jsxFile = !regex_file_without_jsx.test(this.#filename ?? '');
+				this.#functionModifiers = !regex_file_without_function_modifiers.test(this.#filename ?? '');
 				this.#textComments = tsrx_options?.textComments;
 				this.#textReadAsCode = tsrx_options?.textReadAsCode;
 				if (this.#collect) {
@@ -4525,7 +5131,94 @@ export function TSRXPlugin(config) {
 					const atom = this.#parseAsyncBeforeWord(refDestructuringErrors, forInit, forNew);
 					if (atom) return atom;
 				}
+				if (
+					this.type === tt.name &&
+					FUNCTION_MODIFIERS.includes(/** @type {FunctionModifier} */ (this.value)) &&
+					this.#functionModifiers &&
+					!this.containsEsc &&
+					this.potentialArrowAt === this.start
+				) {
+					const arrow = this.#parseModifiedArrow(forInit);
+					if (arrow) return arrow;
+				}
 				return super.parseExprAtom(refDestructuringErrors, forInit, forNew);
+			}
+
+			/**
+			 * The arrow function that the modifiers from `first` on modify, when
+			 * `readWord` read the first as a name: the current token, or after the
+			 * `async` that is (`async impure (…) => …`, out of order), where an
+			 * assignment expression starts (`potentialArrowAt`). The text scan leaves
+			 * an arrow function with a return type to it (`impure (x): T => x`, see
+			 * `is_arrow_head`), and misses the `=>` that a bracket or quote in a
+			 * regular expression or JSX text in the parameters hides
+			 * (`impure (re = /\)/) => re`). The parser reads them here instead, on
+			 * from the `(` or `<` after the modifiers, which it notes as `readWord`
+			 * does, and reports after `async` as `#checkModifierAfterWord` does once
+			 * the arrow function is read. `null` when no arrow function starts there,
+			 * as in `impure (x)`, or, after `?` or `case`, one with a return type,
+			 * where `(a): b` is the operand before the `:`.
+			 * @param {Parameters<Parse.Parser['parseExprAtom']>[1]} forInit
+			 * @param {number} [first] Where the first modifier starts
+			 * @returns {AST.ArrowFunctionExpression | null}
+			 */
+			#parseModifiedArrow(forInit, first = this.start) {
+				const start = this.start;
+				const after_async = first !== start;
+				/** @type {Array<{ modifier: FunctionModifier, at: number }>} */
+				const words = [];
+				let target = first;
+				for (
+					let modifier = function_modifier_at(this.input, target);
+					modifier !== null;
+					modifier = target === -1 ? null : function_modifier_at(this.input, target)
+				) {
+					words.push({ modifier, at: target });
+					target = skip_inline_space_and_comments_from(this.input, target + modifier.length);
+				}
+				const ch = target === -1 ? -1 : this.input.charCodeAt(target);
+				if (words.length === 0 || (ch !== CharCode.openParen && ch !== CharCode.lessThan)) {
+					return null;
+				}
+				const colon_ends_operand = this.preToken === tt.question || this.preToken === tt._case;
+				const result = this.tryParse((abort) => {
+					for (const [i, { modifier, at }] of words.entries()) {
+						// `#noteFunctionModifier` locates the first modifier at `pos`.
+						this.pos = at;
+						this.#noteFunctionModifier(modifier, at, words[i + 1]?.at ?? target, after_async);
+					}
+					this.pos = target;
+					if (!after_async) {
+						// The token before the modifiers, which an expression can follow.
+						this.type = /** @type {Parse.TokenType} */ (this.preToken);
+						this.value = this.preValue;
+						this.exprAllowed = true;
+						this.nextToken();
+					}
+					// After `async`, the current token, the next one is read at `target`.
+					const node = this.parseMaybeAssign(forInit);
+					if (
+						node.type !== 'ArrowFunctionExpression' ||
+						node.start !== start ||
+						(colon_ends_operand && node.returnType)
+					) {
+						abort();
+					}
+					return /** @type {AST.ArrowFunctionExpression} */ (node);
+				});
+				if (result.aborted || result.thrown) return null;
+				for (const { modifier, at } of after_async ? words : []) {
+					const errors = this.#errors;
+					const length = errors?.length ?? 0;
+					this.#raiseCheckerError(
+						at,
+						modifier_after_word_error(modifier, 'async'),
+						at + modifier.length,
+					);
+					// Among the errors in the arrow function, which were read first.
+					if (errors && errors.length > length) this.#placeLateError(errors, length);
+				}
+				return result.node;
 			}
 
 			// UPSTREAM(sveltejs/acorn-typescript#175): remove once a release includes the fix
@@ -4549,6 +5242,10 @@ export function TSRXPlugin(config) {
 				const word = this.lookahead();
 				// Not past a token that isn't a word, which could start a template.
 				if (!Parser.acornTypeScript.tokenIsIdentifier(word.type)) return undefined;
+				if (word.type === tt.name && this.#functionModifiers) {
+					const arrow = this.#parseModifiedArrow(forInit, word.start);
+					if (arrow) return arrow;
+				}
 				const after = this.lookahead(2);
 				if (
 					word.type !== tt.name &&
@@ -6986,18 +7683,28 @@ export function TSRXPlugin(config) {
 					const length = errors?.length ?? 0;
 					this.#recordCheckerLevelError(position, position + 1, error);
 					if (!errors || errors.length === length) continue;
-					// Among the errors recorded as the module was read, by position, as
-					// tsc sorts them: not after a redeclaration that comes later in the
-					// second block of a namespace, say (#1263).
-					const recorded = errors[length];
-					duplicate_export_errors.add(recorded);
-					const at = errors.findIndex(
-						(other, index) => index < length && compare_errors(other, recorded) > 0,
-					);
-					if (at === -1) continue;
-					errors.pop();
-					errors.splice(at, 0, recorded);
+					duplicate_export_errors.add(errors[length]);
+					// Not after a redeclaration that comes later in the second block of
+					// a namespace, say (#1263).
+					this.#placeLateError(errors, length);
 				}
+			}
+
+			/**
+			 * Move the error recorded at `length` in `errors`, once the module is
+			 * read, among the errors recorded as it was read, by position, as tsc
+			 * sorts them.
+			 * @param {CompileError[]} errors
+			 * @param {number} length
+			 */
+			#placeLateError(errors, length) {
+				const recorded = errors[length];
+				const at = errors.findIndex(
+					(other, index) => index < length && compare_errors(other, recorded) > 0,
+				);
+				if (at === -1) return;
+				errors.pop();
+				errors.splice(at, 0, recorded);
 			}
 
 			/**

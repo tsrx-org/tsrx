@@ -829,6 +829,12 @@ export namespace Parse {
 		resetEndLocation(node: AST.Node): void;
 
 		/**
+		 * Start a node at `start` and `startLoc`
+		 * @param node Node to update
+		 */
+		resetStartLocation(node: AST.Node, start: number, startLoc: AST.Position): void;
+
+		/**
 		 * Reset start location from another node
 		 * @param node Node to update
 		 * @param locationNode Node to copy from
@@ -2297,10 +2303,10 @@ export namespace Parse {
 		// ============================================================
 		/**
 		 * Try to parse, returning result with error info if failed
-		 * @param fn Parsing function to try
+		 * @param fn Parsing function to try, given the function that abandons it
 		 * @returns Result with node, error, thrown, aborted, failState
 		 */
-		tryParse<T>(fn: () => T): {
+		tryParse<T>(fn: (abort: () => never) => T): {
 			node: T | null;
 			error: Error | null;
 			thrown: boolean;

@@ -170,6 +170,8 @@ export const DIAGNOSTIC_CODES = {
 	RESERVED_IDENTIFIER_PREFIX: 'TSRX4002',
 	/** JavaScript syntax the parser rejects that TypeScript accepts (an escaped `import.meta`). */
 	JAVASCRIPT_SYNTAX: 'TSRX4003',
+	/** An `impure`, `suspends`, or `owned` function modifier with no function after it, one repeated or out of order, or one used with what it can't be. */
+	FUNCTION_MODIFIER: 'TSRX4004',
 };
 
 /**
@@ -785,6 +787,28 @@ export const TSRX_ERRORS = {
 		'RESERVED_IDENTIFIER_PREFIX',
 		(name, prefix) =>
 			`Cannot declare a variable named "${name}" as identifiers starting with "${prefix}" are reserved`,
+	),
+	// The `impure`, `suspends`, and `owned` function modifiers, in TypeScript's
+	// wording for its own modifiers where there is one (TS1029, TS1030, TS1243).
+	FUNCTION_MODIFIER_TARGET: tsrx_with_values(
+		'FUNCTION_MODIFIER',
+		(name) => `\`${name}\` must be followed by a function on the same line.`,
+	),
+	FUNCTION_MODIFIER_REPEATED: tsrx_with_values(
+		'FUNCTION_MODIFIER',
+		(name) => `\`${name}\` modifier already seen.`,
+	),
+	FUNCTION_MODIFIER_ORDER: tsrx_with_values(
+		'FUNCTION_MODIFIER',
+		(name, other) => `\`${name}\` modifier must precede \`${other}\` modifier.`,
+	),
+	FUNCTION_MODIFIER_CONFLICT: tsrx_with_values(
+		'FUNCTION_MODIFIER',
+		(name, other) => `\`${name}\` modifier cannot be used with \`${other}\` modifier.`,
+	),
+	FUNCTION_MODIFIER_SETTER: tsrx_with_values(
+		'FUNCTION_MODIFIER',
+		(name) => `\`${name}\` modifier cannot appear on a setter.`,
 	),
 	// acorn-typescript's wording, for `with { type: 'json', type: 'json' }`: an
 	// ECMAScript early error that TypeScript doesn't report.

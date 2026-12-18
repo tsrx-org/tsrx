@@ -22,7 +22,7 @@ const {
 	lineSuffixBoundary,
 	softline,
 } = builders;
-const { replaceEndOfLine } = utils;
+const { findInDoc, replaceEndOfLine, traverseDoc } = utils;
 // Prettier's text and comment helpers. `prettier/standalone` exports the same
 // `util` as `prettier` and loads in the browser too; only its types leave
 // `util` out.
@@ -646,13 +646,7 @@ const presentedAsJsx = new WeakMap();
 function printNode(path, options, print, args) {
 	const doc = printTsrx(path, options, print);
 	if (doc === null) {
-		return withTsrxValuesAsJsx(
-			path,
-			() =>
-				/** @type {Doc} */ (
-					estree.print(path, asTypeScript(options), print, /** @type {any} */ (args))
-				),
-		);
+		return withTsrxValuesAsJsx(path, () => printEstree(path, options, print, args));
 	}
 	if (!isTsrxValue(path) || rangeRoots.has(path.node)) return doc;
 	const printed = printOwnComments(path, options, doc);
@@ -670,6 +664,204 @@ function printNode(path, options, print, args) {
 	// assigned, returned, thrown, or an arrow's body, with its comments inside
 	// them, as Prettier prints a JSX element.
 	return maybeWrapJsxElementInParens(path, printed);
+}
+
+/**
+ * Whether `node` is a method, whose function, its `value`, has its modifiers.
+ * @param {Node | null} node
+ * @returns {boolean}
+ */
+function isMethod(node) {
+	switch (node?.type) {
+		case 'MethodDefinition':
+		case 'TSAbstractMethodDefinition':
+			return true;
+		case 'Property':
+			return node.method || node.kind !== 'init';
+		default:
+			return false;
+	}
+}
+
+/**
+ * Print the node at `path` with Prettier's estree printer, and give a function
+ * the `impure`, `suspends`, and `owned` modifiers it was written with, which
+ * that printer doesn't know. They go where it would print `async`, before it:
+ * after `export`, `declare`, and a member's own modifiers, and before `get`
+ * and `set`.
+ * @param {AstPath<Node>} path
+ * @param {ParserOptions<Node>} options
+ * @param {Print} print
+ * @param {unknown} [args]
+ * @returns {Doc}
+ */
+function printEstree(path, options, print, args) {
+	const { node } = path;
+	/** @param {Print} [printChild] */
+	const printed = (printChild = print) =>
+		/** @type {Doc} */ (
+			estree.print(path, asTypeScript(options), printChild, /** @type {any} */ (args))
+		);
+	/**
+	 * What `print` prints at `selector` for the node, as `printed` prints it.
+	 * @param {string} selector
+	 * @returns {[Doc, { doc: Doc }]}
+	 */
+	const printedWith = (selector) => {
+		const child = { doc: /** @type {Doc} */ ('') };
+		/** @type {Print} */
+		const printChild = (...rest) => {
+			const doc = /** @type {(...rest: unknown[]) => Doc} */ (print)(...rest);
+			if (rest[0] === selector) child.doc = doc;
+			return doc;
+		};
+		return [printed(printChild), child];
+	};
+
+	switch (node.type) {
+		// `[declare] [async] function`
+		case 'FunctionDeclaration':
+		case 'FunctionExpression':
+		case 'TSDeclareFunction': {
+			if (!hasModifiers(node) || (path.key === 'value' && isMethod(path.parent))) return printed();
+			const doc = printed();
+			insertModifiers(doc, node, (parts) => parts.indexOf('function') - 1);
+			return doc;
+		}
+
+		// `[static] [async | get | set] [*] key`, with the method's function last
+		case 'MethodDefinition':
+		case 'TSAbstractMethodDefinition':
+		case 'Property': {
+			if (!isMethod(node) || !hasModifiers(node.value)) return printed();
+			const [doc, value] = printedWith('value');
+			insertModifiers(doc, node.value, (parts) => (parts.includes(value.doc) ? 0 : -1));
+			return doc;
+		}
+
+		// `[get | set] key`
+		case 'TSMethodSignature': {
+			if (!hasModifiers(node)) return printed();
+			const [doc, key] = printedWith('key');
+			insertModifiers(doc, node, (parts) => parts.indexOf(key.doc) - 1);
+			return doc;
+		}
+
+		// `<T>(params) => type`, in a group
+		case 'TSFunctionType': {
+			if (!hasModifiers(node)) return printed();
+			const doc = printed();
+			const contents = findInDoc(
+				doc,
+				(part) =>
+					typeof part === 'object' && !Array.isArray(part) && part.type === 'group'
+						? part.contents
+						: undefined,
+				undefined,
+			);
+			insertModifiers(contents ?? '', node, (parts) => (parts === contents ? 0 : -1));
+			return doc;
+		}
+
+		case 'ArrowFunctionExpression':
+			return printArrowFunction(path, node, printed, args);
+	}
+	return printed();
+}
+
+/**
+ * Print an arrow function and the arrow functions in its body that Prettier
+ * prints with it as a chain (`a => b => c`), with their modifiers. Prettier
+ * prints each one's head itself, starting with `async ` when it is `async`, so
+ * each is printed as `async` and its `async ` replaced.
+ * @param {AstPath<Node>} path
+ * @param {Node} node
+ * @param {() => Doc} printed
+ * @param {unknown} args
+ * @returns {Doc}
+ */
+function printArrowFunction(path, node, printed, args) {
+	const chain = [node];
+	if (!(/** @type {{ expandLastArg?: boolean } | undefined} */ (args)?.expandLastArg)) {
+		while (chain[chain.length - 1].body.type === 'ArrowFunctionExpression') {
+			chain.push(chain[chain.length - 1].body);
+		}
+	}
+	if (!chain.some(hasModifiers)) return printed();
+	const async = chain.map((arrow) => arrow.async);
+	/** @type {Doc} */
+	let doc;
+	try {
+		for (const arrow of chain) arrow.async = true;
+		doc = printed();
+	} finally {
+		chain.forEach((arrow, i) => {
+			arrow.async = async[i];
+		});
+	}
+	/** @type {Doc[][]} */
+	const heads = [];
+	traverseDoc(doc, (part) => {
+		if (heads.length === chain.length) return false;
+		if (Array.isArray(part) && part[0] === 'async ') {
+			heads.push(part);
+			return false;
+		}
+	});
+	if (heads.length !== chain.length) throw modifiersNotPrinted(node);
+	heads.forEach((head, i) => {
+		head[0] = [...modifierDocs(chain[i]), async[i] ? 'async ' : ''];
+	});
+	return doc;
+}
+
+/**
+ * Put the modifiers of `fn` in the first array in `doc` where `find` gives an
+ * index, at it.
+ * @param {Doc} doc
+ * @param {Node} fn
+ * @param {(parts: Doc[]) => number} find
+ */
+function insertModifiers(doc, fn, find) {
+	const found = findInDoc(
+		doc,
+		(part) => {
+			if (!Array.isArray(part)) return undefined;
+			const at = find(part);
+			return at === -1 ? undefined : { parts: part, at };
+		},
+		undefined,
+	);
+	if (!found) throw modifiersNotPrinted(fn);
+	found.parts.splice(found.at, 0, ...modifierDocs(fn));
+}
+
+/**
+ * @param {Node | null | undefined} fn
+ * @returns {boolean}
+ */
+function hasModifiers(fn) {
+	return Boolean(fn?.impure || fn?.suspends || fn?.owned);
+}
+
+/**
+ * @param {Node} fn
+ * @returns {Doc[]}
+ */
+function modifierDocs(fn) {
+	return [fn.impure ? 'impure ' : '', fn.suspends ? 'suspends ' : '', fn.owned ? 'owned ' : ''];
+}
+
+/**
+ * Prettier printed a function in a way this plugin doesn't know, so it can't
+ * tell where its modifiers go, and dropping them would change the program.
+ * @param {Node} fn
+ * @returns {Error}
+ */
+function modifiersNotPrinted(fn) {
+	return new Error(
+		`Couldn't print the function modifiers of the ${fn.type} at ${fn.start}: Prettier printed it in a way the TSRX plugin doesn't know.`,
+	);
 }
 
 /**
