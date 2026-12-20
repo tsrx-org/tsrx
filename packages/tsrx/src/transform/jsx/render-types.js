@@ -6,8 +6,9 @@ import { walk } from 'zimmerframe';
 import { error } from '../../errors.js';
 import { TSRX_ERRORS } from '../../diagnostics.js';
 import { parse_module } from '../../parse/parse-module.js';
-import { extract_identifiers } from '../../utils/ast.js';
+import { extract_identifiers, is_template_directive } from '../../utils/ast.js';
 import * as b from '../../utils/builders.js';
+import { is_reference } from '../../utils/is-reference.js';
 
 /**
  * `renders C` types, in two passes.
@@ -46,7 +47,7 @@ import * as b from '../../utils/builders.js';
  * @property {boolean} mentions whether the source has a `renders` type at all
  * @property {Map<string, RenderComponent>} components module-level components, by name
  * @property {Set<string>} values every name the module binds to a value, in any scope
- * @property {Set<string>} referenced every name the module writes more than once
+ * @property {Set<string>} referenced every name the module uses, beyond declaring it
  * @property {Map<number, { target: AST.TypeNode, tag: string }>} roots for each root element, by
  *   its start, the `C` it must render, and its tag
  */
@@ -228,18 +229,17 @@ function render_targets(type) {
 }
 
 /**
- * Whether a function renders: an `@{ … }` body, or JSX that it returns.
+ * Whether a function's own code has JSX, a directive, or an `@{ … }`. It can
+ * return one directly or through a variable, so where it is doesn't matter.
  * @param {any} fn
  * @returns {boolean}
  */
 function has_jsx_output(fn) {
-	if (fn.body?.type === 'JSXCodeBlock') return true;
-	if (fn.expression) return is_jsx_value(fn.body);
 	let found = false;
 	walk(/** @type {AST.Node} */ (fn.body), null, {
 		_(node, { next }) {
-			if (found) return;
 			if (
+				found ||
 				node.type === 'FunctionDeclaration' ||
 				node.type === 'FunctionExpression' ||
 				node.type === 'ArrowFunctionExpression' ||
@@ -247,28 +247,15 @@ function has_jsx_output(fn) {
 			) {
 				return;
 			}
-			if (node.type === 'ReturnStatement') {
-				found = is_jsx_value(node.argument);
-				return;
-			}
-			next();
+			found =
+				node.type === 'JSXElement' ||
+				node.type === 'JSXFragment' ||
+				node.type === 'JSXCodeBlock' ||
+				is_template_directive(node);
+			if (!found) next();
 		},
 	});
 	return found;
-}
-
-/**
- * @param {any} node
- * @returns {boolean}
- */
-function is_jsx_value(node) {
-	node = unwrap_expression(node);
-	if (node?.type === 'JSXElement' || node?.type === 'JSXFragment') return true;
-	if (node?.type === 'ConditionalExpression') {
-		return is_jsx_value(node.consequent) || is_jsx_value(node.alternate);
-	}
-	if (node?.type === 'LogicalExpression') return is_jsx_value(node.right);
-	return false;
 }
 
 /**
@@ -306,7 +293,7 @@ function declared_functions(statement) {
  * `values` is every name a declaration, parameter or import binds to a value, in
  * any scope. The type-only output repeats a component's tag as an expression,
  * which would report an undefined or type-only tag a second time, so it repeats
- * only these. `referenced` is every name written more than once: a brand
+ * only these. `referenced` is every name used beyond its declaration: a brand
  * assigned to a constant nothing refers to would hide that it is unused.
  * @param {AST.Program} program
  * @returns {{ values: Set<string>, referenced: Set<string> }}
@@ -314,23 +301,25 @@ function declared_functions(statement) {
 function collect_names(program) {
 	/** @type {Set<string>} */
 	const names = new Set();
-	/** @type {Set<string>} */
-	const seen = new Set();
+	/** @type {Set<AST.Node>} */
+	const bindings = new Set();
 	/** @type {Set<string>} */
 	const referenced = new Set();
 	/** @param {any} pattern */
 	const add = (pattern) => {
 		if (!pattern) return;
-		for (const id of extract_identifiers(pattern)) names.add(id.name);
+		for (const id of extract_identifiers(pattern)) {
+			names.add(id.name);
+			bindings.add(id);
+		}
 	};
 	walk(/** @type {AST.Node} */ (program), null, {
 		/** @param {any} node */
-		_(node, { next }) {
+		_(node, { next, path }) {
 			switch (node.type) {
 				case 'Identifier':
 				case 'JSXIdentifier':
-					if (seen.has(node.name)) referenced.add(node.name);
-					else seen.add(node.name);
+					if (!bindings.has(node) && is_name_use(node, path.at(-1))) referenced.add(node.name);
 					break;
 				case 'ImportDeclaration':
 					if (node.importKind === 'type') break;
@@ -363,6 +352,34 @@ function collect_names(program) {
 		},
 	});
 	return { values: names, referenced };
+}
+
+/**
+ * Whether an identifier that declares no binding uses one, as a value, a type,
+ * or a tag, rather than naming a property, an attribute, or a label.
+ * @param {any} node
+ * @param {any} parent
+ * @returns {boolean}
+ */
+function is_name_use(node, parent) {
+	switch (parent?.type) {
+		case 'JSXAttribute':
+		case 'JSXNamespacedName':
+		case 'TSInterfaceDeclaration':
+		case 'TSTypeAliasDeclaration':
+			return false;
+		case 'JSXMemberExpression':
+			return node === parent.object;
+		case 'TSQualifiedName':
+			return node === parent.left;
+		case 'TSEnumMember':
+			return node === parent.initializer;
+		case 'TSPropertySignature':
+		case 'TSMethodSignature':
+			return parent.computed;
+		default:
+			return node.type === 'JSXIdentifier' || is_reference(node, parent);
+	}
 }
 
 /**
@@ -598,7 +615,7 @@ function completes(node) {
 		case 'DoWhileStatement':
 			return node.test.value !== true || has_break(node.body);
 		case 'ForStatement':
-			return node.test !== null || has_break(node.body);
+			return (node.test !== null && node.test.value !== true) || has_break(node.body);
 		case 'LabeledStatement':
 			return completes(node.body) || has_break(node.body, node.label.name);
 		default:
@@ -904,6 +921,7 @@ function reaches_prop(path) {
 			case 'ParenthesizedExpression':
 			case 'TSAsExpression':
 			case 'TSSatisfiesExpression':
+			case 'TSNonNullExpression':
 				continue;
 			case 'JSXExpressionContainer': {
 				const parent = /** @type {any} */ (path[i - 1]);

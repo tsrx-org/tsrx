@@ -659,21 +659,23 @@ describe('TSRX TextMate grammar: function modifiers', () => {
 				'  <main>{header}</main>',
 				'}',
 				'type Slot = renders (A | B);',
+				'type Union = renders(A | B);',
 				'type R = renders | null;',
 				'type S = renders[];',
 				'type T = renders extends X ? 1 : 2;',
 				'const renders = 1;',
+				'interface M { renders(a: A): void }',
 			].join('\n'),
 		);
 
-		for (const occurrence of [0, 1, 2]) {
+		for (const occurrence of [0, 1, 2, 3]) {
 			expect(find(tokens, 'renders', occurrence).scopes).toContain(RENDERS);
 		}
-		for (const occurrence of [3, 4, 5, 6]) {
+		for (const occurrence of [4, 5, 6, 7, 8]) {
 			expect(find(tokens, 'renders', occurrence).scopes).not.toContain(RENDERS);
 		}
 		expect(find(tokens, 'Header').scopes).toContain('entity.name.type.js');
-		expect(find(tokens, 'renders', 3).scopes).toContain('entity.name.type.js');
+		expect(find(tokens, 'renders', 4).scopes).toContain('entity.name.type.js');
 	});
 
 	it('starts a declaration on the line after an expression with no semicolon', () => {

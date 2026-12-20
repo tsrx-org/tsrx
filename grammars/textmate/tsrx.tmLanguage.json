@@ -5345,7 +5345,7 @@
         },
         {
           "name": "keyword.operator.expression.renders.js",
-          "match": "(?<![_$[:alnum:]])(?:(?<=\\.\\.\\.)|(?<!\\.))renders(?=[ \\t]+(?:\\(|(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]]))"
+          "match": "(?<![_$[:alnum:]])(?:(?<=\\.\\.\\.)|(?<!\\.))renders(?=[ \\t]*\\(|[ \\t]+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])"
         },
         {
           "name": "keyword.operator.ternary.js",

@@ -163,6 +163,7 @@ export function Uses({ open }: { open: boolean }) @{
 		<Page header={<AH name="Ada" />} />
 		<Page header={<W />} />
 		<Page header={open ? <H title="a" /> : <W />} />
+		<Page header={(<H title="a" />)!} />
 		<Page header={kept} />
 	</>
 }
@@ -171,6 +172,34 @@ export function Uses({ open }: { open: boolean }) @{
 				expect(errors).toEqual([]);
 			},
 		);
+
+		it('accepts a component however it returns its JSX', { timeout: 30_000 }, () => {
+			const errors = check({
+				use: `function Directive({ open }: { open: boolean }) {
+	return @if (open) { <h1 /> } @else { <h2 /> };
+}
+function Block() {
+	return @{ <h1 /> };
+}
+function Variable() {
+	const title = <h1 />;
+	return title;
+}
+function Page({ title }: { title: renders (Directive | Block | Variable) }) @{
+	<main>{title}</main>
+}
+
+export function Uses() @{
+	<>
+		<Page title={<Directive open />} />
+		<Page title={<Block />} />
+		<Page title={<Variable />} />
+	</>
+}
+`,
+			});
+			expect(errors).toEqual([]);
+		});
 
 		it('rejects anything else in the prop', { timeout: 30_000 }, () => {
 			const errors = check({
@@ -259,6 +288,7 @@ export function App({ open }: { open: boolean }): renders Header @{
 			['a switch', 'switch (open) { case true: return <Header />; default: return <Header />; }'],
 			['a try', 'try { return <Header />; } catch { return <Header />; }'],
 			['an endless loop', 'while (true) { if (open) return <Header />; }'],
+			['an endless `for`', 'for (; true;) { if (open) return <Header />; }'],
 			['a directive', 'return @if (open) { <Header /> } @else { <Header /> };'],
 			['a statement container', 'return @{ <Header /> };'],
 		])('accepts a function body that always renders one, with %s', (_name, body) => {
@@ -341,10 +371,25 @@ export function Uses() @{
 			{ timeout: 30_000 },
 			() => {
 				const errors = check(
-					{ use: `function Unused() @{\n\t<p />\n}\nconst Arrow = () => <p />;\nexport {};\n` },
+					{
+						use: `function Unused() @{
+	<p />
+}
+const Arrow = () => <p />;
+
+// A property, an attribute and a label with a component's name aren't uses of it.
+const Named = () => <p />;
+type Names = { Named: string };
+const Host = ({ Named: name }: Names) => <p>{name}</p>;
+export function Uses(names: Names) {
+	Named: for (;;) break Named;
+	return <Host Named={names.Named} />;
+}
+`,
+					},
 					{ noUnusedLocals: true },
 				);
-				expect(errors).toEqual(['use: TS6133 Unused', 'use: TS6133 Arrow']);
+				expect(errors).toEqual(['use: TS6133 Unused', 'use: TS6133 Arrow', 'use: TS6133 Named']);
 			},
 		);
 
