@@ -6,6 +6,7 @@ import {
 	consumer_fixture_files,
 	create_native_workspace,
 	parse_tsc_output,
+	repo_root,
 	run_native_tsc,
 } from './fixture-utils.js';
 import { spawnSync } from 'node:child_process';
@@ -53,6 +54,36 @@ const emit_options = {
 	declarationMap: true,
 	emitDeclarationOnly: true,
 	outDir: 'dist',
+};
+
+/**
+ * The JSX types each target checks `renders` against, and the packages its
+ * workspace needs. A tuple borrows a package this one doesn't install from the
+ * bundler plugin that does.
+ * @type {Record<string, { jsxImportSource: string, dependencies: Array<string | [string, string]> }>}
+ */
+const render_types_targets = {
+	react: { jsxImportSource: 'react', dependencies: ['@tsrx/react', 'react', '@types/react'] },
+	preact: { jsxImportSource: 'preact', dependencies: ['@tsrx/preact', 'preact'] },
+	solid: {
+		jsxImportSource: '@solidjs/web',
+		dependencies: ['@tsrx/solid', 'solid-js', '@solidjs/web'],
+	},
+	vue: {
+		jsxImportSource: 'vue-jsx-vapor',
+		dependencies: [
+			'@tsrx/vue',
+			'vue',
+			['vue-jsx-vapor', path.join(repo_root, 'packages', 'vite-plugin-vue')],
+		],
+	},
+	hono: {
+		jsxImportSource: 'hono/jsx',
+		dependencies: [
+			['@tsrx/hono', path.join(repo_root, 'packages', 'bun-plugin-hono')],
+			['hono', path.join(repo_root, 'packages', 'bun-plugin-hono')],
+		],
+	},
 };
 
 describe('native tsc declaration emit', () => {
@@ -232,30 +263,32 @@ export const badList = List<number>({ items: ['a'], render: (n) => String(n) });
 		expect(b).toBe('export declare function value(): "native" | "web";\n');
 	});
 
-	it("checks renders types the same against a library's source and its emitted declarations", () => {
-		const compiler_options = {
-			module: 'ESNext',
-			moduleResolution: 'Bundler',
-			jsx: 'react-jsx',
-			jsxImportSource: 'react',
-			allowImportingTsExtensions: true,
-			allowArbitraryExtensions: true,
-			target: 'ES2022',
-			strict: true,
-			skipLibCheck: true,
-			types: [],
-			noEmit: true,
-		};
-		/** @param {Record<string, unknown>} options @param {string[]} include */
-		const tsconfig = (options, include) =>
-			JSON.stringify({
-				tsrx: { compiler: '@tsrx/react' },
-				contentMappers: [{ package: '@tsrx/content-mapper', extensions: ['.tsrx'] }],
-				compilerOptions: { ...compiler_options, ...options },
-				include,
-			});
-		const dir = workspace({
-			'ui.tsrx': `export function Header({ title }: { title: string }) @{
+	it.each(Object.entries(render_types_targets))(
+		"checks %s renders types the same against a library's source and its emitted declarations",
+		(target, { jsxImportSource, dependencies }) => {
+			const compiler_options = {
+				module: 'ESNext',
+				moduleResolution: 'Bundler',
+				jsx: 'preserve',
+				jsxImportSource,
+				allowImportingTsExtensions: true,
+				allowArbitraryExtensions: true,
+				target: 'ES2022',
+				strict: true,
+				skipLibCheck: true,
+				types: [],
+				noEmit: true,
+			};
+			/** @param {Record<string, unknown>} options @param {string[]} include */
+			const tsconfig = (options, include) =>
+				JSON.stringify({
+					tsrx: { compiler: `@tsrx/${target}` },
+					contentMappers: [{ package: '@tsrx/content-mapper', extensions: ['.tsrx'] }],
+					compilerOptions: { ...compiler_options, ...options },
+					include,
+				});
+			const library = {
+				'ui.tsrx': `export function Header({ title }: { title: string }) @{
 	<h1>{title as string}</h1>
 }
 
@@ -267,8 +300,8 @@ export function Page({ header }: { header: renders Header }) @{
 	<main>{header}</main>
 }
 `,
-			// Two wrappers: `Wrap` renders `Inner`, which renders `AccountHeader`.
-			'account.tsrx': `import { Header } from './ui.tsrx';
+				// Two wrappers: `Wrap` renders `Inner`, which renders `AccountHeader`.
+				'account.tsrx': `import { Header } from './ui.tsrx';
 
 export function AccountHeader({ name }: { name: string }): renders Header @{
 	<Header title={name} />
@@ -282,20 +315,22 @@ export function Wrap(): renders Header @{
 	<Inner />
 }
 `,
-			// The consumer reaches every component through a renamed barrel.
-			'main.ts':
-				"export { Header as H, Other, Page } from './ui.tsrx';\nexport { AccountHeader as AH, Wrap as W } from './account.tsrx';\n",
-			'tsconfig.json': tsconfig({ ...emit_options, declarationMap: false }, ['main.ts']),
-		});
-		const build = run_native_tsc(dir, ['-p', 'tsconfig.json', '--pretty', 'false']);
-		expect(build.output).toBe('');
-		expect(build.status).toBe(0);
-		const account = fs.readFileSync(path.join(dir, 'dist', 'account.d.tsrx.ts'), 'utf8');
-		expect(account).toContain('const __tsrx_renders: __TsrxComponent<typeof Header>;');
-		expect(account).not.toContain('Inner');
+				// The consumer reaches every component through a renamed barrel.
+				'main.ts':
+					"export { Header as H, Other, Page } from './ui.tsrx';\nexport { AccountHeader as AH, Wrap as W } from './account.tsrx';\n",
+				'tsconfig.json': tsconfig({ ...emit_options, declarationMap: false }, ['main.ts']),
+			};
+			const dir = workspace(library, { dependencies });
+			const build = run_native_tsc(dir, ['-p', 'tsconfig.json', '--pretty', 'false']);
+			expect(build.output).toBe('');
+			expect(build.status).toBe(0);
+			const account = fs.readFileSync(path.join(dir, 'dist', 'account.d.tsrx.ts'), 'utf8');
+			// A `const` in each component's namespace, or a property on Vue's interface.
+			expect(account).toContain('__tsrx_renders: __TsrxComponent<typeof Header>;');
+			expect(account).not.toContain('Inner');
 
-		/** @param {string} from */
-		const use = (from) => `import { H, Other, Page, AH, W } from '${from}';
+			/** @param {string} from */
+			const use = (from) => `import { H, Other, Page, AH, W } from '${from}';
 
 export function Direct() @{
 	<Page header={<H title="x" />} />
@@ -325,31 +360,32 @@ export function Root(): renders H @{
 	<Other title="x" />
 }
 `;
-		/** @type {Array<Array<Array<string | number>>>} */
-		const reports = [];
-		for (const [name, from] of [
-			['source', '../main.ts'],
-			['declarations', '../dist/main.js'],
-		]) {
-			const consumer = path.join(dir, name);
-			fs.mkdirSync(consumer);
-			fs.writeFileSync(path.join(consumer, 'use.tsrx'), use(from));
-			fs.writeFileSync(path.join(consumer, 'index.ts'), "export * from './use.tsrx';\n");
-			fs.writeFileSync(path.join(consumer, 'tsconfig.json'), tsconfig({}, ['index.ts']));
-			const result = run_native_tsc(consumer, ['-p', 'tsconfig.json', '--pretty', 'false']);
-			const diagnostics = parse_tsc_output(result.output);
-			reports.push(diagnostics.map((d) => [d.file, d.line, d.column, d.code]));
-			expect(result.status).toBe(2);
-		}
-		expect(reports[1]).toEqual(reports[0]);
-		// The two props, then the two roots, each on its tag.
-		expect(reports[0].map(([file, line, column]) => [file, line, column])).toEqual([
-			['use.tsrx', 16, 8],
-			['use.tsrx', 20, 8],
-			['use.tsrx', 24, 3],
-			['use.tsrx', 28, 3],
-		]);
-	});
+			/** @type {Array<Array<Array<string | number>>>} */
+			const reports = [];
+			for (const [name, from] of [
+				['source', '../main.ts'],
+				['declarations', '../dist/main.js'],
+			]) {
+				const consumer = path.join(dir, name);
+				fs.mkdirSync(consumer);
+				fs.writeFileSync(path.join(consumer, 'use.tsrx'), use(from));
+				fs.writeFileSync(path.join(consumer, 'index.ts'), "export * from './use.tsrx';\n");
+				fs.writeFileSync(path.join(consumer, 'tsconfig.json'), tsconfig({}, ['index.ts']));
+				const result = run_native_tsc(consumer, ['-p', 'tsconfig.json', '--pretty', 'false']);
+				const diagnostics = parse_tsc_output(result.output);
+				reports.push(diagnostics.map((d) => [d.file, d.line, d.column, d.code]));
+				expect(result.status).toBe(2);
+			}
+			expect(reports[1]).toEqual(reports[0]);
+			// The two props, then the two roots, each on its tag.
+			expect(reports[0].map(([file, line, column]) => [file, line, column])).toEqual([
+				['use.tsrx', 16, 8],
+				['use.tsrx', 20, 8],
+				['use.tsrx', 24, 3],
+				['use.tsrx', 28, 3],
+			]);
+		},
+	);
 });
 
 describe('native tsc incremental builds', () => {
