@@ -83,6 +83,7 @@
     "./test-harness/dep-scan": "./tests/shared/dep-scan.js",
     "./test-harness/worker": "./tests/shared/worker.js",
     "./test-harness/platform": "./tests/shared/platform.js",
+    "./test-harness/render-types": "./tests/shared/render-types.js",
     "./test-harness/script-body-server": "./tests/shared/script-body-server.js",
     "./test-harness/runtime/*": "./tests/shared/runtime/*.js",
     "./test-harness/runtime/*.js": "./tests/shared/runtime/*.js",

@@ -1643,7 +1643,12 @@ declare module 'estree' {
 	interface TSTypeLiteral extends Omit<AcornTSNode<TSESTree.TSTypeLiteral>, 'members'> {
 		members: TypeElement[];
 	}
-	interface TSTypeOperator extends Omit<AcornTSNode<TSESTree.TSTypeOperator>, 'typeAnnotation'> {
+	interface TSTypeOperator extends Omit<
+		AcornTSNode<TSESTree.TSTypeOperator>,
+		'operator' | 'typeAnnotation'
+	> {
+		/** TypeScript's operators, and TSRX's render type, `renders C`. */
+		operator: TSESTree.TSTypeOperator['operator'] | 'renders';
 		typeAnnotation: TypeNode | undefined;
 	}
 	interface TSTypeParameter extends Omit<
@@ -2526,6 +2531,8 @@ export interface BaseCompileOptions {
 	loose?: boolean;
 	/** Enables strict template canonicality checks (`tsrx.strict`). */
 	strict?: boolean;
+	/** The project's `compilerOptions.isolatedDeclarations`, for editor and type-checking output. */
+	isolatedDeclarations?: boolean;
 	/** Selects the compile-time platform branch. No platform is implied when omitted. */
 	platform?: Platform;
 	/**

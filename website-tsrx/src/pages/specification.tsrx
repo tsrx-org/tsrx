@@ -116,6 +116,29 @@ const FUNCTION_MODIFIER_EXAMPLE = [
 	'const useUser = suspends owned (id: string) => use(fetchUser(id));',
 ].join('\n');
 
+const RENDER_TYPE_GRAMMAR = [
+	'TypeOperator :                  (TypeScript)',
+	'  renders [no LineTerminator here] TypeOperator',
+].join('\n');
+
+const RENDER_TYPE_EXAMPLE = [
+	'export function Header({ title }: { title: string }) @{',
+	'  <h1>{title}</h1>',
+	'}',
+	'',
+	'export function Page({ header }: { header: renders Header }) @{',
+	'  <main>{header}</main>',
+	'}',
+	'',
+	'export function AccountHeader({ name }: { name: string }): renders Header @{',
+	'  <Header title={name} />',
+	'}',
+	'',
+	'export function AccountPage() @{',
+	'  <Page header={<AccountHeader name="Ada" />} />',
+	'}',
+].join('\n');
+
 const EXPRESSION_VALUE_GRAMMAR = [
 	'PrimaryExpression :',
 	'  JSXElement',
@@ -450,6 +473,12 @@ const FUNCTION_AST_SHAPE = [
 	'  owned: boolean;    // TSFunctionType, TSMethodSignature',
 	'}',
 	'',
+	'interface TSTypeOperator {',
+	"  type: 'TSTypeOperator';",
+	"  operator: 'keyof' | 'unique' | 'readonly' | 'renders';",
+	'  typeAnnotation: TypeNode;',
+	'}',
+	'',
 	'interface ReturnStatement {',
 	"  type: 'ReturnStatement';",
 	'  argument: Expression | null;',
@@ -779,6 +808,16 @@ const TSRX_ERROR_CODES = [
 	'          owned async function useA() {}',
 	'TSRX4004  `owned` modifier cannot appear on a setter.',
 	'          class C { owned set value(v) {} }',
+	'TSRX4005  `renders` must be followed by a component name, such as `renders Header`, or a union of them.',
+	'          type T = renders string;',
+	'TSRX4005  A `renders` return type must be the whole return type.',
+	'          function F(): renders Header | null {}',
+	'TSRX4005  A function declared `renders Header` must render one component element here, not a host element, a fragment, a list, or text.',
+	'          function F(): renders Header @{ <h1 /> }',
+	'TSRX4005  This path renders nothing, but the function is declared `renders Header`.',
+	'          function F(): renders Header @{ @if (open) { <Header /> } }',
+	'TSRX4005  `F` is declared to render itself, through a cycle of `renders` types.',
+	'          function F(): renders F @{ <F /> }',
 ].join('\n');
 
 const TYPESCRIPT_ERROR_CODES = [
@@ -1161,9 +1200,10 @@ export function SpecificationPage() @{
 								TSRX introduces module declarations that can be imported by identifier source, and
 								the contextual function modifiers <code class="inline-code">impure</code>,{' '}
 								<code class="inline-code">suspends</code>, and{' '}
-								<code class="inline-code">owned</code> (see 4.2.1). It adds no other lexical forms;
-								every other TSRX construct is built from tokens that the TypeScript-compatible
-								baseline grammar already defines.
+								<code class="inline-code">owned</code> (see 4.2.1), and the contextual type operator{' '}
+								<code class="inline-code">renders</code> (see 4.2.2). It adds no other lexical
+								forms; every other TSRX construct is built from tokens that the
+								TypeScript-compatible baseline grammar already defines.
 							</p>
 						</section>
 
@@ -1268,6 +1308,54 @@ export function SpecificationPage() @{
 									method's flags are on its function. What a host does with them, whether it checks
 									unmarked functions as pure, which calls suspend, and what counts as an owner, is
 									host-defined.
+								</li>
+							</ul>
+							<h3 class="appendix-heading">4.2.2 Render types</h3>
+							<p class="section-body">
+								<code class="inline-code">renders C</code> is the type of an element of the
+								component <code class="inline-code">C</code>, or of a component whose return type is{' '}
+								<code class="inline-code">renders C</code>. As a prop's type it says what the prop
+								must hold. As a return type it says what the function renders.
+							</p>
+							<pre class="code-block plain">
+								<code>{RENDER_TYPE_GRAMMAR}</code>
+							</pre>
+							<pre class="code-block">
+								<code>{RENDER_TYPE_EXAMPLE}</code>
+							</pre>
+							<ul class="spec-list">
+								<li>
+									<code class="inline-code">renders</code> is a contextual word, and an operator
+									only where a type starts and another type follows it on the same line. A type
+									named <code class="inline-code">renders</code> keeps its meaning, and in a{' '}
+									<code class="inline-code">.ts</code> file it is always a name.
+								</li>
+								<li>
+									The operand names a component, or is a parenthesized union of them:{' '}
+									<code class="inline-code">renders (Header | Banner)</code>. As a return type,{' '}
+									<code class="inline-code">renders C</code> is the whole type.
+								</li>
+								<li>
+									Every path through a function declared <code class="inline-code">renders C</code>{' '}
+									ends in one element of a component. Each branch of{' '}
+									<code class="inline-code">@if</code> and <code class="inline-code">@switch</code>,
+									and the body, <code class="inline-code">@pending</code>, and{' '}
+									<code class="inline-code">@catch</code> of <code class="inline-code">@try</code>,
+									is a path, so an <code class="inline-code">@if</code> without{' '}
+									<code class="inline-code">@else</code> leaves one empty. A host element, a
+									fragment, a list, text, or an empty path is TSRX4005, as is a cycle of{' '}
+									<code class="inline-code">renders</code> return types. Whether the component is{' '}
+									<code class="inline-code">C</code>, or is declared to render it, is checked by
+									TypeScript.
+								</li>
+								<li>
+									TypeScript tells components apart by a property each one gets in type-checking
+									output and in emitted declarations. Nothing is added at runtime, and compiled
+									output has no <code class="inline-code">renders</code> types. A component held in
+									a constant with a type annotation has no such property, so it can't follow{' '}
+									<code class="inline-code">renders</code>. Where a project sets{' '}
+									<code class="inline-code">isolatedDeclarations</code>, neither can one held in any
+									constant, or a default export.
 								</li>
 							</ul>
 						</section>

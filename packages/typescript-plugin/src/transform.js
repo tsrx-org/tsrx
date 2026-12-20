@@ -15,6 +15,7 @@
  * @typedef {object} TsrxTransformOptions
  * @property {'web' | 'ios' | 'android'} [platform] Platform selected for `import.meta.env.platform` flags.
  * @property {boolean} [strict] Enable strict template canonicality checks (`tsrx.strict`).
+ * @property {boolean} [isolatedDeclarations] The project's `compilerOptions.isolatedDeclarations`.
  */
 
 /**
@@ -66,6 +67,7 @@ export function transform_tsrx(compiler, file_name, content, options = {}) {
 			loose: true,
 			platform: options.platform,
 			...(options.strict !== undefined ? { strict: options.strict } : {}),
+			...(options.isolatedDeclarations ? { isolatedDeclarations: true } : {}),
 		});
 	} catch (e) {
 		const error = /** @type {CompileError} */ (e);

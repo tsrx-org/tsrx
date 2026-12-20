@@ -648,6 +648,34 @@ describe('TSRX TextMate grammar: function modifiers', () => {
 		expect(find(tokens, 'useCart').scopes).toContain('entity.name.function.js');
 	});
 
+	it('highlights renders where a type follows it, and keeps it a name elsewhere', () => {
+		const RENDERS = 'keyword.operator.expression.renders.js';
+		const tokens = tokenize(
+			[
+				'export function AccountHeader({ name }: { name: string }): renders Header @{',
+				'  <Header title={name} />',
+				'}',
+				'function Page({ header }: { header: renders ui.Header }) @{',
+				'  <main>{header}</main>',
+				'}',
+				'type Slot = renders (A | B);',
+				'type R = renders | null;',
+				'type S = renders[];',
+				'type T = renders extends X ? 1 : 2;',
+				'const renders = 1;',
+			].join('\n'),
+		);
+
+		for (const occurrence of [0, 1, 2]) {
+			expect(find(tokens, 'renders', occurrence).scopes).toContain(RENDERS);
+		}
+		for (const occurrence of [3, 4, 5, 6]) {
+			expect(find(tokens, 'renders', occurrence).scopes).not.toContain(RENDERS);
+		}
+		expect(find(tokens, 'Header').scopes).toContain('entity.name.type.js');
+		expect(find(tokens, 'renders', 3).scopes).toContain('entity.name.type.js');
+	});
+
 	it('starts a declaration on the line after an expression with no semicolon', () => {
 		const tokens = tokenize(['const a = 1', 'impure function f() {}'].join('\n'));
 

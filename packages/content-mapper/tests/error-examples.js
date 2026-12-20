@@ -942,6 +942,50 @@ impure track('a');
 }`,
 	},
 	{
+		error: TSRX_ERRORS.RENDER_TYPE_TARGET,
+		source: `export function Card({ header }: { header: renders string }) @{
+	<div>{header}</div>
+}`,
+	},
+	{
+		error: TSRX_ERRORS.RENDER_TYPE_RETURN,
+		source: `function Header() @{
+	<h1 />
+}
+export function Card(): renders Header | null {
+	return <Header />;
+}`,
+	},
+	{
+		error: TSRX_ERRORS.RENDER_TYPE_ROOT,
+		source: `function Header() @{
+	<h1 />
+}
+export function Card(): renders Header @{
+	<div><Header /></div>
+}`,
+	},
+	{
+		error: TSRX_ERRORS.RENDER_TYPE_EMPTY,
+		source: `function Header() @{
+	<h1 />
+}
+export function Card({ open }: { open: boolean }): renders Header @{
+	@if (open) {
+		<Header />
+	}
+}`,
+	},
+	{
+		error: TSRX_ERRORS.RENDER_TYPE_CYCLE,
+		source: `export function Card(): renders Panel @{
+	<Panel />
+}
+export function Panel(): renders Card @{
+	<Card />
+}`,
+	},
+	{
 		error: TSRX_ERRORS.DUPLICATED_ATTRIBUTE_KEY,
 		source: `import data from './data.json' with { type: 'json', type: 'json' };
 export { data };

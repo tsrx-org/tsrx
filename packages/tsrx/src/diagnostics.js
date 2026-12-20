@@ -172,6 +172,8 @@ export const DIAGNOSTIC_CODES = {
 	JAVASCRIPT_SYNTAX: 'TSRX4003',
 	/** An `impure`, `suspends`, or `owned` function modifier with no function after it, one repeated or out of order, or one used with what it can't be. */
 	FUNCTION_MODIFIER: 'TSRX4004',
+	/** A `renders` type that names no component, is part of a larger return type, or that a function's output doesn't meet. */
+	RENDER_TYPE: 'TSRX4005',
 };
 
 /**
@@ -809,6 +811,26 @@ export const TSRX_ERRORS = {
 	FUNCTION_MODIFIER_SETTER: tsrx_with_values(
 		'FUNCTION_MODIFIER',
 		(name) => `\`${name}\` modifier cannot appear on a setter.`,
+	),
+	// `renders C` types. TypeScript checks that an element meets one; these are
+	// the rules it can't see, about what a function declared `renders C` renders.
+	RENDER_TYPE_TARGET: tsrx(
+		'RENDER_TYPE',
+		'`renders` must be followed by a component name, such as `renders Header`, or a union of them.',
+	),
+	RENDER_TYPE_RETURN: tsrx('RENDER_TYPE', 'A `renders` return type must be the whole return type.'),
+	RENDER_TYPE_ROOT: tsrx_with_values(
+		'RENDER_TYPE',
+		(target) =>
+			`A function declared \`renders ${target}\` must render one component element here, not a host element, a fragment, a list, or text.`,
+	),
+	RENDER_TYPE_EMPTY: tsrx_with_values(
+		'RENDER_TYPE',
+		(target) => `This path renders nothing, but the function is declared \`renders ${target}\`.`,
+	),
+	RENDER_TYPE_CYCLE: tsrx_with_values(
+		'RENDER_TYPE',
+		(name) => `\`${name}\` is declared to render itself, through a cycle of \`renders\` types.`,
 	),
 	// acorn-typescript's wording, for `with { type: 'json', type: 'json' }`: an
 	// ECMAScript early error that TypeScript doesn't report.

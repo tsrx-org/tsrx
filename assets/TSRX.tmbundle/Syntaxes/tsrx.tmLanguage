@@ -10982,6 +10982,12 @@
 				</dict>
 				<dict>
 					<key>match</key>
+					<string>(?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))renders(?=[ \t]+(?:\(|(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]]))</string>
+					<key>name</key>
+					<string>keyword.operator.expression.renders.js</string>
+				</dict>
+				<dict>
+					<key>match</key>
 					<string>(\?|\:)</string>
 					<key>name</key>
 					<string>keyword.operator.ternary.js</string>

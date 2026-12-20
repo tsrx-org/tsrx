@@ -580,6 +580,33 @@ export function resolve_consumer_strict_for_file(normalized_file_name, options =
 	return declaration.state === 'declared' ? declaration.value : undefined;
 }
 
+/**
+ * Read `compilerOptions.isolatedDeclarations` from the active TypeScript
+ * project. A tsconfig that can't be read counts as `false`: TypeScript
+ * reports it.
+ *
+ * @param {string} normalized_file_name
+ * @param {CompilerResolutionOptions} [options]
+ * @returns {boolean}
+ */
+export function resolve_consumer_isolated_declarations_for_file(
+	normalized_file_name,
+	options = {},
+) {
+	const config_host = options.configHost ?? NODE_CONFIG_HOST;
+	const host_cache = get_config_host_cache(config_host);
+	const root_config_path =
+		options.configFileName ??
+		get_nearest_root_tsconfig(path.dirname(normalized_file_name), config_host, host_cache);
+	if (root_config_path === null) return false;
+
+	const { layers } = get_tsconfig_layers(config_host, root_config_path, host_cache);
+	const declaration = resolve_inherited_config_value(layers, (layer) =>
+		get_own_config_value(layer.config, ['compilerOptions', 'isolatedDeclarations']),
+	);
+	return declaration.state === 'found' && declaration.value === true;
+}
+
 /** Drop all filesystem-derived consumer compiler resolution state. */
 export function reset_consumer_compiler_resolution_caches() {
 	config_host_to_resolution_cache = new WeakMap();

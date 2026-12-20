@@ -251,8 +251,8 @@ const { isIdentifierChar: is_identifier_char, isIdentifierStart: is_identifier_s
 // syntax a JSX file would read as a tag (TS7059, TS7060).
 const regex_file_without_jsx = /\.[cm]?ts$/;
 // The files the parser reads as TypeScript or JavaScript, where `impure`,
-// `suspends`, and `owned` are always names: they mark a function with a
-// directive instead.
+// `suspends`, `owned`, and `renders` are always names: they mark a function
+// with a directive instead.
 const regex_file_without_function_modifiers = /\.[cm]?[jt]sx?$/;
 const regex_reserved_jsx_like_file = /\.[cm]ts$/;
 
@@ -2194,6 +2194,24 @@ function function_modifier_at(input, i) {
 }
 
 /**
+ * Whether the `renders` that ends at `end` is a render type's operator: a
+ * type follows it on its line, a name or a `(`. Anything else makes it a type
+ * name, as in `renders[]`, `renders<T>`, `renders | null`, or
+ * `renders extends X ? A : B`.
+ * @param {string} input
+ * @param {number} end
+ */
+function is_renders_operator(input, end) {
+	const next = skip_inline_space_and_comments_from(input, end);
+	if (next === -1) return false;
+	const code = /** @type {number} */ (input.codePointAt(next));
+	if (code === CharCode.openParen) return true;
+	if (next === end || !is_identifier_start(code, true)) return false;
+	const word_end = scan_identifier_from(input, next);
+	return word_end !== -1 && !OPERAND_FOLLOWING_WORDS.has(input.slice(next, word_end));
+}
+
+/**
  * The error for the `modifier` written after `word` (`async`, `get`, or
  * `set`), which come after it: an `owned` function can't be `async` at all.
  * @param {FunctionModifier} modifier
@@ -2498,8 +2516,9 @@ export function TSRXPlugin(config) {
 			// `.mts`, or `.cts` file. Without JSX, a `<` where an expression starts
 			// is a generic arrow function's or a type assertion's.
 			#jsxFile = true;
-			// Whether `impure`, `suspends`, and `owned` can modify a function, as in
-			// a `.tsrx` file (see `readWord`).
+			// Whether `impure`, `suspends`, and `owned` can modify a function, and
+			// `renders` starts a render type, as in a `.tsrx` file (see `readWord`
+			// and `tsParseTypeOperatorOrHigher`).
 			#functionModifiers = true;
 			// The function modifiers that `readWord` has read and no function has
 			// taken, by where what follows them starts (see `#noteFunctionModifier`).
@@ -11714,7 +11733,31 @@ export function TSRXPlugin(config) {
 				) {
 					this.raise(this.start, TS_ERRORS.KEYWORD_ESCAPE);
 				}
+				if (
+					this.type === tt.name &&
+					this.value === 'renders' &&
+					this.#functionModifiers &&
+					!this.containsEsc &&
+					is_renders_operator(this.input, this.end)
+				) {
+					return this.#parseRendersType();
+				}
 				return super.tsParseTypeOperatorOrHigher();
+			}
+
+			/**
+			 * A render type, `renders C` (#1639): a type operator, as `keyof T` is,
+			 * that binds as tightly, so `renders A | B` is `(renders A) | B`. Only
+			 * in a `.tsrx` file, where a type follows it on its line (see
+			 * `is_renders_operator`).
+			 * @returns {AST.TSTypeOperator}
+			 */
+			#parseRendersType() {
+				const node = /** @type {AST.TSTypeOperator} */ (this.startNode());
+				this.next();
+				node.operator = 'renders';
+				node.typeAnnotation = this.tsParseTypeOperatorOrHigher();
+				return this.finishNode(node, /** @type {AST.TSTypeOperator['type']} */ ('TSTypeOperator'));
 			}
 
 			// UPSTREAM(sveltejs/acorn-typescript#147): remove once a release includes the fix

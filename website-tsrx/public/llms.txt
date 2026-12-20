@@ -919,6 +919,39 @@ and `.js` files they are always names. A modifier with no function after it, a
 repeated one, one in the wrong order, or `owned` with `impure` or `async` or on
 a setter is TSRX4004.
 
+### Render types: `renders`
+
+`renders C` is the type of an element of the component `C`, or of a component
+declared to render it. Use it as a prop's type to say what a slot must hold, and
+as a return type to say what a component renders:
+
+```tsrx
+export function Header({ title }: { title: string }) @{
+	<h1>{title}</h1>
+}
+
+export function Page({ header }: { header: renders Header }) @{
+	<main>{header}</main>
+}
+
+export function AccountHeader({ name }: { name: string }): renders Header @{
+	<Header title={name} />
+}
+
+export function AccountPage() @{
+	<Page header={<AccountHeader name="Ada" />} />
+}
+```
+
+TypeScript checks it across modules: passing another component, or a host
+element, as `header` is a type error. `C` is a component's name, or a union in
+parentheses: `renders (Header | Banner)`. Declare those components with
+`function`. Every path through a function declared `renders C` must end in one
+component element, so give an `@if` an `@else`, and a `@switch` a `@default`. A
+host element, a fragment, an `@for`, text, or an empty path there is TSRX4005.
+Like the modifiers, it is only for `.tsrx` modules, and compiled output leaves it
+out.
+
 ## Control Flow
 
 Control-flow constructs are directive-prefixed JSX expressions, not helper

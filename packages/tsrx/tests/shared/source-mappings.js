@@ -4217,7 +4217,7 @@ export function Plain() {
 			const gen_alias_value = result.code.indexOf('value, b');
 			const gen_param_b = result.code.indexOf('b })');
 			const gen_body_value = result.code.lastIndexOf('value');
-			const gen_body_b = result.code.lastIndexOf('b');
+			const gen_body_b = result.code.indexOf('{b}') + 1;
 
 			expect(identity_mapping(src_key_a, gen_key_a, 'a'.length)).toBeDefined();
 			expect(identity_mapping(src_alias_value, gen_alias_value, 'value'.length)).toBeDefined();

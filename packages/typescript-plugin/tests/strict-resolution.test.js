@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	reset_consumer_compiler_resolution_caches,
+	resolve_consumer_isolated_declarations_for_file,
 	resolve_consumer_strict_for_file,
 } from '../src/consumer-compiler.js';
 
@@ -38,6 +39,32 @@ beforeEach(() => {
 afterEach(() => {
 	vi.restoreAllMocks();
 	fs.rmSync(directory, { recursive: true, force: true });
+});
+
+describe('consumer isolatedDeclarations resolution', () => {
+	/** @param {string} config_path */
+	const resolve = (config_path) =>
+		resolve_consumer_isolated_declarations_for_file(
+			path.join(path.dirname(config_path), 'src', 'App.tsrx'),
+			{ ts, configFileName: config_path, configHost: ts.sys },
+		);
+
+	it('reads the nearest declaration in the extends chain', () => {
+		const base = write_config('base.json', { compilerOptions: { isolatedDeclarations: true } });
+		const inherits = write_config('tsconfig.json', { extends: './base.json' });
+		const overrides = write_config('off/tsconfig.json', {
+			extends: '../base.json',
+			compilerOptions: { isolatedDeclarations: false },
+		});
+
+		expect(resolve(base)).toBe(true);
+		expect(resolve(inherits)).toBe(true);
+		expect(resolve(overrides)).toBe(false);
+	});
+
+	it('is false when no config sets it', () => {
+		expect(resolve(write_config('tsconfig.json', { compilerOptions: {} }))).toBe(false);
+	});
 });
 
 describe('consumer TSRX strict resolution', () => {

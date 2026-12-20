@@ -66,6 +66,7 @@ import {
 } from '../jsx-interleave.js';
 import { is_hoist_safe_jsx_node, is_static_literal } from '../jsx-hoist.js';
 import { lower_server_modules_for_types } from './server-module.js';
+import { analyze_render_types, project_render_types } from './render-types.js';
 import { get_hashbang } from '../../comment-utils.js';
 import { get_source_tokens } from '../../parse/source-tokens.js';
 import {
@@ -616,6 +617,7 @@ export function createJsxTransform(platform) {
 			comments: options?.comments,
 			typeOnly: !!options?.typeOnly,
 			strict: !!options?.strict,
+			isolatedDeclarations: !!options?.isolatedDeclarations,
 			uses_server_directive: has_use_server_directive(ast),
 			// Opt-in navigation origins (see stamp_directive_origin). OFF by
 			// default, and the editor pipeline never asks for it: with the flag
@@ -629,6 +631,7 @@ export function createJsxTransform(platform) {
 
 		validate_directive_declarations(ast, transform_context);
 		validate_directive_jumps(ast, transform_context);
+		const render_types = analyze_render_types(ast, transform_context);
 
 		// Opt-in server-module dialect (`module <name> { … }` plus its boundary
 		// `import … from '<specifier>'`): lower to plain checkable TS before any
@@ -906,7 +909,11 @@ export function createJsxTransform(platform) {
 			inject_try_imports(final_program, transform_context, effective_platform, suspense_source);
 		}
 		// Last, because a platform's `injectImports` can still rewrite bodies.
-		const printed_program = end_expression_statements(final_program, transform_context);
+		const printed_program = project_render_types(
+			end_expression_statements(final_program, transform_context),
+			render_types,
+			transform_context,
+		);
 
 		const result = print(
 			printed_program,

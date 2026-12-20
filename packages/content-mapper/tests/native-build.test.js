@@ -80,9 +80,11 @@ describe('native tsc declaration emit', () => {
 
 		const panel = fs.readFileSync(path.join(dir, 'dist', 'Panel.d.tsrx.ts'), 'utf8');
 		expect(panel).toContain('export interface PanelProps');
+		// The component's brand, a property that tells it from other components.
 		expect(panel).toContain(
-			'export default function Panel({ title, count }: PanelProps): import("react/jsx-runtime").JSX.Element;',
+			'declare function Panel({ title, count }: PanelProps): import("react/jsx-runtime").JSX.Element;\nexport default Panel;',
 		);
+		expect(panel).toContain('readonly [__tsrx_brand_Panel]: true;');
 		// The <script> body is a block in the generated TSX: nothing of it leaks into
 		// the declaration output.
 		expect(panel).not.toContain('analyticsEnabled');
@@ -228,6 +230,125 @@ export const badList = List<number>({ items: ['a'], render: (n) => String(n) });
 		// A module with an export gets no generated `export {};` either (#1207).
 		const b = fs.readFileSync(path.join(dir, 'dist', 'b.d.tsrx.ts'), 'utf8');
 		expect(b).toBe('export declare function value(): "native" | "web";\n');
+	});
+
+	it("checks renders types the same against a library's source and its emitted declarations", () => {
+		const compiler_options = {
+			module: 'ESNext',
+			moduleResolution: 'Bundler',
+			jsx: 'react-jsx',
+			jsxImportSource: 'react',
+			allowImportingTsExtensions: true,
+			allowArbitraryExtensions: true,
+			target: 'ES2022',
+			strict: true,
+			skipLibCheck: true,
+			types: [],
+			noEmit: true,
+		};
+		/** @param {Record<string, unknown>} options @param {string[]} include */
+		const tsconfig = (options, include) =>
+			JSON.stringify({
+				tsrx: { compiler: '@tsrx/react' },
+				contentMappers: [{ package: '@tsrx/content-mapper', extensions: ['.tsrx'] }],
+				compilerOptions: { ...compiler_options, ...options },
+				include,
+			});
+		const dir = workspace({
+			'ui.tsrx': `export function Header({ title }: { title: string }) @{
+	<h1>{title as string}</h1>
+}
+
+export function Other({ title }: { title: string }) @{
+	<h1>{title as string}</h1>
+}
+
+export function Page({ header }: { header: renders Header }) @{
+	<main>{header}</main>
+}
+`,
+			// Two wrappers: `Wrap` renders `Inner`, which renders `AccountHeader`.
+			'account.tsrx': `import { Header } from './ui.tsrx';
+
+export function AccountHeader({ name }: { name: string }): renders Header @{
+	<Header title={name} />
+}
+
+function Inner(): renders Header @{
+	<AccountHeader name="inner" />
+}
+
+export function Wrap(): renders Header @{
+	<Inner />
+}
+`,
+			// The consumer reaches every component through a renamed barrel.
+			'main.ts':
+				"export { Header as H, Other, Page } from './ui.tsrx';\nexport { AccountHeader as AH, Wrap as W } from './account.tsrx';\n",
+			'tsconfig.json': tsconfig({ ...emit_options, declarationMap: false }, ['main.ts']),
+		});
+		const build = run_native_tsc(dir, ['-p', 'tsconfig.json', '--pretty', 'false']);
+		expect(build.output).toBe('');
+		expect(build.status).toBe(0);
+		const account = fs.readFileSync(path.join(dir, 'dist', 'account.d.tsrx.ts'), 'utf8');
+		expect(account).toContain('const __tsrx_renders: __TsrxComponent<typeof Header>;');
+		expect(account).not.toContain('Inner');
+
+		/** @param {string} from */
+		const use = (from) => `import { H, Other, Page, AH, W } from '${from}';
+
+export function Direct() @{
+	<Page header={<H title="x" />} />
+}
+
+export function Account() @{
+	<Page header={<AH name="x" />} />
+}
+
+export function Wrapped() @{
+	<Page header={<W />} />
+}
+
+export function Unrelated() @{
+	<Page header={<Other title="x" />} />
+}
+
+export function Host() @{
+	<Page header={<h1>x</h1>} />
+}
+
+export function Reverse(): renders AH @{
+	<H title="x" />
+}
+
+export function Root(): renders H @{
+	<Other title="x" />
+}
+`;
+		/** @type {Array<Array<Array<string | number>>>} */
+		const reports = [];
+		for (const [name, from] of [
+			['source', '../main.ts'],
+			['declarations', '../dist/main.js'],
+		]) {
+			const consumer = path.join(dir, name);
+			fs.mkdirSync(consumer);
+			fs.writeFileSync(path.join(consumer, 'use.tsrx'), use(from));
+			fs.writeFileSync(path.join(consumer, 'index.ts'), "export * from './use.tsrx';\n");
+			fs.writeFileSync(path.join(consumer, 'tsconfig.json'), tsconfig({}, ['index.ts']));
+			const result = run_native_tsc(consumer, ['-p', 'tsconfig.json', '--pretty', 'false']);
+			const diagnostics = parse_tsc_output(result.output);
+			reports.push(diagnostics.map((d) => [d.file, d.line, d.column, d.code]));
+			expect(result.status).toBe(2);
+		}
+		expect(reports[1]).toEqual(reports[0]);
+		// The two props, then the two roots, each on its tag.
+		expect(reports[0].map(([file, line, column]) => [file, line, column])).toEqual([
+			['use.tsrx', 16, 8],
+			['use.tsrx', 20, 8],
+			['use.tsrx', 24, 3],
+			['use.tsrx', 28, 3],
+		]);
 	});
 });
 

@@ -114,6 +114,8 @@ export interface JsxTransformContext {
 	typeOnly: boolean;
 	/** True when strict template canonicality checks (`tsrx.strict`) are enabled. */
 	strict: boolean;
+	/** True when the project sets `isolatedDeclarations`, which limits what `typeOnly` output adds. */
+	isolatedDeclarations: boolean;
 	/** True when the module's directive prologue holds `"use server"`. */
 	uses_server_directive: boolean;
 	/**
@@ -156,6 +158,11 @@ export interface JsxTransformOptions {
 	 * `@switch` exhaustiveness checks in `typeOnly` output.
 	 */
 	strict?: boolean;
+	/**
+	 * The project's `compilerOptions.isolatedDeclarations`. `typeOnly` output
+	 * then adds nothing that option rejects.
+	 */
+	isolatedDeclarations?: boolean;
 	/**
 	 * Collected non-fatal errors. The transform appends to this array when
 	 * `collect` or `loose` is true; callers read it after the transform returns.

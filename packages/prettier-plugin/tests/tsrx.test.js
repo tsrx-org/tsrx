@@ -2743,6 +2743,21 @@ describe('type parameter modifiers', () => {
 	});
 });
 
+describe('renders types', () => {
+	test.each([
+		[
+			'function A():renders Header@{<Header/>}',
+			'function A(): renders Header @{\n  <Header />\n}\n',
+		],
+		['type P={header:renders ui.Header}', 'type P = { header: renders ui.Header };\n'],
+		['type T=renders(A|B)', 'type T = renders (A | B);\n'],
+		['type T=(renders A)[]', 'type T = (renders A)[];\n'],
+		['type T = renders | null', 'type T = renders | null;\n'],
+	])('formats %j', async (input, expected) => {
+		await expectFormat(input, expected);
+	});
+});
+
 describe('function modifiers', () => {
 	// Prettier's printer doesn't know `impure`, `suspends`, or `owned`: the
 	// plugin writes them where it writes `async`, before it.

@@ -296,6 +296,24 @@ describe('create_tsrx_content_mapper', () => {
 		expect(result.text).toContain('export default function Button');
 	});
 
+	it("leaves out what the project's isolatedDeclarations rejects", () => {
+		const mapper = create_tsrx_content_mapper();
+		const content = 'export default function App() @{\n\t<p />\n}\n';
+		const [assigned, isolated] = [{}, { isolatedDeclarations: true }].map((compilerOptions, i) => {
+			const projectHandle = `p${i}`;
+			const { configIdentity } = mapper.openProject({
+				configFileName: path.join(consumer_fixture_dir, 'tsconfig.json'),
+				projectHandle,
+				compilerOptions,
+			});
+			const fileName = path.join(consumer_fixture_dir, 'App.tsrx');
+			return { configIdentity, text: mapper.transform({ fileName, content, projectHandle }).text };
+		});
+		expect(assigned.text).toContain('App.__tsrx_brand = ');
+		expect(isolated.text).not.toContain('__tsrx_brand');
+		expect(isolated.configIdentity).not.toBe(assigned.configIdentity);
+	});
+
 	it('answers a compile failure with an export stub and one diagnostic', () => {
 		const mapper = create_tsrx_content_mapper();
 		mapper.openProject({

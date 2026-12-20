@@ -3498,7 +3498,7 @@ export function Card(${params}: any) @{
 			]) {
 				expect(result.errors).toEqual([]);
 				expect(vue_jsx_vapor_imports(result.code)).toEqual(imports);
-				expect(result.code).toContain('const App = defineVaporComponent(function App(');
+				expect(result.code).toContain('defineVaporComponent(function App(');
 			}
 		});
 
