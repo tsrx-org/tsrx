@@ -1,5 +1,42 @@
 # @tsrx/typescript-plugin
 
+## 0.7.29
+
+### Patch Changes
+
+- [#1629](https://github.com/tsrx-org/tsrx/pull/1629)
+  [`400d1bb`](https://github.com/tsrx-org/tsrx/commit/400d1bbc1dab2684b38c92dc5eb138866a6230d3)
+  Thanks [@trueadm](https://github.com/trueadm)! - Add opt-in `tsrx.strict` mode
+  diagnostics (`TSRX2038`–`TSRX2041`, `TSRX3016`), finite-union `@switch`
+  exhaustiveness checking in strict type-checking output, and structured
+  `suggestions` edits on `CompileError` diagnostics.
+
+- [#1633](https://github.com/tsrx-org/tsrx/pull/1633)
+  [`c6098c8`](https://github.com/tsrx-org/tsrx/commit/c6098c89f05fb85d009416c9b8d7ad44392f7cc5)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - `tsrx-tsc` accepts a
+  `contentMappers` entry for `@tsrx/content-mapper` that leaves out
+  `"extensions"`, on TypeScript 7.1.2 or newer (7.1.1-rc and nightlies from
+  2026-11-12 on also work), which takes the extension from the mapper's
+  `package.json`. On an older TypeScript 7 build it stops with a message to add
+  `"extensions": [".tsrx"]` or update TypeScript, instead of letting `tsc` skip
+  your `.tsrx` files.
+
+- [#1641](https://github.com/tsrx-org/tsrx/pull/1641)
+  [`c10edda`](https://github.com/tsrx-org/tsrx/commit/c10edda6909ee6e6bf52a94861dfeac6ec2d7ba4)
+  Thanks [@trueadm](https://github.com/trueadm)! - TypeScript 7.1 is released, so
+  `tsrx-tsc` and the VS Code extension now tell you to install `typescript@latest`
+  to type-check `.tsrx` files with TypeScript 7, where they suggested
+  `typescript@next` or `typescript@rc`.
+- Updated dependencies
+  [[`c6098c8`](https://github.com/tsrx-org/tsrx/commit/c6098c89f05fb85d009416c9b8d7ad44392f7cc5),
+  [`6b90a22`](https://github.com/tsrx-org/tsrx/commit/6b90a22271246d326be9b2d849e63404b5feedb4),
+  [`400d1bb`](https://github.com/tsrx-org/tsrx/commit/400d1bbc1dab2684b38c92dc5eb138866a6230d3)]:
+  - @tsrx/content-mapper@0.1.7
+  - @tsrx/react@0.5.22
+  - @tsrx/preact@0.4.22
+  - @tsrx/solid@0.4.22
+  - @tsrx/vue@0.7.5
+
 ## 0.7.28
 
 ### Patch Changes

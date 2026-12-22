@@ -1,5 +1,29 @@
 # @tsrx/vue
 
+## 0.7.5
+
+### Patch Changes
+
+- [#1638](https://github.com/tsrx-org/tsrx/pull/1638)
+  [`6b90a22`](https://github.com/tsrx-org/tsrx/commit/6b90a22271246d326be9b2d849e63404b5feedb4)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - An element that spreads
+  props and also sets its own `ref` (`<button {...attrs()} ref={local} />`) now
+  shows a type error on the spread's `ref` at the spread in the editor. Before,
+  TypeScript reported it on code the compiler generates, with no place in your
+  file to show it, so the error never appeared. The compiled output is unchanged
+  ([#1636](https://github.com/tsrx-org/tsrx/issues/1636)).
+
+- [#1629](https://github.com/tsrx-org/tsrx/pull/1629)
+  [`400d1bb`](https://github.com/tsrx-org/tsrx/commit/400d1bbc1dab2684b38c92dc5eb138866a6230d3)
+  Thanks [@trueadm](https://github.com/trueadm)! - Add opt-in `tsrx.strict` mode
+  diagnostics (`TSRX2038`–`TSRX2041`, `TSRX3016`), finite-union `@switch`
+  exhaustiveness checking in strict type-checking output, and structured
+  `suggestions` edits on `CompileError` diagnostics.
+- Updated dependencies
+  [[`6b90a22`](https://github.com/tsrx-org/tsrx/commit/6b90a22271246d326be9b2d849e63404b5feedb4),
+  [`400d1bb`](https://github.com/tsrx-org/tsrx/commit/400d1bbc1dab2684b38c92dc5eb138866a6230d3)]:
+  - @tsrx/core@0.13.4
+
 ## 0.7.4
 
 ### Patch Changes

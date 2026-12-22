@@ -1,5 +1,67 @@
 # Changelog
 
+## 2.2.34
+
+### Patch Changes
+
+- [#1643](https://github.com/tsrx-org/tsrx/pull/1643)
+  [`acc899e`](https://github.com/tsrx-org/tsrx/commit/acc899e74a7a2d12381a03ab81f156312133070d)
+  Thanks [@trueadm](https://github.com/trueadm)! - On VS Code 1.139 and newer,
+  with TypeScript 7 turned on and only the TypeScript 7 Nightly extension
+  installed, the VS Code extension now says that nothing type-checks `.tsrx`
+  files, which is what happens: from 1.139, VS Code's own TypeScript also stands
+  down for the Nightly extension, which only ships a compiler and runs no server.
+  The status item says "No type checking" instead of "VS Code TypeScript", a
+  notice offers to install the TypeScript 7 extension or turn TypeScript 7 off,
+  and the TSRX language server closes tags again. VS Code 1.138 and older keep
+  their own TypeScript on in that setup, and the extension still treats `.tsrx`
+  files there as served by it.
+
+- [#1641](https://github.com/tsrx-org/tsrx/pull/1641)
+  [`c10edda`](https://github.com/tsrx-org/tsrx/commit/c10edda6909ee6e6bf52a94861dfeac6ec2d7ba4)
+  Thanks [@trueadm](https://github.com/trueadm)! - TypeScript 7.1 is released, so
+  `tsrx-tsc` and the VS Code extension now tell you to install `typescript@latest`
+  to type-check `.tsrx` files with TypeScript 7, where they suggested
+  `typescript@next` or `typescript@rc`.
+
+- [#1640](https://github.com/tsrx-org/tsrx/pull/1640)
+  [`559f5ee`](https://github.com/tsrx-org/tsrx/commit/559f5eeb10b62569af534275acf9791f0135d630)
+  Thanks [@trueadm](https://github.com/trueadm)! - The VS Code extension now sends
+  file events to the TSRX language server in batches, so a workspace where dev
+  servers or watch builds write files nonstop no longer grows the extension host's
+  memory until VS Code kills the window
+  ([#1084](https://github.com/tsrx-org/tsrx/issues/1084)). vscode-languageclient
+  queues every file event and sends the queue only once none has arrived for 250
+  ms, with no maximum wait, so a steady stream of events from a directory the
+  extension does not recognize as build output (such as `dist`) was never sent and
+  grew without limit. The extension now holds at most one event per file and
+  passes them on half a second after the first, which gives the client the quiet
+  250 ms it waits for after each batch. A file created and deleted in between
+  sends nothing, and a file deleted and created again sends one change.
+
+- [#1642](https://github.com/tsrx-org/tsrx/pull/1642)
+  [`1a4318c`](https://github.com/tsrx-org/tsrx/commit/1a4318c51ae169887865dddeeeb6915cde6d273f)
+  Thanks [@trueadm](https://github.com/trueadm)! - The TypeScript 7 extension
+  1.1.0 has TypeScript 7.1.2 built in, which checks `.tsrx` files, so the
+  TypeScript 7 setup in VS Code needs no setting and no TypeScript in the project.
+  When an older TypeScript 7 extension runs its built-in 7.0.2, the extension's
+  notice now says to update the TypeScript 7 extension to 1.1.0 or newer.
+
+- [#1644](https://github.com/tsrx-org/tsrx/pull/1644)
+  [`22dd1c9`](https://github.com/tsrx-org/tsrx/commit/22dd1c9418e6685714bb4df7bdc7a94ef11cb40f)
+  Thanks [@trueadm](https://github.com/trueadm)! - No longer warn at start-up that
+  `.tsrx` files cannot be type-checked when a workspace `tsdk` setting names
+  TypeScript 7.0. The TypeScript 7 extension 1.1.0 runs its built-in 7.1.2 until
+  the user allows that setting. The warning now waits until the TypeScript 7
+  server reports which compiler it runs.
+- Updated dependencies
+  [[`eab0ea0`](https://github.com/tsrx-org/tsrx/commit/eab0ea0e8b8b9567ea220690edde7ca0afe0a012),
+  [`400d1bb`](https://github.com/tsrx-org/tsrx/commit/400d1bbc1dab2684b38c92dc5eb138866a6230d3),
+  [`c6098c8`](https://github.com/tsrx-org/tsrx/commit/c6098c89f05fb85d009416c9b8d7ad44392f7cc5),
+  [`c10edda`](https://github.com/tsrx-org/tsrx/commit/c10edda6909ee6e6bf52a94861dfeac6ec2d7ba4)]:
+  - @tsrx/language-server@0.7.29
+  - @tsrx/typescript-plugin@0.7.29
+
 ## 2.2.33
 
 ### Patch Changes
