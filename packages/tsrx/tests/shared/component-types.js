@@ -309,6 +309,102 @@ export function Blocks({ on }: { on: boolean }) @{
 `;
 
 /**
+ * A `@ts-expect-error` between children covers the line after it, and no other.
+ * One with nothing to cover is an error itself.
+ */
+export const SUPPRESSED_CASES = `import { Bar, MenuItem } from 'library';
+
+component Item(label: string) @{ <li>{label}</li> }
+component One(children: renders MenuItem) @{ <ul>{children}</ul> }
+component Menu(children: renders* MenuItem) @{ <ul>{children}</ul> }
+component Any(children: unknown) @{ <ul>{children as any}</ul> }
+function Plain(props: { children?: any }) @{ <ul>{props.children}</ul> }
+
+export component Suppressed(on: boolean) @{
+	<>
+		<One>
+			{/* @ts-expect-error */}
+			<Bar />
+		</One>
+		<Menu>
+			{/* @ts-expect-error */}
+			<Bar />
+			<MenuItem />
+			<Bar />{/* ERROR TS2322 <Bar */}
+			{/* @ts-ignore */}
+			<p />
+			<p />{/* ERROR TS2322 <p */}
+		</Menu>
+		<Menu>
+			<MenuItem />
+			{/* a note */}
+
+			{/* @ts-expect-error */}
+
+			<Bar />
+		</Menu>
+		<Menu>
+			<MenuItem />
+			{/* @ts-expect-error */}{/* ERROR TS2578 /* @ts-expect-error */}
+			<MenuItem />
+		</Menu>
+		<Any>
+			<Item
+				label="a"
+			/>
+			{/* @ts-expect-error */}
+			<Item label={1} />
+			<Item label={1} />{/* ERROR TS2322 label */}
+		</Any>
+		<Plain>
+			text
+			{/* @ts-expect-error */}
+			<Item label={1} />
+			{'text'}
+			{/* @ts-expect-error */}
+			<Item label={1} />
+		</Plain>
+		<Menu>
+			<>
+				<MenuItem />
+				{/* @ts-expect-error */}
+				<MenuItem nope={1} />
+			</>
+		</Menu>
+		<Menu>
+			@if (on) {
+				<Bar /> // ERROR TS2322 <Bar
+			}
+			{/* @ts-expect-error */}
+			<Bar />
+		</Menu>
+	</>
+}
+`;
+
+/** Components declared in a function, which have no declaration of their own to merge with. */
+export const NESTED_CASES = `import { Bar, MenuItem } from 'library';
+
+export function create() {
+	component Inner() renders MenuItem @{ <MenuItem /> }
+	component Other() @{ <p /> }
+	component Menu(children: renders* MenuItem) @{ <ul>{children}</ul> }
+	component Only(children: renders Inner) @{ <ul>{children}</ul> }
+	const n1 = <Menu><Inner /></Menu>;
+	const n2 = <Only><Inner /></Only>;
+	const n3 = <Menu><Other /></Menu>; // ERROR TS2322 <Other
+	const n4 = <Only><MenuItem /></Only>; // ERROR TS2322 <MenuItem
+	const n5: renders MenuItem = <Inner />;
+	const n6: renders Inner = <Bar />; // ERROR TS2322 n6
+	return { Inner, Other, elements: [n1, n2, n3, n4, n5, n6] };
+}
+
+const { Inner, Other } = create();
+export const o1: renders MenuItem = <Inner />;
+export const o2: renders MenuItem = <Other />; // ERROR TS2322 o2
+`;
+
+/**
  * A file with no `import` or `export`. Classic TypeScript crashes on the helper
  * types' imports when it takes such a file for a script.
  */

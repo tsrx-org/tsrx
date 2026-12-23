@@ -961,13 +961,25 @@ export function convert_source_map_to_mappings(
 		const start = at(node.loc.start, '{');
 		const end = at(node.loc.end, '}', -1);
 		if (start === undefined || end === undefined) return;
-		mappings.push({
-			sourceOffsets: [node.start],
-			lengths: [node.end - node.start],
-			generatedOffsets: [start],
-			generatedLengths: [end + 1 - start],
-			data: { ...mapping_data_verify_only, customData: {} },
-		});
+		const data = { ...mapping_data_verify_only, customData: {} };
+		mappings.push(
+			node.innerComments
+				? // Only the ends: the comment in the braces has a place of its own.
+					{
+						sourceOffsets: [node.start, node.end],
+						lengths: [0, 0],
+						generatedOffsets: [start, end + 1],
+						generatedLengths: [0, 0],
+						data,
+					}
+				: {
+						sourceOffsets: [node.start],
+						lengths: [node.end - node.start],
+						generatedOffsets: [start],
+						generatedLengths: [end + 1 - start],
+						data,
+					},
+		);
 		// The `{` and the helper after it start at the same place in the source, so
 		// the TypeScript 7 content mapper would leave the `{` out, and an error on
 		// it would go to the end of the child before. Volar ignores this mapping.

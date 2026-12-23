@@ -185,6 +185,26 @@ export function tsx_with_ts_locations(
 	};
 
 	/**
+	 * Write the tooling comments between two JSX children, in block form.
+	 * @param {any} node
+	 * @param {ESRap.Context} context
+	 */
+	const write_inner_comments = (node, context) => {
+		if (!emitted_comments || !preserve_owner_comments) return;
+		for (const comment of /** @type {AST.CommentWithLocation[]} */ (node.innerComments ?? [])) {
+			if (!should_preserve_jsx_tooling_comment(comment) || comment.value.includes('*/')) continue;
+			const key = `${comment.start}:${comment.end}:${comment.type}:${comment.value}`;
+			if (emitted_comments.has(key)) continue;
+			emitted_comments.add(key);
+			if (comment.loc) context.location(comment.loc.start.line, comment.loc.start.column);
+			context.write(
+				comment.type === 'Line' ? `/* ${comment.value.trim()} */` : `/*${comment.value}*/`,
+			);
+			if (comment.loc) context.location(comment.loc.end.line, comment.loc.end.column);
+		}
+	};
+
+	/**
 	 * Write the rest of the line after an import or a re-export as written, when
 	 * it has only comments and spaces. TypeScript then keeps a comment with its
 	 * import when Organize Imports moves the import. The line is then the same
@@ -716,19 +736,17 @@ export function tsx_with_ts_locations(
 		// in `plugin.js`). In the editor's TypeScript, a tooling comment there
 		// prints inside it in block form, `{/* @ts-expect-error */}`, which
 		// TypeScript applies to the next line, as in TSX.
-		JSXEmptyExpression: (node, context) => {
-			if (!emitted_comments || !preserve_owner_comments) return;
-			for (const comment of /** @type {AST.CommentWithLocation[]} */ (node.innerComments ?? [])) {
-				if (!should_preserve_jsx_tooling_comment(comment) || comment.value.includes('*/')) continue;
-				const key = `${comment.start}:${comment.end}:${comment.type}:${comment.value}`;
-				if (emitted_comments.has(key)) continue;
-				emitted_comments.add(key);
-				if (comment.loc) context.location(comment.loc.start.line, comment.loc.start.column);
-				context.write(
-					comment.type === 'Line' ? `/* ${comment.value.trim()} */` : `/*${comment.value}*/`,
-				);
-				if (comment.loc) context.location(comment.loc.end.line, comment.loc.end.column);
-			}
+		JSXEmptyExpression: write_inner_comments,
+
+		// `component-types.js` puts the comment between two children at the end of
+		// the braces of the first one.
+		JSXExpressionContainer: (node, context) => {
+			if (!node.innerComments?.length) return base.JSXExpressionContainer?.(node, context);
+			context.write('{');
+			context.visit(node.expression);
+			context.write(' ');
+			write_inner_comments(node, context);
+			context.write('}');
 		},
 
 		// Text prints from `raw`, as JSX printers do: `value` has its character
@@ -755,6 +773,10 @@ export function tsx_with_ts_locations(
 			for (const attribute of node.attributes) {
 				context.write(' ');
 				context.visit(attribute);
+			}
+			if (node.innerComments?.length) {
+				context.write(' ');
+				write_inner_comments(node, context);
 			}
 			if (node.selfClosing) {
 				context.write(' /');

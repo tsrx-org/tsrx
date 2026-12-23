@@ -2983,6 +2983,9 @@ function to_jsx_element(node, transform_context) {
 		b.jsx_opening_element(name, attributes, selfClosing, node.openingElement?.typeArguments),
 		node.openingElement || node,
 	);
+	if (node.openingElement?.innerComments) {
+		openingElement.innerComments = node.openingElement.innerComments;
+	}
 
 	let closingElement = selfClosing
 		? null

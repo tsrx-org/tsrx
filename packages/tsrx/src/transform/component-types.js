@@ -4,6 +4,7 @@
 /** @import { ComponentTypesPlatform, ComponentWrapper } from '../../types/jsx-platform' */
 
 import { walk } from 'zimmerframe';
+import { should_preserve_jsx_tooling_comment } from '../comment-utils.js';
 import { parse_ordinary_module } from '../parse/parse-module.js';
 import { create_scopes, ScopeRoot } from '../scope.js';
 import {
@@ -11,6 +12,7 @@ import {
 	extract_identifiers,
 	has_location,
 	is_function_node,
+	is_layout_whitespace,
 	is_template_directive,
 	is_tsrx_render_output_node,
 	render_children,
@@ -775,12 +777,46 @@ class ComponentTypes {
 			children[i].metadata = { path: [], wraps_child: true };
 		}
 		if (!children) return visited;
-		// TypeScript counts the children after a `{/* comment */}` wrong, and would
-		// report an error on the one before.
-		children = children.filter(
-			(/** @type {any} */ child) => child.expression?.type !== 'JSXEmptyExpression',
-		);
-		return { ...visited, children };
+		return this.move_comments({ ...visited, children });
+	}
+
+	/**
+	 * TypeScript counts the children after a `{/* comment *\/}` wrong, and would
+	 * report an error on the one before. So a comment it reads, such as
+	 * `@ts-expect-error`, goes at the end of what comes before it instead, where
+	 * it still covers the next line. The others aren't needed.
+	 *
+	 * @param {any} element
+	 */
+	move_comments(element) {
+		let { openingElement, metadata } = element;
+		/** @type {any[]} */
+		const children = [];
+		/** The place in `children` of the child before, or -1 for the opening tag. */
+		let before = -1;
+		for (const child of element.children) {
+			if (child.expression?.type !== 'JSXEmptyExpression') {
+				if (!is_layout_whitespace(child)) before = children.length;
+				children.push(child);
+				continue;
+			}
+			const comments = (child.expression.innerComments ?? []).filter(
+				should_preserve_jsx_tooling_comment,
+			);
+			if (!comments.length) continue;
+			const owner = before < 0 ? openingElement : children[before];
+			if (before >= 0 && owner.type !== 'JSXExpressionContainer') {
+				// Text has no place for a comment.
+				children.push(child);
+				continue;
+			}
+			const moved = { ...owner, innerComments: [...(owner.innerComments ?? []), ...comments] };
+			if (before < 0) openingElement = moved;
+			else children[before] = moved;
+			children.length = before + 1;
+			metadata = { ...metadata, keeps_lines: true };
+		}
+		return { ...element, openingElement, children, metadata };
 	}
 
 	/**
@@ -937,7 +973,9 @@ class ComponentTypes {
 	kids(node, scope, slot) {
 		const children = render_children(node).filter(
 			(/** @type {any} */ child) =>
-				child.type !== 'JSXStyleElement' && child.expression?.type !== 'JSXEmptyExpression',
+				child.type !== 'JSXStyleElement' &&
+				child.expression?.type !== 'JSXEmptyExpression' &&
+				!is_layout_whitespace(child),
 		);
 		if (children.length === 0) {
 			const attributes = node.openingElement?.attributes ?? [];

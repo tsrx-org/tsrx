@@ -206,6 +206,8 @@ export interface BaseNodeMetaData {
 	maps_ends?: string;
 	/** On the container of a child that a type-only helper wraps. */
 	wraps_child?: boolean;
+	/** On an element whose type-only output keeps the line breaks in it. */
+	keeps_lines?: boolean;
 	/** On a program, the types its components use, printed after its last statement. */
 	declarations?: string;
 	/**

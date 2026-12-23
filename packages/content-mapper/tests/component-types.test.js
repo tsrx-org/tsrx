@@ -9,10 +9,12 @@ import {
 	GENERIC_CASES,
 	GENERIC_LIBRARY,
 	LAYOUT_CASES,
+	NESTED_CASES,
 	NO_EXPORT_CASES,
 	OWN_NAMES_CASES,
 	RENDER_TYPE_CASES,
 	SLOT_CASES,
+	SUPPRESSED_CASES,
 	WRAPPER_CASES,
 } from '../../tsrx/tests/shared/component-types.js';
 import {
@@ -170,6 +172,8 @@ describe.each(Object.keys(TARGETS))('component types on %s', (target) => {
 			'render-types': RENDER_TYPE_CASES,
 			slots: SLOT_CASES,
 			layouts: LAYOUT_CASES,
+			nested: NESTED_CASES,
+			suppressed: SUPPRESSED_CASES,
 			'no-export': NO_EXPORT_CASES,
 			clauses: CLAUSE_CASES,
 			generics: GENERIC_CASES,

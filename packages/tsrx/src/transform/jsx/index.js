@@ -862,6 +862,7 @@ export function createJsxTransform(platform) {
 					visited.typeArguments,
 					has_location(visited) ? visited : undefined,
 				);
+				if (visited.innerComments) lowered.innerComments = visited.innerComments;
 				// `normalize_host_ref_spreads` is NOT idempotent: run twice it reads the
 				// `ref={[authored, __spread_props1.ref]}` array it just produced as an
 				// AUTHORED ref and lowers again, emitting a second helper binding and a
@@ -5207,6 +5208,9 @@ function to_jsx_element(
 		selfClosing,
 		source_opening.typeArguments,
 	);
+	if (source_opening.innerComments) {
+		opening_element_node.innerComments = source_opening.innerComments;
+	}
 	const openingElement = has_unmappable_attribute
 		? opening_element_node
 		: set_loc(opening_element_node, node.openingElement || node);
