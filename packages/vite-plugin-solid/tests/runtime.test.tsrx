@@ -4,6 +4,7 @@ import { createMemo, createSignal, createStore, lazy } from 'solid-js';
 import { create_ref_prop } from '@tsrx/solid/ref';
 import { runSwitchFallthroughRuntimeTests } from '@tsrx/core/test-harness/runtime/switch-fallthrough';
 import { runForOfSourcesRuntimeTests } from '@tsrx/core/test-harness/runtime/for-of-sources';
+import { runComponentPropsRuntimeTests } from '@tsrx/core/test-harness/runtime/component-props';
 import { runForOfHeadScopeRuntimeTests } from '@tsrx/core/test-harness/runtime/for-of-head-scope';
 import { runTsxExpressionTsrxRuntimeTests } from '@tsrx/core/test-harness/runtime/tsx-expression-tsrx';
 import { runJsxTextWhitespaceRuntimeTests } from '@tsrx/core/test-harness/runtime/jsx-text-whitespace';
@@ -3101,6 +3102,16 @@ describe('tsrx-solid static @if conditions', () => {
 
 runSwitchFallthroughRuntimeTests();
 runForOfSourcesRuntimeTests();
+runComponentPropsRuntimeTests({
+	async mount(Component, props) {
+		const [current, set_current] = createSignal(props);
+		await render(() => <Component {...current()} />);
+		return async (next) => {
+			set_current(next);
+			await flush();
+		};
+	},
+});
 runForOfHeadScopeRuntimeTests();
 runTsxExpressionTsrxRuntimeTests();
 runJsxTextWhitespaceRuntimeTests({ nbsp: 'trimmed', references: 'html' });

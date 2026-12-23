@@ -286,7 +286,7 @@ describe('compiling a component', () => {
 		['type T = renders A;', 'TSRX4007'],
 		// The mistake the parser recorded comes first.
 		['component a() @{ <a /> }', 'TSRX4004'],
-	])('is not supported yet: `%s`', (source, code) => {
+	])('is reported by a target that does not lower it: `%s`', (source, code) => {
 		const errors = /** @type {CompileError[]} */ ([]);
 		const ast = parseModule(source, 'App.tsrx', { collect: true, errors });
 		let error;

@@ -816,6 +816,15 @@ export const TSRX_ERRORS = {
 			`'${prop}' can't be a variable's name. Name the variable with 'as': ${written} as name.`,
 	),
 	COMPONENT_PARAMETER_TYPE: tsrx('COMPONENT_PARAMETER', 'A component parameter needs a type.'),
+	COMPONENT_REST_ARRAY: tsrx(
+		'COMPONENT_PARAMETER',
+		"The other props aren't a list. Write '...rest: Props', or '...{ a, b }: Props' to destructure them.",
+	),
+	COMPONENT_PROP_ASSIGNMENT: tsrx_with_values(
+		'COMPONENT_PARAMETER',
+		(/** @type {string} */ name) =>
+			`'${name}' is a prop, so a component can't assign to it. Assign to a variable of its own instead.`,
+	),
 	COMPONENT_DUPLICATE_PROP: tsrx_with_values(
 		'COMPONENT_PARAMETER',
 		(prop) => `The component already has a prop named '${prop}'.`,
@@ -828,9 +837,10 @@ export const TSRX_ERRORS = {
 		'RENDERS_TYPE',
 		"A union after 'renders' needs parentheses: renders (Header | Banner).",
 	),
-	COMPONENT_UNSUPPORTED: tsrx(
+	/** `syntax` is what the target doesn't compile, in the plural. */
+	COMPONENT_UNSUPPORTED: tsrx_with_values(
 		'COMPONENT_UNSUPPORTED',
-		"This target doesn't compile 'component' declarations and 'renders' types yet.",
+		(syntax) => `This target doesn't compile ${syntax} yet.`,
 	),
 	// acorn-typescript's wording, for `with { type: 'json', type: 'json' }`: an
 	// ECMAScript early error that TypeScript doesn't report.

@@ -354,6 +354,8 @@ export interface FunctionMetaData extends BaseNodeMetaData {
 	/** The component's extracted `<style>` stylesheet (element-level scoped-class info lives on BaseNodeMetaData's `css`). */
 	component_css?: AST.CSS.StyleSheet | null;
 	synthetic_children?: boolean;
+	/** The `component` declaration this function was lowered from (see `lowerComponents`). */
+	component?: AST.ComponentDeclaration;
 }
 
 // Strip parent, loc, and range from TSESTree nodes to match @sveltejs/acorn-typescript output
@@ -1782,6 +1784,51 @@ export interface TSRXAnalysisOptions extends ParseOptions {
 	strict?: boolean;
 }
 
+/** A function a target's runtime exports. */
+export interface LivePropsHelper {
+	name: string;
+	source: string;
+}
+
+/**
+ * How a target that runs a component once, such as Solid or Vue, reads a prop
+ * where the component uses it.
+ */
+export interface LivePropsPlatform {
+	/** Runs a function again when what it reads changes: `createMemo`, `computed`. */
+	derive: LivePropsHelper & {
+		/** Reads the current value of what `derive` returned. */
+		read(derived: AST.Identifier): AST.Expression;
+	};
+	/** Leaves keys out of the props and stays live: Solid's `omit`. */
+	omit?: LivePropsHelper;
+	/**
+	 * Makes a component that renders the one a function returns, and follows it:
+	 * Solid's `dynamic`. Without it, a tag that names a prop reads it as written.
+	 */
+	dynamic?: LivePropsHelper;
+	/**
+	 * For a target whose own compiler keeps a destructured prop live. Without
+	 * it, the component takes `props` and reads their members.
+	 */
+	pattern?: {
+		/** The key the pattern reads a prop by. */
+		key(property: AST.AssignmentProperty): AST.AssignmentProperty['key'];
+		/** Whether that compiler keeps this binding live; `names` are all the parameters bind. */
+		keeps(property: AST.AssignmentProperty, names: Set<string>): boolean;
+	};
+}
+
+export interface ComponentLoweringOptions {
+	/** For type-only output, which checks the props of a component with `...rest`. */
+	typeOnly?: boolean;
+	/** For a target that runs a component once. */
+	liveProps?: LivePropsPlatform;
+	/** Collects errors instead of throwing the first. */
+	errors?: CompileError[];
+	comments?: AST.CommentWithLocation[];
+}
+
 /** Traversal state used by the target-neutral TSRX semantic analysis pass. */
 export interface TSRXAnalysisState {
 	filename: string | null;
@@ -2563,6 +2610,16 @@ export function specializePlatform(
 	filename?: string | null,
 	options?: PlatformSpecializationOptions,
 ): AST.Program;
+/**
+ * Lowers `component` declarations to function components. A target that
+ * compiles them calls this before `analyzeTsrx`, which reports any that are
+ * left (TSRX4007).
+ */
+export function lowerComponents(
+	ast: AST.Program,
+	filename?: string | null,
+	options?: ComponentLoweringOptions,
+): AST.Program;
 export function createPlatformDefinitions(
 	platform: unknown,
 ): Record<`import.meta.env.platform.${Platform}`, boolean>;
@@ -2655,6 +2712,25 @@ export interface CompileHarness {
 	 * defaults it from the target's name.
 	 */
 	classNameAttr?: 'class' | 'className';
+}
+
+/** The per-target entry points the shared `component` tests run against. */
+export interface ComponentDeclarationHarness {
+	compile: CompileFn;
+	compile_to_volar_mappings: VolarCompileFn;
+	/** The target's name, used in test titles. */
+	name: string;
+	/**
+	 * The function a form compiles as, by the form's title, where the target
+	 * doesn't destructure the props in the parameter.
+	 */
+	written?: Record<string, string>;
+	/**
+	 * Does renaming a component at its declaration rename its uses? Not on Vue,
+	 * where a component of either form prints its name twice, and only the inner
+	 * one maps to the source. Default: `true`.
+	 */
+	renamesComponents?: boolean;
 }
 
 /** The per-target entry points the shared source-mapping tests run against. */

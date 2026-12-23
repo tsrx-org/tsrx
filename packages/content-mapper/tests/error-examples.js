@@ -954,8 +954,21 @@ export {};
 		source: `export component Header() renders Title | Banner @{ <Title /> }`,
 	},
 	{
+		error: TSRX_ERRORS.COMPONENT_REST_ARRAY,
+		source: `export component Header(...[title]: string[]) @{ <h1>{title}</h1> }`,
+	},
+	{
+		error: TSRX_ERRORS.COMPONENT_PROP_ASSIGNMENT,
+		compiler: '@tsrx/solid',
+		source: `export component Header(title: string) {
+	title = title.trim();
+	return <h1>{title}</h1>;
+}`,
+	},
+	{
 		error: TSRX_ERRORS.COMPONENT_UNSUPPORTED,
-		source: `export component Header(title: string) @{ <h1>{title}</h1> }`,
+		source: `export component Title() @{ <h1 /> }
+export component Header() renders Title @{ <Title /> }`,
 	},
 	{
 		error: TSRX_ERRORS.DUPLICATED_ATTRIBUTE_KEY,

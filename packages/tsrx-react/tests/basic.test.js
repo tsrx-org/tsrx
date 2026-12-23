@@ -12,9 +12,12 @@ import {
 	runSharedHookBodyTests,
 	runSharedTsxExpressionTsrxTests,
 } from '@tsrx/core/test-harness/compile';
+import { runSharedComponentDeclarationTests } from '@tsrx/core/test-harness/component-declarations';
 import { runSharedSourceMappingTests } from '@tsrx/core/test-harness/source-mappings';
 import { compile, compile_to_volar_mappings } from '../src/index.js';
 import { find_exact_mapping } from '../../tsrx/src/source-map-utils.js';
+
+runSharedComponentDeclarationTests({ compile, compile_to_volar_mappings, name: 'react' });
 
 runSharedSourceMappingTests({
 	compile,

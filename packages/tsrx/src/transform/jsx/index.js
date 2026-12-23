@@ -1175,7 +1175,7 @@ export function insert_after_directives(program, statements) {
  * @param {AST.Program['body'][number]} statement
  * @returns {boolean}
  */
-function is_directive_statement(statement) {
+export function is_directive_statement(statement) {
 	return (
 		statement.type === 'ExpressionStatement' &&
 		statement.expression.type === 'Literal' &&
@@ -3530,7 +3530,7 @@ function collect_assigned_names(program) {
  * @param {AST.Node} node
  * @returns {AST.Node}
  */
-function unwrap_expression(node) {
+export function unwrap_expression(node) {
 	/** @type {any} */
 	let current = node;
 	while (
@@ -3626,7 +3626,7 @@ function add_object_names(node, names) {
  * @param {ESTreeJSX.TSRXJSXOpeningElement['name']} name
  * @returns {boolean}
  */
-function is_intrinsic_tag(name) {
+export function is_intrinsic_tag(name) {
 	if (name.type === 'JSXNamespacedName') return true;
 	return (
 		name.type === 'JSXIdentifier' &&
@@ -3643,7 +3643,7 @@ function is_intrinsic_tag(name) {
  * @param {ESTreeJSX.TSRXJSXOpeningElement['name']} name
  * @returns {ESTreeJSX.JSXIdentifier | null}
  */
-function jsx_tag_root(name) {
+export function jsx_tag_root(name) {
 	/** @type {any} */
 	let root = name;
 	while (root.type === 'JSXMemberExpression') root = root.object;
@@ -3704,7 +3704,7 @@ function statement_bindings(statement) {
  * @param {AST.Node} node
  * @returns {Set<string> | null}
  */
-function scope_names(node) {
+export function scope_names(node) {
 	/** @type {Map<string, AST.Identifier>} */
 	const bindings = new Map();
 	/** @type {string[]} */

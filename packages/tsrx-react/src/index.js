@@ -7,6 +7,7 @@ import {
 	createVolarMappingsResult,
 	dedupeMappings,
 	hasPlatformNamespace,
+	lowerComponents,
 	parseModule,
 	specializePlatform,
 	withPlatformTypes,
@@ -52,6 +53,7 @@ export function compile(source, filename, options) {
 		filename,
 		collect ? { errors, comments } : undefined,
 	);
+	ast = lowerComponents(ast, filename, collect ? { errors, comments } : undefined);
 	analyzeTsrx(
 		ast,
 		filename,
@@ -93,6 +95,7 @@ export function compile_to_volar_mappings(source, filename, options) {
 	});
 	const uses_platform_flags = hasPlatformNamespace(ast);
 	ast = specializePlatform(ast, options?.platform, filename, { errors, comments });
+	ast = lowerComponents(ast, filename, { typeOnly: true, errors, comments });
 	analyzeTsrx(ast, filename, {
 		collect: true,
 		loose: !!options?.loose,

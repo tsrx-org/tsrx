@@ -44,7 +44,7 @@ function output_type_errors(code) {
  * @param {ts.CompilerOptions} [extra_options]
  * @returns {ts.Diagnostic[]}
  */
-function type_diagnostics(code, file_name, extra_options = {}) {
+export function type_diagnostics(code, file_name, extra_options = {}) {
 	/** @type {ts.CompilerOptions} */
 	const options = {
 		...extra_options,
@@ -85,7 +85,7 @@ function type_diagnostics(code, file_name, extra_options = {}) {
  * @param {number} generated_offset
  * @returns {string}
  */
-function rename_in_source(code, mappings, source, generated_offset) {
+export function rename_in_source(code, mappings, source, generated_offset) {
 	const file_name = '/output.tsx';
 	/** @type {ts.CompilerOptions} */
 	const options = {
