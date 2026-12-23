@@ -220,6 +220,26 @@ describe.each(Object.keys(TARGETS))('component types on %s', (target) => {
 		},
 	);
 
+	// Preact 11 also exports `createPortal` from `preact`, not only from
+	// `preact/compat`, which is how a component's types tell it from Preact 10.
+	it.runIf(target === 'preact').each(/** @type {const} */ (['native', 'classic']))(
+		'take a `ref` prop with Preact 11, in %s',
+		(tsc) => {
+			const files = {
+				'preact-11.ts':
+					"import 'preact';\ndeclare module 'preact' { export function createPortal(): unknown }\n",
+				'ref.tsrx': [
+					"import { createRef, type Ref } from 'preact';",
+					'export component Field(ref?: Ref<HTMLElement>) @{ <b {ref} /> }',
+					'export const right = <Field ref={createRef<HTMLElement>()} />;',
+					'export const wrong = <Field ref={1} />; // ERROR TS2322 ref',
+				].join('\n'),
+			};
+			const { output } = check(target, tsc, files, { noEmit: true });
+			expect(compare(files, output).wrong).toEqual([]);
+		},
+	);
+
 	it.each(/** @type {const} */ (['native', 'classic']))(
 		'are checked from the declarations %s emits',
 		(tsc) => {
