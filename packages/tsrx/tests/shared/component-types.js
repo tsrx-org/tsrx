@@ -309,6 +309,15 @@ export function Blocks({ on }: { on: boolean }) @{
 `;
 
 /**
+ * A file with no `import` or `export`. Classic TypeScript crashes on the helper
+ * types' imports when it takes such a file for a script.
+ */
+export const NO_EXPORT_CASES = `component MenuItem(label: string) @{ <li>{label}</li> }
+component DangerItem() renders MenuItem @{ <MenuItem label="Delete" /> }
+component Broken() renders MenuItem @{ <p /> } // ERROR TS2322 <p
+`;
+
+/**
  * A component's own promise, and what its body may return.
  */
 export const CLAUSE_CASES = `${IMPORTS}

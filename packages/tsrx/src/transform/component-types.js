@@ -317,8 +317,11 @@ export function add_component_types(ast, platform, module_id) {
 	);
 	const types = new ComponentTypes(scopes, platform, module_id);
 	const result = /** @type {AST.Program} */ (types.add(ast));
-	const declarations = helper_declarations(platform, helper_names(result));
+	let declarations = helper_declarations(platform, helper_names(result));
 	if (!declarations) return result;
+	// Without one, TypeScript 5.9 can take the file for a script, and crashes on
+	// the imports in the helpers.
+	if (!result.body.some(({ type }) => /Import|Export/.test(type))) declarations += '\nexport {};';
 	return { ...result, metadata: { ...result.metadata, declarations } };
 }
 
