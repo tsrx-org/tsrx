@@ -702,6 +702,14 @@ const TSRX_ERROR_CODES = [
 	'          const _$_x = 1;',
 	"TSRX4003  A JavaScript syntax error TypeScript doesn't report, with the parser's message.",
 	"          import a from 'a' with { type: 'json', type: 'json' };",
+	"TSRX4004  A component's name starts with a capital letter, and 'header' doesn't. (also a modifier before `component`, or a return type)",
+	'          component header() @{ <h1 /> }',
+	'TSRX4005  A component parameter needs a type. (also a pattern or a name that needs `as`, or a second prop of the same name)',
+	'          component Header(title) @{ <h1>{title}</h1> }',
+	"TSRX4006  'renders' takes a component's name, a type parameter, 'svg', or a union of these in parentheses.",
+	"          component Header() renders 'div' @{ <div /> }",
+	"TSRX4007  This target doesn't compile 'component' declarations and 'renders' types yet.",
+	'          component Header() @{ <h1 /> }',
 ].join('\n');
 
 const TYPESCRIPT_ERROR_CODES = [

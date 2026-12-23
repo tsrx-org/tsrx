@@ -351,6 +351,10 @@ function App() @{
 }`,
 			],
 			['TSRX4003', "import a from 'a' with { type: 'json', type: 'json' };"],
+			['TSRX4004', 'component header() @{ <h1 /> }'],
+			['TSRX4005', 'component Header(title) @{ <h1>{title}</h1> }'],
+			['TSRX4006', "component Header() renders 'div' @{ <div /> }"],
+			['TSRX4007', 'component Header() @{ <h1 /> }'],
 		];
 		for (const [code, source] of cases) {
 			expect(reported_codes(source), source).toContain(code);

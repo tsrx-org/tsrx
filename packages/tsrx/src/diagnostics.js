@@ -170,6 +170,14 @@ export const DIAGNOSTIC_CODES = {
 	RESERVED_IDENTIFIER_PREFIX: 'TSRX4002',
 	/** JavaScript syntax the parser rejects that TypeScript accepts (an escaped `import.meta`). */
 	JAVASCRIPT_SYNTAX: 'TSRX4003',
+	/** A mistake in a `component` declaration's heading: its name, a modifier, or a return type. */
+	COMPONENT_DECLARATION: 'TSRX4004',
+	/** A mistake in a `component`'s parameters, each of which is one prop. */
+	COMPONENT_PARAMETER: 'TSRX4005',
+	/** A `renders` that isn't followed by a component. */
+	RENDERS_TYPE: 'TSRX4006',
+	/** A `component` declaration or a `renders` type, which the target doesn't compile. */
+	COMPONENT_UNSUPPORTED: 'TSRX4007',
 };
 
 /**
@@ -785,6 +793,44 @@ export const TSRX_ERRORS = {
 		'RESERVED_IDENTIFIER_PREFIX',
 		(name, prefix) =>
 			`Cannot declare a variable named "${name}" as identifiers starting with "${prefix}" are reserved`,
+	),
+	COMPONENT_NAME: tsrx_with_values(
+		'COMPONENT_DECLARATION',
+		(name) => `A component's name starts with a capital letter, and '${name}' doesn't.`,
+	),
+	COMPONENT_MODIFIER: tsrx_with_values(
+		'COMPONENT_DECLARATION',
+		(modifier) => `'${modifier}' can't be used on a component.`,
+	),
+	COMPONENT_RETURN_TYPE: tsrx(
+		'COMPONENT_DECLARATION',
+		"A component has no return type. To say what it renders, write 'renders Header' after its parameters, without a colon.",
+	),
+	COMPONENT_PARAMETER_PATTERN: tsrx(
+		'COMPONENT_PARAMETER',
+		"Each parameter of a component is one prop. Write 'title: string' for a 'title' prop, or 'range as { min, max }: Range' to destructure one.",
+	),
+	COMPONENT_PARAMETER_NAME: tsrx_with_values(
+		'COMPONENT_PARAMETER',
+		(prop, written) =>
+			`'${prop}' can't be a variable's name. Name the variable with 'as': ${written} as name.`,
+	),
+	COMPONENT_PARAMETER_TYPE: tsrx('COMPONENT_PARAMETER', 'A component parameter needs a type.'),
+	COMPONENT_DUPLICATE_PROP: tsrx_with_values(
+		'COMPONENT_PARAMETER',
+		(prop) => `The component already has a prop named '${prop}'.`,
+	),
+	RENDERS_OPERAND: tsrx(
+		'RENDERS_TYPE',
+		"'renders' takes a component's name, a type parameter, 'svg', or a union of these in parentheses.",
+	),
+	RENDERS_UNION: tsrx(
+		'RENDERS_TYPE',
+		"A union after 'renders' needs parentheses: renders (Header | Banner).",
+	),
+	COMPONENT_UNSUPPORTED: tsrx(
+		'COMPONENT_UNSUPPORTED',
+		"This target doesn't compile 'component' declarations and 'renders' types yet.",
 	),
 	// acorn-typescript's wording, for `with { type: 'json', type: 'json' }`: an
 	// ECMAScript early error that TypeScript doesn't report.

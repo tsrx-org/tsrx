@@ -594,6 +594,11 @@ export namespace Parse {
 		inFunction: boolean;
 		/** Whether @sveltejs/acorn-typescript is currently parsing a TypeScript type */
 		inType: boolean;
+		/**
+		 * Whether @sveltejs/acorn-typescript is parsing the type after a condition's
+		 * `extends`, where a `?` is the condition's
+		 */
+		inDisallowConditionalTypesContext: boolean;
 		/** Whether @sveltejs/acorn-typescript is parsing an ambient (`declare`) context */
 		isAmbientContext: boolean;
 		/** Whether @sveltejs/acorn-typescript is parsing the body of an abstract class */

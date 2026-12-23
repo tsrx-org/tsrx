@@ -2780,6 +2780,16 @@ describe('parse errors', () => {
 		await expect(format('const a = <div></span>;\n')).rejects.toThrow();
 	});
 
+	test("a `component` or a render type is an error until it's printed (#1648)", async () => {
+		for (const source of [
+			'component A(b: string) renders C @{ <a>{b}</a> }',
+			'export default component A() { return null; }',
+			'type T = { a: renders? B };',
+		]) {
+			await expect(format(source), source).rejects.toThrow("Prettier doesn't format");
+		}
+	});
+
 	test('an unclosed tag is the error, not one in the code after it (#1305)', async () => {
 		for (const [source, at] of [
 			['export function App() {\n\treturn (\n\t\t<div>\n\t);\n}\n', '3:4'],

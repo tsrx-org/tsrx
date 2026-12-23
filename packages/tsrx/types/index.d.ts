@@ -402,6 +402,34 @@ declare module 'estree' {
 		metadata: FunctionMetaData;
 	}
 
+	/**
+	 * `component Name<T>(prop: Type, …) renders Other { … }`, in a `.tsrx` file.
+	 * The names are those of Flow's ESTree.
+	 */
+	interface ComponentDeclaration extends AST.BaseNode {
+		type: 'ComponentDeclaration';
+		id: AST.Identifier;
+		typeParameters: AST.TSTypeParameterDeclaration | null;
+		/** The props, and `...rest` for the others. */
+		params: Array<ComponentParameter | AST.RestElement>;
+		/** What the component renders, or null when it doesn't say. */
+		rendersType: AST.TSTypeOperator | null;
+		body: AST.BlockStatement | AST.JSXCodeBlock;
+		metadata: FunctionMetaData;
+	}
+
+	/** One prop of a `component`: `name: Type` or `name as local: Type = value`. */
+	interface ComponentParameter extends AST.BaseNode {
+		type: 'ComponentParameter';
+		/** The prop's name, as an element passes it: `title`, `'aria-label'`. */
+		name: AST.Identifier | AST.Literal;
+		/** What the body reads it as, with its type, `?` and default. */
+		local: AST.Pattern;
+		/** Whether `local` is the name itself, without `as`. */
+		shorthand: boolean;
+		metadata: BaseNodeMetaData;
+	}
+
 	interface NewExpression {
 		metadata: BaseNodeMetaData & {
 			skipNewMapping?: boolean;
@@ -554,6 +582,8 @@ declare module 'estree' {
 
 	// Include TypeScript node types and TSRX-specific nodes in NodeMap
 	interface NodeMap {
+		ComponentDeclaration: ComponentDeclaration;
+		ComponentParameter: ComponentParameter;
 		Decorator: Decorator;
 		JSXSpreadChild: ESTreeJSX.JSXSpreadChild;
 		TSRXImportDeclaration: TSRXImportDeclaration;
@@ -1618,7 +1648,12 @@ declare module 'estree' {
 	interface TSTypeLiteral extends Omit<AcornTSNode<TSESTree.TSTypeLiteral>, 'members'> {
 		members: TypeElement[];
 	}
-	interface TSTypeOperator extends Omit<AcornTSNode<TSESTree.TSTypeOperator>, 'typeAnnotation'> {
+	interface TSTypeOperator extends Omit<
+		AcornTSNode<TSESTree.TSTypeOperator>,
+		'operator' | 'typeAnnotation'
+	> {
+		/** TypeScript's, or a render type's in a `.tsrx` file. */
+		operator: TSESTree.TSTypeOperator['operator'] | 'renders' | 'renders?' | 'renders*';
 		typeAnnotation: TypeNode | undefined;
 	}
 	interface TSTypeParameter extends Omit<
