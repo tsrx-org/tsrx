@@ -104,6 +104,24 @@ const UNTRACK_INTERNAL_NAME = `${IDENTIFIER_OBFUSCATION_PREFIX}untrack`;
  */
 const solid_platform = {
 	name: 'Solid',
+	componentTypes: {
+		element: "Extract<import('@solidjs/web').JSX.Element, globalThis.Node>",
+		undefined_elements: true,
+		context: "import('solid-js').Context<any>",
+		wrappers: {
+			'solid-js': {
+				Errored: { fallback: 'fallback' },
+				For: { many: true, fallback: 'fallback' },
+				Loading: { fallback: 'fallback' },
+				Match: {},
+				Repeat: { many: true, fallback: 'fallback' },
+				Reveal: {},
+				Show: { maybe: true, fallback: 'fallback' },
+				Switch: { maybe: true, fallback: 'fallback' },
+			},
+		},
+		node: "Exclude<import('@solidjs/web').JSX.Element, undefined>",
+	},
 	imports: {
 		// Solid doesn't use the React-style Suspense / ErrorBoundary pair.
 		// Both fields are here to satisfy the descriptor shape; actual
@@ -2965,6 +2983,9 @@ function to_jsx_element(node, transform_context) {
 		b.jsx_opening_element(name, attributes, selfClosing, node.openingElement?.typeArguments),
 		node.openingElement || node,
 	);
+	if (node.openingElement?.innerComments) {
+		openingElement.innerComments = node.openingElement.innerComments;
+	}
 
 	let closingElement = selfClosing
 		? null

@@ -83,9 +83,10 @@ export function type_diagnostics(code, file_name, extra_options = {}) {
  * @param {CodeMapping[]} mappings
  * @param {string} source
  * @param {number} generated_offset
+ * @param {Array<[start: number, end: number]>} [unchecked] ranges with no source
  * @returns {string}
  */
-export function rename_in_source(code, mappings, source, generated_offset) {
+export function rename_in_source(code, mappings, source, generated_offset, unchecked = []) {
 	const file_name = '/output.tsx';
 	/** @type {ts.CompilerOptions} */
 	const options = {
@@ -115,8 +116,10 @@ export function rename_in_source(code, mappings, source, generated_offset) {
 		service.findRenameLocations(file_name, generated_offset, false, false, {
 			providePrefixAndSuffixTextForRename: true,
 		}) ?? [];
-	const edits = locations.map((location) => {
+	const edits = locations.flatMap((location) => {
 		const start = location.textSpan.start;
+		// An editor leaves out what it can't map, as TypeScript's `findRenameLocations` in Volar.
+		if (unchecked.some(([from, to]) => from <= start && start < to)) return [];
 		const [edit] = [
 			...map.toSourceRange(start, start + location.textSpan.length, true, isRenameEnabled),
 		];

@@ -71,7 +71,7 @@ describe('@tsrx/solid component declarations', () => {
 
 	it('reads the props of the component around a nested one', () => {
 		const code = compiled(
-			'component A(title: string) @{ component B(size: string) @{ <i>{size}{title}</i> } <B size={title} /> }',
+			'component A(title: string) @{ const make = () => { component B(size: string) @{ <i>{size}{title}</i> } return B; }; const B = make(); <B size={title} /> }',
 		);
 		expect(code).toContain('<i>{props.size}{props_1.title}</i>');
 		expect(code).toContain('<B size={props_1.title} />');

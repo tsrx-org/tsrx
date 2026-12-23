@@ -12,6 +12,20 @@ import { createJsxTransform } from '@tsrx/core';
  */
 const react_platform = {
 	name: 'React',
+	componentTypes: {
+		element: "import('react').JSX.Element",
+		node: "Exclude<import('react').ReactNode, undefined>",
+		context: "import('react').Context<any>",
+		ref: "(typeof import('react') extends { use: unknown } ? unknown : 'A ref prop needs React 19')",
+		wrappers: {
+			react: {
+				Activity: {},
+				Fragment: {},
+				Profiler: {},
+				Suspense: { fallback: 'fallback' },
+			},
+		},
+	},
 	imports: {
 		fragment: 'react',
 		suspense: 'react',

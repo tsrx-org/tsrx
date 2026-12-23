@@ -23,6 +23,7 @@
 
 import * as acorn from 'acorn';
 import { walk } from 'zimmerframe';
+import { unchecked_marker_line } from './jsx/helpers.js';
 import {
 	build_src_to_gen_map,
 	get_generated_position,
@@ -462,6 +463,13 @@ export function convert_source_map_to_mappings(
 		generated_code,
 		errors.length > 0,
 	);
+
+	/** @param {number} column */
+	const markers = (column) =>
+		(src_to_gen_map.get(`${unchecked_marker_line(source)}:${column}`) ?? []).map(
+			({ line, column }) => loc_to_offset(line, column, gen_line_offsets),
+		);
+	const uncheckedRanges = unchecked_ranges(markers(0), markers(1), markers(2), markers(3));
 
 	/** @type {MappingToken[]} */
 	const tokens = [];
@@ -903,6 +911,84 @@ export function convert_source_map_to_mappings(
 			start: open.start,
 			end: close.end,
 			loc: { start: open.loc.start, end: close.loc.end },
+		});
+	}
+
+	/** @type {Set<number>} */
+	const type_queries = new Set();
+
+	/**
+	 * Map the `typeof` of each `typeof Header` that stands for a `Header` in a
+	 * `renders` type, where TypeScript reports on it (TS2344), to its start.
+	 * @param {AST.Node} node
+	 * @returns {void}
+	 */
+	function push_type_query_mapping(node) {
+		if (!has_location(node)) return;
+		const { line, column } = node.loc.start;
+		for (const position of src_to_gen_map.get(`${line}:${column}`) ?? []) {
+			const start =
+				loc_to_offset(position.line, position.column, gen_line_offsets) - 'typeof '.length;
+			if (type_queries.has(start) || !generated_code.startsWith('typeof ', start)) continue;
+			type_queries.add(start);
+			mappings.push({
+				sourceOffsets: [node.start],
+				generatedOffsets: [start],
+				lengths: [node.end - node.start],
+				generatedLengths: ['typeof'.length],
+				data: { ...mapping_data_verify_only, customData: {} },
+			});
+		}
+	}
+
+	/**
+	 * Map the braces around a child that the type-only output passes through a
+	 * helper (see `add_component_types`) to the child: TypeScript reports a child
+	 * its component doesn't take on the braces.
+	 * @param {AST.Node} node
+	 * @returns {void}
+	 */
+	function push_wrapped_child_mapping(node) {
+		if (!has_location(node)) return;
+		const at = (
+			/** @type {AST.Position} */ { line, column },
+			/** @type {string} */ text,
+			shift = 0,
+		) =>
+			(src_to_gen_map.get(`${line}:${column}`) ?? [])
+				.map((position) => loc_to_offset(position.line, position.column, gen_line_offsets) + shift)
+				.find((offset) => generated_code.startsWith(text, offset));
+		const start = at(node.loc.start, '{');
+		const end = at(node.loc.end, '}', -1);
+		if (start === undefined || end === undefined) return;
+		const data = { ...mapping_data_verify_only, customData: {} };
+		mappings.push(
+			node.innerComments
+				? // Only the ends: the comment in the braces has a place of its own.
+					{
+						sourceOffsets: [node.start, node.end],
+						lengths: [0, 0],
+						generatedOffsets: [start, end + 1],
+						generatedLengths: [0, 0],
+						data,
+					}
+				: {
+						sourceOffsets: [node.start],
+						lengths: [node.end - node.start],
+						generatedOffsets: [start],
+						generatedLengths: [end + 1 - start],
+						data,
+					},
+		);
+		// The `{` and the helper after it start at the same place in the source, so
+		// the TypeScript 7 content mapper would leave the `{` out, and an error on
+		// it would go to the end of the child before. Volar ignores this mapping.
+		mappings.push({
+			sourceOffsets: [node.start],
+			lengths: [1],
+			generatedOffsets: [start],
+			generatedLengths: [1],
+			data: { customData: {} },
 		});
 	}
 
@@ -1856,6 +1942,13 @@ export function convert_source_map_to_mappings(
 		_(node, { visit, path }) {
 			add_line_comments_mapping(node);
 			add_preserved_comment_mappings(node);
+			if (node.metadata?.wraps_child) push_wrapped_child_mapping(node);
+			if (node.metadata?.maps_errors) push_type_query_mapping(node);
+			if (node.metadata?.maps_ends !== undefined) {
+				const mapping = push_points_mapping(node, node.metadata.maps_ends);
+				// A helper around an operand ends after the operand's end, at its `>`.
+				if (mapping && node.metadata.maps_ends) mapping.generatedOffsets[1] += '>'.length;
+			}
 
 			// Collect key node types: Identifiers, Literals, and JSX Elements
 			if (node.type === 'Identifier') {
@@ -4157,7 +4250,37 @@ export function convert_source_map_to_mappings(
 		mappings,
 		cssMappings,
 		scriptMappings,
+		...(uncheckedRanges.length > 0 ? { uncheckedRanges } : null),
 	};
+}
+
+/**
+ * The generated ranges errors can't be reported in, without the names in them
+ * that errors can land on.
+ *
+ * @param {number[]} starts
+ * @param {number[]} ends
+ * @param {number[]} name_starts
+ * @param {number[]} name_ends
+ * @returns {Array<[start: number, end: number]>}
+ */
+function unchecked_ranges(starts, ends, name_starts, name_ends) {
+	const events = [
+		...starts.map((at) => [at, 1]),
+		...ends.map((at) => [at, -1]),
+		...name_starts.map((at) => [at, -1000]),
+		...name_ends.map((at) => [at, 1000]),
+	].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+	/** @type {Array<[number, number]>} */
+	const ranges = [];
+	let depth = 0;
+	let start = 0;
+	for (const [at, change] of events) {
+		if (depth <= 0 && depth + change > 0) start = at;
+		else if (depth > 0 && depth + change <= 0 && at > start) ranges.push([start, at]);
+		depth += change;
+	}
+	return ranges;
 }
 
 /**

@@ -28,6 +28,18 @@ export const hono_dom_validation_work = { resolution_steps: 0, exposure_updates:
 
 const HONO_SERVER_SOURCE = 'hono/jsx';
 const HONO_DOM_SOURCE = 'hono/jsx/dom';
+
+/** Hono's own components that render their children, or a fallback. */
+const HONO_WRAPPERS = Object.fromEntries(
+	[HONO_SERVER_SOURCE, HONO_DOM_SOURCE, 'hono/jsx/streaming'].map((source) => [
+		source,
+		{
+			ErrorBoundary: { fallback: 'fallback' },
+			Fragment: {},
+			Suspense: { fallback: 'fallback' },
+		},
+	]),
+);
 const AST_METADATA_KEYS = new Set(['loc', 'start', 'end', 'metadata']);
 // Built-ins that write properties of their first argument.
 const HONO_PROPERTY_WRITERS = new Map([
@@ -127,6 +139,14 @@ function create_hono_platform(mode) {
 
 	return {
 		name: is_dom ? 'Hono JSX DOM' : 'Hono JSX',
+		componentTypes: {
+			element: `import('${jsx_source}/jsx-runtime').JSX.Element`,
+			node: `Exclude<import('hono/jsx').Child, undefined> | __TsrxElement`,
+			list: 'Array',
+			context: "import('hono/jsx').Context<any>",
+			wrappers: HONO_WRAPPERS,
+			keeps_component: { [HONO_SERVER_SOURCE]: ['memo'], [HONO_DOM_SOURCE]: ['memo'] },
+		},
 		imports: {
 			fragment: jsx_source,
 			// The server `Suspense` keeps the children's promises handled when

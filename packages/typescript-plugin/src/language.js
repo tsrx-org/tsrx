@@ -508,6 +508,7 @@ export class TSRXVirtualCode {
 				errors: [],
 				fatalError: error,
 				sourceAst: null,
+				uncheckedRanges: [],
 			};
 		}
 

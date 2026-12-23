@@ -10,6 +10,7 @@ import {
 	should_preserve_comment,
 	should_preserve_jsx_tooling_comment,
 } from '../../comment-utils.js';
+import { build_source_line_offsets } from '../../source-map-utils.js';
 import { has_location, is_organized_import } from '../../utils/ast.js';
 import { with_deferred_imports } from '../imports.js';
 import { get_directive_line, print_on_directive_line } from './directive-line.js';
@@ -184,6 +185,26 @@ export function tsx_with_ts_locations(
 	};
 
 	/**
+	 * Write the tooling comments between two JSX children, in block form.
+	 * @param {any} node
+	 * @param {ESRap.Context} context
+	 */
+	const write_inner_comments = (node, context) => {
+		if (!emitted_comments || !preserve_owner_comments) return;
+		for (const comment of /** @type {AST.CommentWithLocation[]} */ (node.innerComments ?? [])) {
+			if (!should_preserve_jsx_tooling_comment(comment) || comment.value.includes('*/')) continue;
+			const key = `${comment.start}:${comment.end}:${comment.type}:${comment.value}`;
+			if (emitted_comments.has(key)) continue;
+			emitted_comments.add(key);
+			if (comment.loc) context.location(comment.loc.start.line, comment.loc.start.column);
+			context.write(
+				comment.type === 'Line' ? `/* ${comment.value.trim()} */` : `/*${comment.value}*/`,
+			);
+			if (comment.loc) context.location(comment.loc.end.line, comment.loc.end.column);
+		}
+	};
+
+	/**
 	 * Write the rest of the line after an import or a re-export as written, when
 	 * it has only comments and spaces. TypeScript then keeps a comment with its
 	 * import when Organize Imports moves the import. The line is then the same
@@ -348,6 +369,8 @@ export function tsx_with_ts_locations(
 		write_source_text(source.slice(offset, node.end), context);
 	};
 
+	const marker_line = type_only && source !== undefined ? unchecked_marker_line(source) : 0;
+
 	/** @type {ESRap.Visitors<AST.Node>} */
 	const wrappers = {
 		// esrap prints `import { a as a }` and `export { a as a }` as `{ a }`,
@@ -419,6 +442,14 @@ export function tsx_with_ts_locations(
 			}
 			const program = type_only && source !== undefined ? with_import_blocks(node, source) : node;
 			/** @type {NonNullable<typeof base.Program>} */ (base.Program)(program, context);
+			// The declarations `add_component_types` gives the module.
+			const { declarations } = node.metadata ?? {};
+			if (!type_only || !declarations) return;
+			context.newline();
+			context.location(marker_line, UNCHECKED_RANGE.start);
+			context.newline();
+			context.write(declarations);
+			context.location(marker_line, UNCHECKED_RANGE.end);
 		},
 		// The editor output writes an import or a re-export as it is in the
 		// source: TypeScript 7 applies an Organize Imports edit only to text that
@@ -705,19 +736,17 @@ export function tsx_with_ts_locations(
 		// in `plugin.js`). In the editor's TypeScript, a tooling comment there
 		// prints inside it in block form, `{/* @ts-expect-error */}`, which
 		// TypeScript applies to the next line, as in TSX.
-		JSXEmptyExpression: (node, context) => {
-			if (!emitted_comments || !preserve_owner_comments) return;
-			for (const comment of /** @type {AST.CommentWithLocation[]} */ (node.innerComments ?? [])) {
-				if (!should_preserve_jsx_tooling_comment(comment) || comment.value.includes('*/')) continue;
-				const key = `${comment.start}:${comment.end}:${comment.type}:${comment.value}`;
-				if (emitted_comments.has(key)) continue;
-				emitted_comments.add(key);
-				if (comment.loc) context.location(comment.loc.start.line, comment.loc.start.column);
-				context.write(
-					comment.type === 'Line' ? `/* ${comment.value.trim()} */` : `/*${comment.value}*/`,
-				);
-				if (comment.loc) context.location(comment.loc.end.line, comment.loc.end.column);
-			}
+		JSXEmptyExpression: write_inner_comments,
+
+		// `component-types.js` puts the comment between two children at the end of
+		// the braces of the first one.
+		JSXExpressionContainer: (node, context) => {
+			if (!node.innerComments?.length) return base.JSXExpressionContainer?.(node, context);
+			context.write('{');
+			context.visit(node.expression);
+			context.write(' ');
+			write_inner_comments(node, context);
+			context.write('}');
 		},
 
 		// Text prints from `raw`, as JSX printers do: `value` has its character
@@ -744,6 +773,10 @@ export function tsx_with_ts_locations(
 			for (const attribute of node.attributes) {
 				context.write(' ');
 				context.visit(attribute);
+			}
+			if (node.innerComments?.length) {
+				context.write(' ');
+				write_inner_comments(node, context);
 			}
 			if (node.selfClosing) {
 				context.write(' /');
@@ -833,6 +866,8 @@ export function tsx_with_ts_locations(
 			}
 		},
 		_(node, context, visit) {
+			const range = type_only && source !== undefined ? get_unchecked_range(node) : null;
+			if (range) context.location(marker_line, range.start);
 			mark_semicolon_free(node);
 			const covered = preserve_owner_comments && write_leading_comments(node, context);
 			// esrap's `_` maps the start and end of every located node. A program's
@@ -846,6 +881,7 @@ export function tsx_with_ts_locations(
 				visit(node);
 			}
 			if (preserve_owner_comments) write_rest_of_line(node, context);
+			if (range) context.location(marker_line, range.end);
 		},
 	};
 
@@ -880,6 +916,25 @@ export function tsx_with_ts_locations(
 		},
 	});
 	return visitors;
+}
+
+/**
+ * The generated code of a node an error can't be reported in, or of a name in
+ * such code that one can, marked in the source map on a line after the
+ * source's last.
+ *
+ * @param {AST.Node} node
+ */
+function get_unchecked_range(node) {
+	const { unchecked, checked } = node.metadata ?? {};
+	return checked ? { start: 2, end: 3 } : unchecked ? UNCHECKED_RANGE : null;
+}
+
+const UNCHECKED_RANGE = { start: 0, end: 1 };
+
+/** @param {string} source */
+export function unchecked_marker_line(source) {
+	return build_source_line_offsets(source).length + 1;
 }
 
 /**

@@ -62,8 +62,11 @@ const EVERY_FORM = `component A<T>(
 	...rest: Rest
 ) {
 	const show = (title: string) => ({ title, size });
-	component B(size: string, ...{ id }: Rest) { return <i id={id}>{size}{title}</i>; }
-	return <Icon {...rest} {title}>{show(label)}{items.length}{name}{first}</Icon>;
+	function create() {
+		component B(size: string, ...{ id }: Rest) { return <i id={id}>{size}{title}</i>; }
+		return B;
+	}
+	return <Icon {...rest} {title}>{show(label)}{create}{items.length}{name}{first}</Icon>;
 }`;
 
 describe('lowerComponents', () => {
@@ -152,16 +155,17 @@ describe('lowerComponents', () => {
 		['a pattern', '[size] = [2];'],
 		['a cast', '(size as any) = 2;'],
 		['a loop', 'for (size of [2]) {}'],
-	])('reports an assignment to a prop that is read live: %s', (_, statement) => {
+	])('reports an assignment to a prop: %s', (_, statement) => {
 		const source = `component A(size: number) { ${statement} return size; }`;
 		expect(() => lower(source, { liveProps: LIVE_PROPS })).toThrow(
 			expect.objectContaining({ code: 'TSRX4005', pos: source.indexOf('size', 25) }),
 		);
-		// Type-only output keeps the props as written, and reports it too.
+		// Output that keeps the props as written reports it too.
 		const errors = /** @type {CompileError[]} */ ([]);
 		const code = lower(source, { typeOnly: true, liveProps: LIVE_PROPS, errors });
 		expect(errors).toMatchObject([{ code: 'TSRX4005', pos: source.indexOf('size', 25) }]);
-		expect(code).toBe(lower(source));
+		expect(code).toBe(lower(source, { errors }));
+		expect(errors).toHaveLength(2);
 	});
 
 	it('keeps an assignment to a name of an inner scope', () => {
@@ -179,10 +183,11 @@ describe('lowerComponents', () => {
 		'component A() renders B @{ <B /> }',
 		'component A(item: renders? B) @{ <i>{item}</i> }',
 		'type T = renders* B; component A() @{ <i /> }',
-	])('leaves a `renders` type for the analysis to report: `%s`', (source) => {
-		const lowered = lowerComponents(parseModule(source, 'App.tsrx'), 'App.tsrx');
-		expect(() => analyzeTsrx(lowered, 'App.tsrx')).toThrow(
+	])('is what compiles a `renders` type: `%s`', (source) => {
+		const ast = parseModule(source, 'App.tsrx');
+		expect(() => analyzeTsrx(ast, 'App.tsrx')).toThrow(
 			expect.objectContaining({ code: 'TSRX4007' }),
 		);
+		expect(() => analyzeTsrx(lowerComponents(ast, 'App.tsrx'), 'App.tsrx')).not.toThrow();
 	});
 });
