@@ -1801,7 +1801,7 @@
         },
         {
           "name": "meta.definition.function.js entity.name.function.js",
-          "match": "[_$[:alpha:]][_$[:alnum:]]*(?=(?:[ \\t]|/\\*(?:[^*]|\\*(?!/))*\\*/)*[<(])"
+          "match": "[_$[:alpha:]][_$[:alnum:]]*(?=[ \\t]*(?:[<(]|/[*/]|$))"
         },
         {
           "include": "#tsrx-template-block-directive"

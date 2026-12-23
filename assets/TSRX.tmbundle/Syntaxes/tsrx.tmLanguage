@@ -984,7 +984,7 @@
 				</dict>
 				<dict>
 					<key>match</key>
-					<string>[_$[:alpha:]][_$[:alnum:]]*(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)*[&lt;(])</string>
+					<string>[_$[:alpha:]][_$[:alnum:]]*(?=[ \t]*(?:[&lt;(]|/[*/]|$))</string>
 					<key>name</key>
 					<string>meta.definition.function.js entity.name.function.js</string>
 				</dict>

@@ -628,14 +628,16 @@ describe('TSRX TextMate grammar: components and render types (#1648)', () => {
 				'const a = 1',
 				'component /* c */ Card(range /* c */ as /* c */ { min }: R) renders /* c */ B {}',
 				'export default /* c */ component Panel() {}',
+				'component /* c */ Chart',
+				'(id: string) {}',
 				'type T = renders? /* c */ A;',
 			].join('\n'),
 		);
 
-		for (const occurrence of [0, 1]) {
+		for (const occurrence of [0, 1, 2]) {
 			expect(find(tokens, 'component', occurrence).scopes).toContain(COMPONENT);
 		}
-		for (const name of ['Card', 'Panel']) {
+		for (const name of ['Card', 'Panel', 'Chart']) {
 			expect(find(tokens, name).scopes).toContain('entity.name.function.js');
 		}
 		expect(find(tokens, 'range').scopes).toContain('variable.object.property.js');
