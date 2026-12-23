@@ -417,11 +417,11 @@ export default defineConfig({
 			{
 				test: {
 					name: 'prettier-plugin-3.6',
-					include: ['packages/prettier-plugin/tests/import-types.test.js'],
+					include: ['packages/prettier-plugin/tests/{components,import-types}.test.js'],
 					environment: 'node',
 				},
 				// Use the older formatter and its printer, parsers, and document helpers
-				// throughout the plugin. Only the import-type compatibility tests run here.
+				// throughout the plugin. Only the import-type and component tests run here.
 				resolve: {
 					alias: [{ find: /^prettier(?=\/|$)/u, replacement: 'prettier-3-6' }],
 				},

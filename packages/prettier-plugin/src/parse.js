@@ -594,22 +594,6 @@ class Adapter {
 			return this.visit(node.typeAnnotation);
 		}
 
-		// The printer doesn't know these yet, and Prettier's would print code that
-		// no longer parses.
-		if (
-			node.type === 'ComponentDeclaration' ||
-			(node.type === 'TSTypeOperator' && node.operator.startsWith('renders'))
-		) {
-			throw createParseError(
-				/** @type {ParseError} */ (
-					Object.assign(
-						new Error("Prettier doesn't format 'component' declarations and 'renders' types yet."),
-						{ pos: node.start, end: node.end, loc: node.loc },
-					)
-				),
-			);
-		}
-
 		// A modifier the core parser's tree leaves out, which Prettier's own
 		// parser rejects (`declare public class A {}` in a `declare namespace`).
 		// TypeScript reports only the declaration's first modifier error, which
