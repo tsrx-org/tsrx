@@ -83,7 +83,7 @@ export async function generate_docs_index() {
 TSRX is a TypeScript language extension for authoring declarative UI in .tsrx files. It adds a small set of syntax forms on top of TypeScript, while letting each target compiler define the runtime semantics.
 
 Core ideas:
-- Components are ordinary TypeScript functions. Use a JSX statement container, \`@{ ... }\`, when the function body is mostly TSRX setup plus one rendered output.
+- \`component\` is the recommended way to write a component, on a target whose release compiles it. None does yet, so write components as ordinary TypeScript functions for now. Use a JSX statement container, \`@{ ... }\`, when the function body is mostly TSRX setup plus one rendered output.
 - JSXElement, JSXFragment, JSXText, JSXExpressionContainer, attributes, and spreads use the standard JSX node family.
 - A mixed setup/template scope must finish with exactly one output node: a JSXElement, JSXFragment, or JSX control-flow expression. Wrap plain text, expression containers, or multiple siblings in a fragment.
 - Template control flow uses directive expressions: \`@if\`, \`@for\`, \`@switch\`, and \`@try\`; every directive body uses a \`{...}\` template block.
@@ -94,11 +94,12 @@ Source: website-tsrx/src/pages/specification.tsrx`,
 		},
 		{
 			slug: 'components',
-			title: 'Function Components',
-			use_cases: 'components, functions, props, authoring .tsrx files, jsx return syntax',
-			content: `# Function Components
+			title: 'Components',
+			use_cases:
+				'components, functions, props, authoring .tsrx files, jsx return syntax, component declarations, component keyword, renders types, TSRX4007',
+			content: `# Components
 
-Author UI as ordinary TypeScript functions. Components can return JSX directly, or use a JSX statement container when setup and output should live together.
+\`component\` declarations are the recommended way to write a component, on a target whose release compiles them. No released target does yet, so author UI as ordinary TypeScript functions for now. Components can return JSX directly, or use a JSX statement container when setup and output should live together.
 
 \`\`\`tsx
 export function Button({ label }: { label: string }) @{
@@ -109,6 +110,10 @@ export function Button({ label }: { label: string }) @{
 Inside \`@{ ... }\`, put any setup statements first and end with one rendered output node. No JavaScript setup can appear after that output.
 
 If a normal function body contains setup statements followed by bare TSRX output, add the missing \`@\` before the opening brace. Plain \`{ ... }\` is JavaScript; \`@{ ... }\` is the statement-container form.
+
+A \`component\` declaration lists its props as parameters, as in \`component Header(title: string) @{ <h1>{title}</h1> }\`, and \`renders\` types say what a component renders. TSRX parses and formats both, but React, Preact, Solid, Vue, and Hono report \`TSRX4007\` for them, and Ripple and Octane report a syntax error. Do not generate this syntax yet. Write a function component instead.
+
+Once a target compiles \`component\`, function components stay there for compatibility and migration, and are not recommended for new code. Both forms can be used in one file, so do not convert existing components unless the user asks.
 
 Source: website-tsrx/src/pages/specification.tsrx#components`,
 		},
@@ -170,7 +175,7 @@ function App() @{
 
 \`@{ ... }\` is a JSX statement container. A normal JSX fragment, element body, or control-flow branch can also contain setup before output, but that scope must still end with one output node. Use a fragment when the output is text, an expression container, or multiple siblings.
 
-When generating code, prefer \`function Component(props) @{ ... }\` for component bodies that need hooks, setup, guard returns, and final template output together. Do not silently drop the \`@\`; the compiler treats plain braces as a normal JavaScript function body.
+When generating code for a target that doesn't compile \`component\` declarations, which is every released target today, prefer \`function Component(props) @{ ... }\` for component bodies that need hooks, setup, guard returns, and final template output together. Do not silently drop the \`@\`; the compiler treats plain braces as a normal JavaScript function body.
 
 Specification grammar:
 

@@ -1,7 +1,7 @@
 import { highlight_tsrx } from '../lib/code-highlight.ts';
 
 const SNIPPET_HTML = highlight_tsrx(
-	`export function Greeting({ name }: { name?: string }) @{
+	`export component Greeting(name?: string) @{
   const message = name ? \`Hello, \${name}\` : 'Hello, stranger';
 
   <>
@@ -17,7 +17,7 @@ const SNIPPET_HTML = highlight_tsrx(
 );
 
 const INLINE_LOCALS_HTML = highlight_tsrx(
-	`function Cart({ items }: { items: Item[] }) @{
+	`component Cart(items: Item[]) @{
   const subtotal = items.reduce((sum, item) => sum + item.price, 0);
   const discount = subtotal > 100 ? 0.1 : 0;
 
@@ -30,7 +30,7 @@ const INLINE_LOCALS_HTML = highlight_tsrx(
 );
 
 const COLOCATION_HTML = highlight_tsrx(
-	`function UserList({ users, showBio }: Props) @{
+	`component UserList(users: User[], showBio: boolean) @{
   @for (const user of users) {
     const initials = user.name.slice(0, 2).toUpperCase();
     const role = user.admin ? 'Admin' : 'Member';
@@ -51,6 +51,20 @@ const COLOCATION_HTML = highlight_tsrx(
       }
     </div>
   }
+}`,
+);
+
+const RENDER_TYPES_HTML = highlight_tsrx(
+	`component MenuItem(label: string) @{
+  <li>{label}</li>
+}
+
+component Menu(children: renders* MenuItem) @{
+  <ul>{children}</ul>
+}
+
+component SignOutItem() renders MenuItem @{
+  <MenuItem label="Sign out" />
 }`,
 );
 
@@ -205,6 +219,33 @@ export const IndexPage = () => @{
 					<pre class="code-block">
 						<code innerHTML={INLINE_LOCALS_HTML} />
 					</pre>
+				</section>
+				<section class="readable-section section-shell">
+					<p class="eyebrow">Composition</p>
+					<h2 class="section-heading">Components that say what they render.</h2>
+					<p class="section-body">
+						A <code class="inline-code">component</code> lists its props as parameters, and{' '}
+						<code class="inline-code">renders</code> says what a component renders or what a prop
+						accepts. Below, a <code class="inline-code">Menu</code> takes{' '}
+						<code class="inline-code">MenuItem</code> elements, and{' '}
+						<code class="inline-code">SignOutItem</code> fits because it declares that it renders
+						one. A plain <code class="inline-code">{'<li>'}</code> is a type error.
+					</p>
+					<pre class="code-block">
+						<code innerHTML={RENDER_TYPES_HTML} />
+					</pre>
+					<p class="section-body">
+						<code class="inline-code">component</code> is how we recommend writing components on
+						React, Preact, Solid, Vue, and Hono. Function components still compile, so existing code
+						keeps working and you can move over one component at a time. Ripple and Octane don't
+						compile <code class="inline-code">component</code> yet, so components are functions
+						there.
+					</p>
+					<p class="section-body">
+						<a class="cta-link" href="/blog/bringing-back-component">
+							Read the announcement →
+						</a>
+					</p>
 				</section>
 				<section class="readable-section section-shell" id="tooling">
 					<p class="eyebrow">Tooling and adoption</p>

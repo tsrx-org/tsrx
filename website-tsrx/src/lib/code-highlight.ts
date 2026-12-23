@@ -15,6 +15,7 @@ const KEYWORDS = new Set([
 	'let',
 	'new',
 	'of',
+	'renders',
 	'this',
 	'type',
 	'typeof',

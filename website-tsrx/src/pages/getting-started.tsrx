@@ -292,7 +292,7 @@ export const theme = <style>
 // panel.tsrx
 import { theme } from './theme.tsrx';
 
-export function Panel() @{
+export component Panel() @{
   <>
     <style apply={theme}>
       /* scope A; also stamps theme.$class on every element of A */
@@ -302,7 +302,7 @@ export function Panel() @{
   </>
 }
 
-export function OptIn() @{
+export component OptIn() @{
   <div className={theme.$class}>Green: opted in with $class</div>
 }`,
 );
@@ -317,7 +317,7 @@ export const theme = <style>
 // panel.tsrx
 import { theme } from './theme.tsrx';
 
-export function Panel() @{
+export component Panel() @{
   <>
     <style apply={theme}>
       /* scope A; also stamps theme.$class on every element of A */
@@ -327,7 +327,7 @@ export function Panel() @{
   </>
 }
 
-export function OptIn() @{
+export component OptIn() @{
   <div class={theme.$class}>Green: opted in with $class</div>
 }`,
 );
@@ -398,7 +398,7 @@ export function GettingStartedPage() @{
 			<title>TSRX | Getting Started</title>
 			<meta
 				name="description"
-				content="Get started with TSRX: install with Octane, React, Preact, Solid, Vue, or Ripple for Vite, Rspack, Turbopack, or Bun, learn the function-return syntax, and explore inline template control flow."
+				content="Get started with TSRX: install with Octane, React, Preact, Solid, Vue, or Ripple for Vite, Rspack, Turbopack, or Bun, learn the component syntax, and explore inline template control flow."
 			/>
 		</head>
 		<div class="app-shell">
@@ -857,7 +857,12 @@ export function GettingStartedPage() @{
 								The Ripple framework ships with TSRX support as standard. If you're using Ripple
 								with <code class="inline-code">@ripple-ts/vite-plugin</code>,{' '}
 								<code class="inline-code">.tsrx</code> files work out of the box — no additional
-								packages needed.
+								packages needed. Ripple doesn't compile the{' '}
+								<code class="inline-code">component</code> keyword yet, so write components as{' '}
+								<a class="inline-link" href="/features#function-components">
+									functions
+								</a>{' '}
+								there.
 							</p>
 						</section>
 
@@ -881,7 +886,14 @@ export function GettingStartedPage() @{
 							<pre class="code-block">
 								<code innerHTML={OCTANE_VITE_CONFIG_HTML} />
 							</pre>
-							<p class="section-body">Mount a TSRX component with Octane's root API:</p>
+							<p class="section-body">
+								Octane doesn't compile the <code class="inline-code">component</code> keyword yet,
+								so write components as{' '}
+								<a class="inline-link" href="/features#function-components">
+									functions
+								</a>{' '}
+								there. Mount a TSRX component with Octane's root API:
+							</p>
 							<pre class="code-block">
 								<code innerHTML={OCTANE_MOUNT_HTML} />
 							</pre>

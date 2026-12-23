@@ -1,9 +1,8 @@
 import type { Tracked } from 'ripple';
-import { bindNode, bindValue, effect, track } from 'ripple';
+import { bindNode, bindValue, effect, track, untrack } from 'ripple';
 
-import { DEFAULT_DEMO_SOURCE } from '../lib/demo.ts';
-import { DEMO_SNIPPETS } from '../lib/demo-snippets.ts';
-import { DEMO_TARGET_OPTIONS } from '../lib/demo-targets.ts';
+import { DEMO_SNIPPETS, get_snippet_source, is_snippet_source } from '../lib/demo-snippets.ts';
+import { COMPONENT_TARGETS, DEMO_TARGET_OPTIONS } from '../lib/demo-targets.ts';
 
 const MAX_SOURCE_LENGTH = 12000;
 const DEBOUNCE_MS = 280;
@@ -11,6 +10,7 @@ const HASH_DEBOUNCE_MS = 400;
 const CUSTOM_SNIPPET_VALUE = '__custom';
 const EMPTY_DEMO_SOURCE = '';
 const TARGET_OPTIONS = DEMO_TARGET_OPTIONS;
+const DEFAULT_TARGET = 'react';
 const TARGET_LABELS: Record<string, string> = Object.fromEntries(
 	TARGET_OPTIONS.map((target) => [target.value, target.outputLabel]),
 );
@@ -26,9 +26,9 @@ function get_first_available_snippet(target: string) {
 	return DEMO_SNIPPETS.find((snippet) => is_snippet_available_for_target(snippet, target)) ?? null;
 }
 
-function get_snippet_value_for_source(source: string): string {
+function get_snippet_value_for_source(source: string, target: string): string {
 	for (const snippet of DEMO_SNIPPETS) {
-		if (snippet.source === source) {
+		if (get_snippet_source(snippet, target) === source) {
 			return snippet.value;
 		}
 	}
@@ -75,10 +75,14 @@ export function CompilerDemo() @{
 
 	const initial_hash =
 		typeof window !== 'undefined' ? decode_hash(window.location.hash.slice(1)) : null;
-	const initial_source = initial_hash?.source ?? DEFAULT_DEMO_SOURCE;
+	const initial_target = initial_hash?.target ?? DEFAULT_TARGET;
+	const initial_source =
+		initial_hash?.source ?? get_snippet_source(DEMO_SNIPPETS[0], initial_target);
 
-	let selected_target: Tracked<string> = track(initial_hash?.target ?? 'react');
-	let selected_snippet: Tracked<string> = track(get_snippet_value_for_source(initial_source));
+	let selected_target: Tracked<string> = track(initial_target);
+	let selected_snippet: Tracked<string> = track(
+		get_snippet_value_for_source(initial_source, initial_target),
+	);
 
 	let status: Tracked<string> = track('Hydrating compiler...');
 	let error_message: Tracked<string> = track('');
@@ -380,11 +384,18 @@ export function CompilerDemo() @{
 			const fallback = get_first_available_snippet(selected_target.value);
 			if (fallback) {
 				selected_snippet.value = fallback.value;
-				if (fallback.source !== latest_source) {
-					load_source(fallback.source);
+				const source = get_snippet_source(fallback, selected_target.value);
+				if (source !== latest_source) {
+					load_source(source);
 				}
 			} else {
 				selected_snippet.value = CUSTOM_SNIPPET_VALUE;
+			}
+		} else if (snippet && is_snippet_source(snippet, latest_source)) {
+			// The new target may need the example in its other form.
+			const source = get_snippet_source(snippet, selected_target.value);
+			if (source !== latest_source) {
+				load_source(source);
 			}
 		}
 
@@ -410,11 +421,16 @@ export function CompilerDemo() @{
 			return;
 		}
 
-		if (snippet.source === latest_source) {
+		// Untracked, so that changing the target keeps an edited example.
+		const source = get_snippet_source(
+			snippet,
+			untrack(() => selected_target.value),
+		);
+		if (source === latest_source) {
 			return;
 		}
 
-		load_source(snippet.source);
+		load_source(source);
 	});
 
 	<>
@@ -422,6 +438,12 @@ export function CompilerDemo() @{
 			<div class="demo-header">
 				<div>
 					<p class="demo-kicker">TSRX Playground</p>
+					@if (!COMPONENT_TARGETS.includes(selected_target.value)) {
+						<p class="demo-note">
+							{TARGET_OPTIONS.find((option) => option.value === selected_target.value)!.label}{' '}
+							doesn't compile <code>component</code> yet, so its examples use functions.
+						</p>
+					}
 				</div>
 				<div class="demo-toolbar">
 					<label class="snippet-picker">
@@ -533,6 +555,13 @@ export function CompilerDemo() @{
 				letter-spacing: 0.18em;
 				text-transform: uppercase;
 				color: #6e44df;
+			}
+
+			.demo-note {
+				margin: 0;
+				font-size: 0.9rem;
+				line-height: 1.5;
+				color: rgba(26, 22, 64, 0.74);
 			}
 
 			.demo-header h2 {

@@ -584,10 +584,16 @@ and a reactive block on Ripple.
 
 ## Core Syntax
 
-### Components are ordinary functions
+### Components
 
-Components are ordinary JavaScript or TypeScript functions. Prefer function
-declarations for exported components. Return a single element directly when that
+`component Name(title: string) @{ ... }` is the recommended way to write a
+component, on a target whose release compiles it. **No released target does yet**,
+so write components as functions for now; see "Component declarations and render
+types" below. Once a target compiles `component`, function components stay there
+for compatibility and migration, and are not recommended for new code.
+
+A function component is an ordinary JavaScript or TypeScript function. Prefer
+function declarations for exported components. Return a single element directly when that
 is all you need, and use a statement container when setup statements or multiple
 rendered siblings belong with the template.
 
@@ -627,13 +633,76 @@ const icon = <svg aria-hidden="true" />;
 
 **LLM DON'T:**
 
-- Do not invent a custom declaration form for components.
+- Do not write `component` declarations or `renders` types yet: no released target compiles them.
+- Do not invent a declaration form for components.
 - Do not wrap a statement container in an empty fragment just to make a component body.
 - Do not mix special declaration examples with function-based examples.
 - Do not add a separate delimiter between setup and output; ordering provides the boundary.
 - Do not make a standalone `{expr}` expression container the single output after setup; wrap it in a fragment.
 - Do not put JavaScript statements, control flow, or `{expr}` interpolation
   inside `<style>` blocks.
+
+### Component declarations and render types (not compiled yet)
+
+**Do not generate this syntax yet.** `component` is the recommended way to write
+a component, but only on a target whose release compiles it, and none does yet.
+TSRX parses, formats, and highlights `component` declarations and `renders` types.
+React, Preact, Solid, Vue, and Hono report the `TSRX4007` error for them; Ripple
+and Octane report a syntax error. Write a function component instead. If a file
+already uses this syntax and fails with `TSRX4007`, tell the user that no released
+target compiles it yet, and offer to rewrite it as a function.
+
+Function components keep working on every target, and are kept for compatibility
+and migration. Both forms can be used in one file, and each can render the other,
+so do not convert existing components unless the user asks.
+
+This section is for reading such code. The syntax follows Flow's component syntax:
+
+```tsrx
+component Header(title: string) @{
+	<h1>{title}</h1>
+}
+
+component AccountHeader(name: string) renders Header @{
+	<Header title={name} />
+}
+
+component Page(header: renders Header, children: renders* Section) @{
+	<main>
+		{header}
+		{children}
+	</main>
+}
+```
+
+- A name is required and starts with a capital letter. There is no expression
+  form, and no `async` or `declare` form.
+- Each parameter is one prop, and needs a type. Callers pass props by name, so
+  the order doesn't matter: `<Header title="Hi" />`.
+- A parameter can be optional (`hint?: string`), have a default
+  (`size: number = 20`), rename its prop (`'aria-label' as ariaLabel?: string`),
+  destructure it (`range as { min, max }: Range`), or collect the rest
+  (`...rest: InputProps`). Two parameters can't take the same prop.
+- `ref` is a prop like any other. There is no `forwardRef`: a `ref` prop needs
+  React 19, or a target that passes `ref` as a prop.
+- The body is a function's body: `{ ... }` with `return`, or `@{ ... }`. There is
+  no return type.
+- `renders Header` is one element of `Header`, or of a component that declares it
+  renders `Header`. `renders? Header` also allows nothing. `renders* Header`
+  allows any number, or none.
+- `renders` goes after a component's parameters, for what the component renders,
+  or in a type, for what a value holds. It takes the name of a `component`, a type
+  parameter, `'svg'`, or a union of these in parentheses:
+  `renders (Header | Banner)`.
+- Only a `component` can declare what it renders. A function can't.
+- Both words are syntax in `.tsrx` files only, never in `.ts` or `.tsx`.
+- This is not the `component` form that TSRX removed in May 2026, which had no
+  visible `return`. Do not write that form.
+
+Errors in the syntax: `TSRX4004` (a lowercase name, a modifier, or a return
+type), `TSRX4005` (a parameter with no type, a pattern or string with no `as`, or
+a repeated prop), and `TSRX4006` (something `renders` can't take). The design, with
+the rules that aren't checked yet: https://github.com/tsrx-org/tsrx/issues/1648.
 
 ### Expression outside, statements inside `@{...}`
 
