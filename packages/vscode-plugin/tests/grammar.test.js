@@ -686,6 +686,24 @@ describe('TSRX TextMate grammar: components and render types (#1648)', () => {
 		expect(highlighted).toEqual([]);
 	});
 
+	it('does not take a reserved word for a component name', () => {
+		const tokens = tokenize(
+			[
+				'component if (ready) {}',
+				'component /* c */ return',
+				'export component class {}',
+				'const a = 1',
+				'component function b() {}',
+			].join('\n'),
+		);
+
+		expect(find(tokens, 'if').scopes).toContain('keyword.control.conditional.js');
+		expect(find(tokens, 'return').scopes).toContain('keyword.control.flow.js');
+		for (const occurrence of [0, 1, 2, 3]) {
+			expect(find(tokens, 'component', occurrence).scopes).not.toContain(COMPONENT);
+		}
+	});
+
 	it('starts a component on the line after a statement with no semicolon', () => {
 		const tokens = tokenize(['const a = 1', 'component A() {}'].join('\n'));
 

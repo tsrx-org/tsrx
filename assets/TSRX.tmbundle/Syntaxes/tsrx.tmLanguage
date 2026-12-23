@@ -619,7 +619,7 @@
 					<key>begin</key>
 					<string>(?&lt;=:)\s*</string>
 					<key>end</key>
-					<string>(?=\s|[;),}\]:\-\+]|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
+					<string>(?=\s|[;),}\]:\-\+]|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
 					<key>patterns</key>
 					<array>
 						<dict>
@@ -936,7 +936,7 @@
 		<key>component-declaration</key>
 		<dict>
 			<key>begin</key>
-			<string>(?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(?:(\bexport)\s+(?:(default)\s+)?)?(component)(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])(?:[ \t]+((?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]][_$[:alnum:]]*))?</string>
+			<string>(?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(?:(\bexport)\s+(?:(default)\s+)?)?(component)(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])(?:[ \t]+([_$[:alpha:]][_$[:alnum:]]*))?</string>
 			<key>beginCaptures</key>
 			<dict>
 				<key>1</key>
@@ -961,7 +961,7 @@
 				</dict>
 			</dict>
 			<key>end</key>
-			<string>(?=;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))|(?&lt;=\})</string>
+			<string>(?=;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))|(?&lt;=\})</string>
 			<key>name</key>
 			<string>meta.function.js</string>
 			<key>patterns</key>
@@ -1148,7 +1148,7 @@
 				</dict>
 			</dict>
 			<key>end</key>
-			<string>(?=@\{|[{};]|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
+			<string>(?=@\{|[{};]|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
 			<key>name</key>
 			<string>meta.return.type.js</string>
 			<key>patterns</key>
@@ -1262,7 +1262,7 @@
 						</dict>
 					</dict>
 					<key>end</key>
-					<string>(?=[;}]|$|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
+					<string>(?=[;}]|$|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
 					<key>patterns</key>
 					<array>
 						<dict>
@@ -2602,7 +2602,7 @@
 						</dict>
 					</dict>
 					<key>end</key>
-					<string>(?=$|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
+					<string>(?=$|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
 					<key>name</key>
 					<string>meta.export.default.js</string>
 					<key>patterns</key>
@@ -2623,7 +2623,7 @@
 				</dict>
 				<dict>
 					<key>begin</key>
-					<string>(?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(export)(?:\s+(type))?\b(?!(\$)|(\s*:))((?=\s*[\{*])|((?=\s*[_$[:alpha:]][_$[:alnum:]]*(\s|,))(?!\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b)))</string>
+					<string>(?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(export)(?:\s+(type))?\b(?!(\$)|(\s*:))((?=\s*[\{*])|((?=\s*[_$[:alpha:]][_$[:alnum:]]*(\s|,))(?!\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b)))</string>
 					<key>beginCaptures</key>
 					<dict>
 						<key>1</key>
@@ -2638,7 +2638,7 @@
 						</dict>
 					</dict>
 					<key>end</key>
-					<string>(?=$|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
+					<string>(?=$|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
 					<key>name</key>
 					<string>meta.export.js</string>
 					<key>patterns</key>
@@ -3613,7 +3613,7 @@
 				</dict>
 			</dict>
 			<key>end</key>
-			<string>(?=;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))|(?&lt;=\})</string>
+			<string>(?=;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))|(?&lt;=\})</string>
 			<key>name</key>
 			<string>meta.function.js</string>
 			<key>patterns</key>
@@ -3834,7 +3834,7 @@
 				</dict>
 			</dict>
 			<key>end</key>
-			<string>(?=;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))|(?&lt;=\})</string>
+			<string>(?=;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))|(?&lt;=\})</string>
 			<key>name</key>
 			<string>meta.function.js</string>
 			<key>patterns</key>
@@ -6531,7 +6531,7 @@
 				</dict>
 			</dict>
 			<key>end</key>
-			<string>(?&lt;=\})|(?=;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
+			<string>(?&lt;=\})|(?=;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
 			<key>name</key>
 			<string>meta.namespace.declaration.js</string>
 			<key>patterns</key>
@@ -10140,7 +10140,7 @@
 				</dict>
 			</dict>
 			<key>end</key>
-			<string>(?=\}|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
+			<string>(?=\}|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
 			<key>name</key>
 			<string>meta.type.declaration.js</string>
 			<key>patterns</key>
@@ -10170,7 +10170,7 @@
 						</dict>
 					</dict>
 					<key>end</key>
-					<string>(?=\}|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
+					<string>(?=\}|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
 					<key>patterns</key>
 					<array>
 						<dict>
@@ -10191,7 +10191,7 @@
 						</dict>
 					</dict>
 					<key>end</key>
-					<string>(?=\}|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
+					<string>(?=\}|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
 					<key>patterns</key>
 					<array>
 						<dict>
@@ -11197,7 +11197,7 @@
 				</dict>
 			</dict>
 			<key>end</key>
-			<string>(?=[,);}\]=&gt;:&amp;|{\?]|(extends\s+)|$|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
+			<string>(?=[,);}\]=&gt;:&amp;|{\?]|(extends\s+)|$|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))</string>
 			<key>patterns</key>
 			<array>
 				<dict>
@@ -11225,7 +11225,7 @@
 					<key>begin</key>
 					<string>(?=(?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(?:(\bexport)\s+)?(?:(\bdeclare)\s+)?\b(var|let)(?![_$[:alnum:]])(?:(?=\.\.\.)|(?!\.)))</string>
 					<key>end</key>
-					<string>(?!(?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(?:(\bexport)\s+)?(?:(\bdeclare)\s+)?\b(var|let)(?![_$[:alnum:]])(?:(?=\.\.\.)|(?!\.)))((?=^|;|}|((?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(of|in)\s+)|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))|(?=\s*$))</string>
+					<string>(?!(?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(?:(\bexport)\s+)?(?:(\bdeclare)\s+)?\b(var|let)(?![_$[:alnum:]])(?:(?=\.\.\.)|(?!\.)))((?=^|;|}|((?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(of|in)\s+)|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))|(?=\s*$))</string>
 					<key>name</key>
 					<string>meta.var.expr.js</string>
 					<key>patterns</key>
@@ -11335,7 +11335,7 @@
 						</dict>
 					</dict>
 					<key>end</key>
-					<string>(?!(?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(?:(\bexport)\s+)?(?:(\bdeclare)\s+)?\b(const(?!\s+enum\b))(?![_$[:alnum:]])(?:(?=\.\.\.)|(?!\.)))((?=^|;|}|((?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(of|in)\s+)|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))|(?=\s*$))</string>
+					<string>(?!(?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(?:(\bexport)\s+)?(?:(\bdeclare)\s+)?\b(const(?!\s+enum\b))(?![_$[:alnum:]])(?:(?=\.\.\.)|(?!\.)))((?=^|;|}|((?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(of|in)\s+)|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))|(?=\s*$))</string>
 					<key>name</key>
 					<string>meta.var.expr.js</string>
 					<key>patterns</key>
@@ -11445,7 +11445,7 @@
 						</dict>
 					</dict>
 					<key>end</key>
-					<string>(?!(?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(?:(\bexport)\s+)?(?:(\bdeclare)\s+)?\b((?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b))(?![_$[:alnum:]])(?:(?=\.\.\.)|(?!\.)))((?=;|}|((?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(of|in)\s+)|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))|(?=\s*$))</string>
+					<string>(?!(?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(?:(\bexport)\s+)?(?:(\bdeclare)\s+)?\b((?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b))(?![_$[:alnum:]])(?:(?=\.\.\.)|(?!\.)))((?=;|}|((?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(of|in)\s+)|;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b))|(?=\s*$))</string>
 					<key>name</key>
 					<string>meta.var.expr.js</string>
 					<key>patterns</key>
@@ -11616,7 +11616,7 @@
 						</dict>
 					</dict>
 					<key>end</key>
-					<string>(?=$|^|[;,=}]|((?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(of|in)\s+)|(;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b)))</string>
+					<string>(?=$|^|[;,=}]|((?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(of|in)\s+)|(;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b)))</string>
 					<key>name</key>
 					<string>meta.var-single-variable.expr.js</string>
 					<key>patterns</key>
@@ -11639,7 +11639,7 @@
 						</dict>
 					</dict>
 					<key>end</key>
-					<string>(?=$|^|[;,=}]|((?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(of|in)\s+)|(;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b)))</string>
+					<string>(?=$|^|[;,=}]|((?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(of|in)\s+)|(;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b)))</string>
 					<key>name</key>
 					<string>meta.var-single-variable.expr.js</string>
 					<key>patterns</key>
@@ -11746,7 +11746,7 @@
 						</dict>
 					</dict>
 					<key>end</key>
-					<string>(?=$|^|[;,=}]|((?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(of|in)\s+)|(;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b)))</string>
+					<string>(?=$|^|[;,=}]|((?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(of|in)\s+)|(;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b)))</string>
 					<key>name</key>
 					<string>meta.var-single-variable.expr.js</string>
 					<key>patterns</key>
@@ -11774,7 +11774,7 @@
 						</dict>
 					</dict>
 					<key>end</key>
-					<string>(?=$|^|[;,=}]|((?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(of|in)\s+)|(;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b)))</string>
+					<string>(?=$|^|[;,=}]|((?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(of|in)\s+)|(;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b)))</string>
 					<key>name</key>
 					<string>meta.var-single-variable.expr.js</string>
 					<key>patterns</key>
@@ -11802,7 +11802,7 @@
 						</dict>
 					</dict>
 					<key>end</key>
-					<string>(?=$|^|[;,=}]|((?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(of|in)\s+)|(;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|extends|in|instanceof|is|of|satisfies)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b)))</string>
+					<string>(?=$|^|[;,=}]|((?&lt;![_$[:alnum:]])(?:(?&lt;=\.\.\.)|(?&lt;!\.))(of|in)\s+)|(;|^\s*$|(?:^\s*(?:abstract|async|component(?=(?:[ \t]|/\*(?:[^*]|\*(?!/))*\*/)+(?!(?:as|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|is|new|null|of|return|satisfies|super|switch|this|throw|true|try|typeof|var|void|while|with)(?![_$[:alnum:]]))[_$[:alpha:]])|(?:\bawait\s+(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)\b)|break|case|catch|class|const|continue|declare|do|else|enum|export|finally|function|for|goto|if|import|interface|let|module|namespace|pending|switch|return|throw|try|type|(?:\busing(?=\s+(?!in\b|of\b(?!\s*(?:of\b|=)))[_$[:alpha:]])\b)|var|while)\b)))</string>
 					<key>name</key>
 					<string>meta.var-single-variable.expr.js</string>
 					<key>patterns</key>
