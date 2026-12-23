@@ -44,12 +44,21 @@ const NOT_CHILDREN = new Set([
  * @param {readonly CodeMapping[]} mappings
  * @param {number} original_length
  * @param {string} generated_text
+ * @param {ReadonlyArray<readonly [start: number, end: number]>} [unchecked] ranges of
+ *   the generated text that no error is reported in
  * @returns {DiagnosticDirectives | null}
  */
-export function ignore_directives(errors, source_ast, mappings, original_length, generated_text) {
+export function ignore_directives(
+	errors,
+	source_ast,
+	mappings,
+	original_length,
+	generated_text,
+	unchecked = [],
+) {
 	const generated_length = generated_text.length;
 	/** @type {Array<[original_start: number, original_end: number, generated_start: number, generated_end: number]>} */
-	const ranges = [];
+	const ranges = unchecked.map(([start, end]) => [0, 0, start, end]);
 	// The closing tags recovery adds, for every unclosed element, wherever the
 	// compiler reported its error: a compiler from before tags were reported on
 	// themselves reports them all where the parser stopped.

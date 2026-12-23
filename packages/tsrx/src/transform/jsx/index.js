@@ -3,6 +3,7 @@
 /** @import { BaseNodeMetaData, FunctionMetaData, JsxHelperComponent, JsxHelperState, JsxPlatform, JsxTextReading, JsxTransformContext as TransformContext, JsxTransformOptions, JsxTransformResult, JsxVisitorContext } from '@tsrx/core/types' */
 
 import { walk } from 'zimmerframe';
+import { add_component_types } from '../component-types.js';
 import { print } from 'esrap';
 import { error, is_error_suppress_comment } from '../../errors.js';
 import { DIAGNOSTIC_CODES, TS_ERRORS, TSRX_ERRORS } from '../../diagnostics.js';
@@ -651,6 +652,14 @@ export function createJsxTransform(platform) {
 			ast = rewrite_class_name_attributes(ast, transform_context.typeOnly);
 		}
 
+		if (transform_context.typeOnly && platform.componentTypes) {
+			ast = add_component_types(
+				ast,
+				platform.componentTypes,
+				options?.moduleId ?? (filename ?? '').replace(/^.*[\\/]/, ''),
+			);
+		}
+
 		// Style scopes: which `<style>` blocks scope which template, CSS emission
 		// order, and the classes every element carries. Runs once, before any
 		// lowering, so order is an invariant of source structure (see
@@ -853,6 +862,7 @@ export function createJsxTransform(platform) {
 					visited.typeArguments,
 					has_location(visited) ? visited : undefined,
 				);
+				if (visited.innerComments) lowered.innerComments = visited.innerComments;
 				// `normalize_host_ref_spreads` is NOT idempotent: run twice it reads the
 				// `ref={[authored, __spread_props1.ref]}` array it just produced as an
 				// AUTHORED ref and lowers again, emitting a second helper binding and a
@@ -5198,6 +5208,9 @@ function to_jsx_element(
 		selfClosing,
 		source_opening.typeArguments,
 	);
+	if (source_opening.innerComments) {
+		opening_element_node.innerComments = source_opening.innerComments;
+	}
 	const openingElement = has_unmappable_attribute
 		? opening_element_node
 		: set_loc(opening_element_node, node.openingElement || node);

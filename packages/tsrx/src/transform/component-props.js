@@ -34,7 +34,8 @@ import {
  */
 
 /**
- * @typedef {LivePropsContext & {
+ * @typedef {Pick<LivePropsContext, 'filename' | 'errors' | 'comments'> & {
+ *   platform?: LivePropsPlatform,
  *   reads: Map<string, ReadName>,
  *   names: Set<string>,
  *   dynamic_tag: (written: string, component: AST.Expression) => string,
@@ -69,7 +70,10 @@ import {
 export function read_props_live(fn, context) {
 	const param = fn.params[0];
 	// Nothing to read, or the props as they are (`...props: Props`).
-	if (param?.type !== 'ObjectPattern' || param.properties.length === 0) return fn;
+	if (param?.type !== 'ObjectPattern' || param.properties.length === 0) {
+		check_prop_assignments(fn, context);
+		return fn;
+	}
 	const { platform } = context;
 	const unique = unique_names(fn);
 	const names = new Set(pattern_names(param));
@@ -238,10 +242,10 @@ export function read_props_live(fn, context) {
  * written.
  *
  * @param {AST.FunctionDeclaration} fn
- * @param {LivePropsContext} context
+ * @param {Pick<LivePropsContext, 'filename' | 'errors' | 'comments'>} context
  */
 export function check_prop_assignments({ params: [param], body }, context) {
-	if (param?.type !== 'ObjectPattern') return;
+	if (!param) return;
 	const state = {
 		...context,
 		reads: new Map(),
@@ -347,7 +351,7 @@ function rewrite_reads(root, context) {
 		/** @param {ESTreeJSX.TSRXJSXOpeningElement['name']} name */
 		const rewrite = (name) => {
 			const component = tag_expression(name, read);
-			return context.platform.dynamic
+			return context.platform?.dynamic
 				? b.jsx_id(
 						context.dynamic_tag(tag_text(name), component),
 						/** @type {AST.NodeWithLocation} */ (name),

@@ -174,10 +174,14 @@ export const DIAGNOSTIC_CODES = {
 	COMPONENT_DECLARATION: 'TSRX4004',
 	/** A mistake in a `component`'s parameters, each of which is one prop. */
 	COMPONENT_PARAMETER: 'TSRX4005',
-	/** A `renders` that isn't followed by a component. */
+	/** A `renders` that isn't followed by a component, or on a function. */
 	RENDERS_TYPE: 'TSRX4006',
 	/** A `component` declaration or a `renders` type, which the target doesn't compile. */
 	COMPONENT_UNSUPPORTED: 'TSRX4007',
+	/** A `component` declared in another component or in a hook. */
+	COMPONENT_NESTED: 'TSRX4008',
+	/** `this` in a component. */
+	COMPONENT_THIS: 'TSRX4009',
 };
 
 /**
@@ -837,6 +841,23 @@ export const TSRX_ERRORS = {
 		'RENDERS_TYPE',
 		"A union after 'renders' needs parentheses: renders (Header | Banner).",
 	),
+	/** `name` is the type parameter's. */
+	RENDERS_TYPE_PARAMETER: tsrx_with_values(
+		'RENDERS_TYPE',
+		(name) =>
+			`'renders ${name}' says that the component renders its children, so '${name}' has to be alone, and the type of a 'children' parameter: component Box<${name} extends Node>(children: ${name}) renders ${name}.`,
+	),
+	RENDERS_FUNCTION_RETURN: tsrx(
+		'RENDERS_TYPE',
+		"Only a component can declare what it renders. Declare this function as one, 'component Header() renders Title', or leave out its return type.",
+	),
+	/** `owner` is what it's declared in, a 'component' or a 'hook'. */
+	COMPONENT_NESTED: tsrx_with_values(
+		'COMPONENT_NESTED',
+		(name, owner) =>
+			`'${name}' is declared in ${owner === 'hook' ? 'a hook' : 'another component'}, so each render would make a new component, and its state would be lost. Declare it outside.`,
+	),
+	COMPONENT_THIS: tsrx('COMPONENT_THIS', "A component has no 'this'."),
 	/** `syntax` is what the target doesn't compile, in the plural. */
 	COMPONENT_UNSUPPORTED: tsrx_with_values(
 		'COMPONENT_UNSUPPORTED',

@@ -8,6 +8,13 @@ import { parse_ordinary_module } from '../parse/parse-module.js';
 import * as b from '../utils/builders.js';
 import { check_prop_assignments, read_props_live, unique_names } from './component-props.js';
 import { clone_ast_node, clone_identifier } from './jsx/ast-builders.js';
+import { lower_render_type } from './component-types.js';
+import {
+	check_children_clause,
+	check_component_place,
+	check_function_return,
+	is_component_this,
+} from '../analyze/component-rules.js';
 import { insert_after_directives } from './jsx/index.js';
 
 const REST_PROPS_TYPE = '__TsrxRestProps';
@@ -18,7 +25,7 @@ const REST_PROPS_TYPE = '__TsrxRestProps';
  * union, and is `P` itself where the two have no name in common.
  */
 const REST_PROPS_DECLARATION = `type ${REST_PROPS_TYPE}<P, K extends PropertyKey> = P extends unknown
-	? K & keyof P extends never ? P : { [N in keyof P as Exclude<N, K>]: P[N] }
+	? K & keyof P extends never ? P : { [N in keyof P as globalThis.Exclude<N, K>]: P[N] }
 	: never;`;
 
 /** @type {AST.Statement | undefined} */
@@ -52,7 +59,6 @@ let rest_props_declaration;
  */
 export function lower_components(ast, filename = null, options = {}) {
 	const { typeOnly = false, liveProps, errors, comments } = options;
-	const reports_renders = typeOnly && !!errors;
 	let needs_rest_props = false;
 	/** @type {Map<LivePropsHelper, AST.Identifier>} */
 	const helpers = new Map();
@@ -67,22 +73,6 @@ export function lower_components(ast, filename = null, options = {}) {
 			helpers.set(helper, (id = b.id(unique(`__${helper.name}`))));
 		}
 		return clone_identifier(id);
-	};
-
-	/** @param {AST.TSTypeOperator} node */
-	const report_renders_type = (node) => {
-		// A mistake the parser recorded in the type comes first.
-		const recorded = errors?.some(
-			({ pos = -1, severity }) =>
-				severity !== 'warning' &&
-				pos >= /** @type {number} */ (node.start) &&
-				pos < /** @type {number} */ (node.end),
-		);
-		// Without the comments, so none can suppress it: a build fails on it.
-		if (!recorded) {
-			error(TSRX_ERRORS.COMPONENT_UNSUPPORTED("'renders' types"), filename, node, errors);
-		}
-		return b.ts_keyword_type('any');
 	};
 
 	/**
@@ -111,25 +101,67 @@ export function lower_components(ast, filename = null, options = {}) {
 			false,
 			node.typeParameters ?? undefined,
 		);
-		// Where the analysis finds a `renders` clause, and reports it.
-		if (node.rendersType && !reports_renders) {
+		if (typeOnly && node.rendersType) {
 			fn.returnType = b.ts_type_annotation(node.rendersType);
 		}
 		fn.metadata = { ...node.metadata, component };
 		b.set_location(fn, /** @type {AST.NodeWithLocation} */ (node));
-		if (!liveProps) return fn;
-		const context = { platform: liveProps, use, filename, errors, comments };
-		if (!typeOnly) return read_props_live(fn, context);
-		check_prop_assignments(fn, context);
+		if (liveProps && !typeOnly) {
+			return read_props_live(fn, { platform: liveProps, use, filename, errors, comments });
+		}
+		check_prop_assignments(fn, { filename, errors, comments });
 		return fn;
+	};
+
+	/**
+	 * @param {ReturnType<typeof check_component_place>} rule the error, if any
+	 * @param {AST.Node} node
+	 */
+	const report = (rule, node) => {
+		if (rule) error(rule, filename, node, errors, comments);
+	};
+
+	/**
+	 * @param {AST.Function | AST.TSDeclareFunction} node
+	 * @param {{ next: () => AST.Node | void }} context
+	 */
+	const visit_function = (node, { next }) => {
+		const rule = check_function_return(node);
+		if (rule) report(rule.error, rule.node);
+		return next();
 	};
 
 	const lowered = /** @type {AST.Program} */ (
 		walk(/** @type {AST.Node} */ (ast), null, {
-			ComponentDeclaration: (node, { next }) =>
-				to_function(/** @type {AST.ComponentDeclaration} */ (next() ?? node), node),
-			TSTypeOperator: (node, { next }) =>
-				reports_renders && node.operator.startsWith('renders') ? report_renders_type(node) : next(),
+			ComponentDeclaration(node, { next, path }) {
+				report(check_component_place(node, path), node.id);
+				if (node.rendersType) report(check_children_clause(node), node.rendersType);
+				return to_function(/** @type {AST.ComponentDeclaration} */ (next() ?? node), node);
+			},
+			JSXIdentifier(node, { path }) {
+				if (node.name !== 'this' || !is_component_this([...path, node])) return;
+				const parent = path[path.length - 1];
+				if (
+					parent.type === 'JSXOpeningElement' ||
+					(parent.type === 'JSXMemberExpression' && parent.object === node)
+				) {
+					report(TSRX_ERRORS.COMPONENT_THIS, node);
+				}
+			},
+			ThisExpression(node, { path }) {
+				if (!is_component_this([...path, node])) return;
+				report(TSRX_ERRORS.COMPONENT_THIS, node);
+				// Reported once: TypeScript would report what it reads from `this` too.
+				return typeOnly ? b.ts_as(b.literal(null), b.ts_keyword_type('any')) : node;
+			},
+			FunctionDeclaration: visit_function,
+			FunctionExpression: visit_function,
+			ArrowFunctionExpression: visit_function,
+			TSDeclareFunction: visit_function,
+			TSTypeOperator(node, { next, path }) {
+				const type = /** @type {AST.TSTypeOperator} */ (next() ?? node);
+				return type.operator.startsWith('renders') ? lower_render_type(type, path, typeOnly) : type;
+			},
 		})
 	);
 	if (helpers.size > 0) {

@@ -224,6 +224,10 @@ export function create_tsrx_content_mapper(context = {}) {
 			generated.mappings,
 			content.length,
 			generated.text,
+			result.uncheckedRanges.map(([start, end]) => [
+				start + generated.shift,
+				end + generated.shift,
+			]),
 		);
 		return {
 			text: generated.text,

@@ -120,6 +120,23 @@ const EDITOR_FORMS = {
 		"function A({ title, id, lang }: { title: string } & __TsrxRestProps<Rest, 'title'>) { return <b id={id} lang={lang}>{title}</b>; }",
 };
 
+/**
+ * A component's type-only output without the types that only a component has
+ * (see `add_component_types`), which leaves the function.
+ *
+ * @param {string} code
+ */
+function without_component_types(code) {
+	return code
+		.replace(/\ntype __Tsrx[^]*$/, '')
+		.replace(/this: __TsrxOnlyJsx,?\s*/g, '')
+		.replace(/\): __TsrxNode/g, ')')
+		.replace(/\(((?:[^()]|\([^()]*\))*)\)!/g, '$1')
+		.replace(/\n\s*(?:export )?declare namespace \w+ \{[^}]*\}/g, '')
+		.replace(/\n\s*\w+\.__tsrx = [^;]*;/g, '')
+		.replace(/^(function (\w+)[^]*?)\s*export default \2;\s*$/, 'export default $1');
+}
+
 /** A module with each kind of parameter, read in a body and in its output. */
 const FIELD = `type Range = { min: number; max: number };
 type Rest = { id?: string; title?: number };
@@ -145,7 +162,7 @@ export function runSharedComponentDeclarationTests({
 	compile_to_volar_mappings,
 	name,
 	written = {},
-	renamesComponents = true,
+	functions = true,
 }) {
 	describe(`[${name}] component declarations`, () => {
 		it.each(FORMS)('compiles %s to the function form', (title, component, fn) => {
@@ -153,13 +170,14 @@ export function runSharedComponentDeclarationTests({
 			expect(flat(compile(component, 'App.tsrx').code)).toBe(flat(expected.code));
 		});
 
-		it.each(FORMS)('type-checks %s as the function form', (title, component, fn) => {
-			const result = compile_to_volar_mappings(component, 'App.tsrx');
-			const expected = compile_to_volar_mappings(EDITOR_FORMS[title] ?? fn, 'App.tsrx');
-			expect(result.errors).toEqual([]);
-			const code = result.code.replace(/\ntype __TsrxRestProps<[^]*$/, '');
-			expect(flat(code)).toBe(flat(expected.code));
-			expect(code !== result.code).toBe(title in EDITOR_FORMS);
+		it.runIf(functions)('type-checks a component as the function form', () => {
+			for (const [title, component, fn] of FORMS) {
+				const result = compile_to_volar_mappings(component, 'App.tsrx');
+				const expected = compile_to_volar_mappings(EDITOR_FORMS[title] ?? fn, 'App.tsrx');
+				expect(result.errors, title).toEqual([]);
+				expect(result.code.includes('type __TsrxRestProps<'), title).toBe(title in EDITOR_FORMS);
+				expect(flat(without_component_types(result.code)), title).toBe(flat(expected.code));
+			}
 		});
 
 		it('leaves the parts of a module without components as they are', () => {
@@ -236,14 +254,14 @@ export function runSharedComponentDeclarationTests({
 		});
 
 		it.each([
-			...(renamesComponents ? [['Field', 'Field(', 'component renamed(']] : []),
+			['Field', 'Field(', 'component renamed('],
 			['label', 'label,', "'aria-label' as renamed: string = ''"],
 		])('renames `%s` at its declaration and its uses', (text, at, declaration) => {
 			const source = `${FIELD}component App() @{ <Field title="a" range={{ min: 1, max: 2 }}></Field> }\n`;
-			const { code, mappings } = compile_to_volar_mappings(source, 'App.tsrx');
+			const { code, mappings, uncheckedRanges } = compile_to_volar_mappings(source, 'App.tsrx');
 			const start = source.indexOf(at);
 			const [[offset]] = [...new SourceMap(mappings).toGeneratedLocation(start)];
-			const result = rename_in_source(code, mappings, source, offset);
+			const result = rename_in_source(code, mappings, source, offset, uncheckedRanges);
 			expect(result).toContain(declaration);
 			// Only the prop's own name still says `label`.
 			expect(result.replace("'aria-label'", '')).not.toMatch(new RegExp(`\\b${text}\\b`));
@@ -264,21 +282,15 @@ export function runSharedComponentDeclarationTests({
 		});
 
 		it.each([
-			['component A() renders Item @{ <Item /> }', 'renders Item'],
-			['component A(item: renders? Item) @{ <b>{item}</b> }', 'renders? Item'],
-			['function A(props: { item: renders Item }) @{ <b>{props.item}</b> }', 'renders Item'],
-			['type Items = renders* Item;\ncomponent A() @{ <b /> }', 'renders* Item'],
-		])('reports a `renders` type, which is not checked: `%s`', (component, type) => {
-			const source = `${component}\nconst number: number = 'text';\n`;
-			expect(() => compile(source, 'App.tsrx')).toThrow(
-				expect.objectContaining({ code: 'TSRX4007' }),
-			);
-			// An editor shows it on the type, and still checks the rest of the file.
-			const { code, errors } = compile_to_volar_mappings(source, 'App.tsrx');
-			const pos = source.indexOf(type);
-			expect(errors).toMatchObject([{ code: 'TSRX4007', pos, end: pos + type.length }]);
-			expect(code).not.toContain('renders');
-			expect(type_diagnostics(code, '/output.tsx').map(({ code }) => code)).toContain(2322);
+			['component A() renders Item @{ <Item /> }', 'component A() @{ <Item /> }'],
+			[
+				'component A(item: renders? Item) @{ <b>{item}</b> }',
+				'component A(item: unknown) @{ <b>{item}</b> }',
+			],
+			['type Items = renders* (Item | A);', 'type Items = unknown;'],
+		])('leaves nothing of a `renders` type in a build: `%s`', (source, plain) => {
+			expect(compile(source, 'App.tsrx').code).toBe(compile(plain, 'App.tsrx').code);
+			expect(compile_to_volar_mappings(source, 'App.tsrx').errors).toEqual([]);
 		});
 
 		it('reports only the mistake in a `renders` type that has one', () => {

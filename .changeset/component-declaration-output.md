@@ -16,5 +16,3 @@ component Field(label: string, size: number = 20, 'aria-label' as name?: string)
 ```
 
 On Solid and Vue, defaults, renamed props, patterns and `...rest` stay live.
-
-The render types `renders`, `renders?` and `renders*` aren't checked yet, so each still reports `TSRX4007`.

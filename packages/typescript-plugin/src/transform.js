@@ -1,13 +1,15 @@
 /** @import * as AST from 'estree'; */
 /** @import {CompileError, VolarMappingsResult, CodeMapping} from '@tsrx/core/types' */
 
+import { get_module_id } from './module-id.js';
+
 /**
  * The compiler contract every TSRX target exposes for editor tooling. Octane
  * and consumer-declared modules may spell the entry `compileToVolarMappings`;
  * see `normalize_tsrx_compiler_module` in `language.js`.
  * @typedef {{
  * 	compile?: (source: string, filename: string, options?: TsrxTransformOptions) => { code?: string, errors?: CompileError[] },
- * 	compile_to_volar_mappings(source: string, filename: string, options?: { loose?: boolean } & TsrxTransformOptions): VolarMappingsResult,
+ * 	compile_to_volar_mappings(source: string, filename: string, options?: { loose?: boolean, moduleId?: string } & TsrxTransformOptions): VolarMappingsResult,
  * }} TSRXCompilerModule
  */
 
@@ -45,6 +47,8 @@
  * @property {CompileError[]} errors
  * @property {CompileError | null} fatalError
  * @property {AST.Program | null} sourceAst
+ * @property {Array<[start: number, end: number]>} uncheckedRanges
+ *   the parts of `text` TypeScript's errors aren't reported in
  */
 
 /**
@@ -64,6 +68,7 @@ export function transform_tsrx(compiler, file_name, content, options = {}) {
 	try {
 		transpiled = compiler.compile_to_volar_mappings(content, file_name, {
 			loose: true,
+			moduleId: get_module_id(file_name),
 			platform: options.platform,
 			...(options.strict !== undefined ? { strict: options.strict } : {}),
 		});
@@ -78,6 +83,7 @@ export function transform_tsrx(compiler, file_name, content, options = {}) {
 			errors: [],
 			fatalError: error,
 			sourceAst: null,
+			uncheckedRanges: [],
 		};
 	}
 
@@ -95,6 +101,7 @@ export function transform_tsrx(compiler, file_name, content, options = {}) {
 		errors: transpiled.errors ?? [],
 		fatalError: null,
 		sourceAst: transpiled.sourceAst ?? null,
+		uncheckedRanges: transpiled.uncheckedRanges ?? [],
 	};
 }
 

@@ -1,0 +1,912 @@
+/**
+ * The cases for type checking `component` declarations and `renders` types,
+ * shared by every target. `packages/content-mapper/tests/component-types.test.js`
+ * runs them on TypeScript 7 and 5.9, against the library's source and against
+ * its emitted declarations.
+ *
+ * Most come from Flow's `tests/render_types` and `tests/component_syntax`, with
+ * the results those tests expect; the comment above a group names the file. The
+ * rest cover what only TSRX has: directive blocks, `@{ … }` bodies and props.
+ *
+ * A line that must be an error ends with `// ERROR <code> <text>`: the error is
+ * on that line and starts at that text. Any other error fails the test. Between
+ * a component's children, where `//` is text, a JSX comment says it instead.
+ */
+
+/**
+ * The library: components other modules use.
+ */
+export const COMPONENT_LIBRARY = `import type { Node } from './node.ts';
+
+export component MenuItem() @{ <li /> }
+export component BlueMenuItem() renders MenuItem @{ <MenuItem /> }
+export component MaybeMenuItem() renders? MenuItem { return null; }
+export component RendersMaybeMenuItem() renders MaybeMenuItem @{ <MaybeMenuItem /> }
+export component MenuItems() renders* MenuItem { return null; }
+export component Bar() @{ <b /> }
+export component Foo() @{ <i /> }
+export component Baz() renders Foo @{ <Foo /> }
+export component Qux(on: boolean) renders (Foo | Bar) @{ @if (on) { <Foo /> } @else { <Bar /> } }
+export component Icon() renders 'svg' @{ <svg /> }
+
+export component Submenu(children?: renders* Submenu) @{ <ul>{children}</ul> }
+export component Menu(children?: renders* MenuItem) @{ <ul>{children}</ul> }
+export component Page(header: renders Foo, footer?: renders? (Foo | Bar)) @{ <main>{header}{footer}</main> }
+export component Button(icon?: renders? 'svg') @{ <p>{icon}</p> }
+export component Poly<T>(foo: T, bar: T[]) @{ <p>{String(foo)}{bar.length}</p> }
+export component Props(
+	label: string,
+	hint?: string,
+	size: 'm' | 'l' = 'm',
+	'aria-label' as aria?: string,
+	range as { min, max }: { min: number; max: number },
+	...rest: { id?: string }
+) {
+	if (min > max) return null;
+	return <p title={label} id={rest.id}>{hint}{size}{aria}</p>;
+}
+
+export type FooSlot = renders Foo;
+export default component App() @{ <Menu><MenuItem /></Menu> }
+`;
+
+const IMPORTS = `import type { Node } from './node.ts';
+import App, {
+	MenuItem, BlueMenuItem, MaybeMenuItem, RendersMaybeMenuItem, MenuItems, Bar, Foo, Baz, Qux, Icon,
+	Menu, Page, Button, Poly, Props, Submenu,
+} from 'library';
+import type { FooSlot } from 'library';
+`;
+
+/**
+ * What a value typed `renders C` accepts.
+ */
+export const RENDER_TYPE_CASES = `${IMPORTS}
+declare const on: boolean;
+
+// render_types/renders_maybe.js
+export const a1: renders? MenuItem = <MenuItem />;
+export const a2: renders? MenuItem = <BlueMenuItem />;
+export const a3: renders? MenuItem = <MaybeMenuItem />;
+export const a4: renders? MenuItem = <Bar />; // ERROR TS2322 a4
+declare const all: renders? (MenuItem | BlueMenuItem | MaybeMenuItem);
+export const a5: renders? MenuItem = all;
+declare const bad: renders? (MenuItem | BlueMenuItem | MaybeMenuItem | Bar);
+export const a6: renders? MenuItem = bad; // ERROR TS2322 a6
+declare const maybe: renders? MenuItem;
+export const a7: renders MenuItem = maybe; // ERROR TS2322 a7
+declare const maybe_union: renders? (MenuItem | Bar);
+export const a8: renders MenuItem = maybe_union; // ERROR TS2322 a8
+export const a9: renders? MenuItem = <RendersMaybeMenuItem />;
+export const a10: renders MenuItem = <RendersMaybeMenuItem />; // ERROR TS2322 a10
+export const a11: renders MenuItem | renders BlueMenuItem | null | undefined = <Bar />; // ERROR TS2322 a11
+export const a12: renders? MenuItem = null;
+export const a13: renders? MenuItem = false;
+export const a14: renders? MenuItem = undefined;
+
+// render_types/renders_star.js
+export const b1: renders* MenuItem = null;
+export const b2: renders* MenuItem = [null, [false, [undefined]]];
+export const b3: renders* MenuItem = true; // ERROR TS2322 b3
+export const b4: renders* MenuItem = <MenuItem />;
+export const b5: renders* MenuItem = <BlueMenuItem />;
+export const b6: renders* MenuItem = maybe;
+export const b7: renders* MenuItem = [<MenuItem />, <BlueMenuItem />];
+declare const items: Array<renders MenuItem>;
+export const b8: renders* MenuItem = items;
+export const b9: renders? MenuItem = <MenuItems />; // ERROR TS2322 b9
+export const b10: renders* MenuItem = <MenuItems />;
+
+// render_types/union_promotion.js and render_types/renders_to_renders.js
+declare const foo: renders Foo;
+declare const baz: renders Baz;
+declare const qux: renders Qux;
+declare const foo_bar: renders (Foo | Bar);
+declare const baz_baz: renders (Baz | Baz);
+declare const split: renders Foo | renders Bar;
+export const c1: renders (MenuItem | Bar) = baz; // ERROR TS2322 c1
+export const c2: renders (Foo | Bar) = foo_bar;
+export const c3: renders (Foo | Bar) = foo;
+export const c4: renders (Foo | Bar) = split;
+export const c5: renders Foo | renders Bar = foo_bar; // ERROR TS2322 c5
+export const c6: renders Bar = foo; // ERROR TS2322 c6
+export const c7: renders Foo = baz;
+export const c8: renders Baz = foo; // ERROR TS2322 c8
+export const h1: renders? Baz = <Baz />;
+export const h2: renders* Baz = [<Baz />];
+export const h3: renders* Foo = [<Baz />];
+export const c9: renders (Foo | Bar) = qux;
+export const c10: renders (Foo | Baz) = qux; // ERROR TS2322 c10
+export const c11: renders Foo = <Qux on />; // ERROR TS2322 c11
+export const c12: renders Foo = baz_baz;
+export const c13: renders Bar = baz_baz; // ERROR TS2322 c13
+export const c14: renders (Foo | Baz) = baz_baz;
+export const c15: renders (Foo | Baz) = foo_bar; // ERROR TS2322 c15
+export const c16: renders Foo = Foo; // ERROR TS2322 c16
+export const c17: Node = foo;
+export const c18: Node = maybe;
+export const c19: Node = items;
+
+// render_types/import.js: an alias from another module
+export const d1: FooSlot = <Foo />;
+export const d2: FooSlot = <Baz />;
+export const d3: FooSlot = <Bar />; // ERROR TS2322 d3
+
+// render_types/fragment.js
+export const e1: renders Foo = <><Baz /></>;
+export const e2: renders Baz = <><Baz /></>;
+export const e3: renders Bar = <><Baz /></>; // ERROR TS2322 e3
+export const e4: renders* (Foo | Bar) = <><Foo /><Bar /></>;
+export const e5: renders* Foo = <><Foo /><Bar /></>; // ERROR TS2322 e5
+export const e6: renders Foo = <><Foo /><Foo /></>; // ERROR TS2322 e6
+export const e7: renders? Foo = <>{on ? <Foo /> : null}</>;
+
+// render_types/svg.js
+export const f1: renders 'svg' = <svg />;
+export const f2: renders? 'svg' = <svg />;
+export const f3: renders* 'svg' = <svg />;
+export const f4: renders 'svg' = <div />; // ERROR TS2322 f4
+export const f5: renders* 'svg' = <div />; // ERROR TS2322 f5
+export const f6: renders 'svg' = <Icon />;
+export const f7: renders 'svg' = <Bar />; // ERROR TS2322 f7
+
+// Functions: a component is not one, and what a function returns keeps its element's type
+export const g1: typeof Foo = Bar; // ERROR TS2322|TS2719 g1
+function renderFoo() { return <Foo />; }
+export const g2: renders Foo = renderFoo();
+export const g3: renders Bar = renderFoo(); // ERROR TS2322 g3
+function Plain() { return <p />; }
+export const g4: renders Foo = <Plain />; // ERROR TS2322 g4
+export const g5 = <App />;
+
+// A function component can take a render type, though it can't declare one.
+export function Slot({ slot }: { slot?: renders Foo }) { return <p>{slot}</p>; }
+export const g6 = <Slot slot={<Foo />} />;
+export const g7 = <Slot slot={<Bar />} />; // ERROR TS2322 slot
+`;
+
+/**
+ * A module whose own types have the names of TypeScript's, which the types a
+ * component adds to its module can't depend on.
+ */
+export const OWN_NAMES_CASES = `import { Foo, Bar, Menu, MenuItem } from 'library';
+
+interface Array { own: 1 }
+interface ArrayLike { own: 1 }
+interface Iterable { own: 1 }
+interface Node { own: 1 }
+interface ReadonlyArray { own: 1 }
+type Exclude = 1;
+type Extract = 1;
+type InstanceType = 1;
+type Omit = 1;
+type Pick = 1;
+type Record = { id: string };
+
+export type Own = [Array, ArrayLike, Iterable, Node, ReadonlyArray, Exclude, Extract, InstanceType, Omit, Pick];
+export component Row(record: Record, ...rest: { id: string, record: 1 }) renders Foo @{ <Foo /> }
+export component Rows(children: renders* Row) @{ <b>{children}</b> }
+export component Generic<T extends renders Foo>(children: T) renders T { return children; }
+export const a1 = <Rows><Row record={{ id: '' }} id="" /></Rows>;
+export const a2 = <Rows><Bar /></Rows>; // ERROR TS2322 <Bar
+export const a3 = <Menu><><MenuItem /></></Menu>;
+export const a4: renders Foo = <Generic><Foo /></Generic>;
+`;
+
+/**
+ * Elements in props and in `children`, and TSRX's directive blocks there.
+ */
+export const SLOT_CASES = `${IMPORTS}
+export const a1 = <Page header={<Foo />} />;
+export const a2 = <Page header={<Baz />} footer={<Qux on />} />;
+export const a3 = <Page header={<Bar />} />; // ERROR TS2322 header
+export const a4 = <Page header={<b />} />; // ERROR TS2322 header
+export const a5 = <Page header={null} />; // ERROR TS2322 header
+export const a6 = <Page header={<Foo />} footer={null} />;
+export const a7 = <Button icon={<svg />} />;
+export const a8 = <Button icon={<Icon />} />;
+export const a9 = <Button icon={<Foo />} />; // ERROR TS2322 icon
+
+export const b1 = <Menu><MenuItem /></Menu>;
+export const b0 = <Submenu><Submenu /><Submenu><Submenu /></Submenu></Submenu>;
+export const b01 = <Submenu><Bar /></Submenu>; // ERROR TS2322 <Bar
+export const b02 = <Bar extra />; // ERROR TS2322 extra
+export const b2 = <Menu><MenuItems /></Menu>;
+export const b3 = <Menu><BlueMenuItem /><MenuItem /></Menu>;
+export const b4 = <Menu><MenuItems /><MenuItem /><BlueMenuItem /></Menu>;
+export const b5 = <Menu><Bar /></Menu>; // ERROR TS2322 <Bar
+export const b6 = <Menu><MenuItem /><Bar /></Menu>; // ERROR TS2322 <Bar
+export const b7 = <Menu><li /></Menu>; // ERROR TS2322 <li
+export const b8 = <Menu>text</Menu>; // ERROR TS2747 text
+export const b9 = <Menu>{[1, 2].map(() => <MenuItem />)}</Menu>;
+export const b10 = <Menu>{[1, 2].map(() => <Bar />)}</Menu>; // ERROR TS2322 {
+export const b11 = <Menu></Menu>;
+
+export function Blocks({ on, xs, k }: { on: boolean; xs: string[]; k: number }) @{
+	<>
+		<Menu>@for (const x of xs; key x) { <MenuItem /> }<BlueMenuItem /></Menu>
+		<Menu>@for (const x of xs; key x) { <Bar /> }</Menu> // ERROR TS2322 <Bar
+		<Menu>@if (on) { <MenuItem /> }</Menu>
+		<Menu>@if (on) { <MenuItem /> } @else { <Bar /> }</Menu> // ERROR TS2322 <Bar
+		<Menu>@switch (k) { @case 1: { <MenuItem /> } @default: { <BlueMenuItem /> } }</Menu>
+		<Menu>@switch (k) { @case 1: { <MenuItem /> } @default: { <Bar /> } }</Menu> // ERROR TS2322 <Bar
+		<Menu>@try { <MenuItem /> } @pending { <BlueMenuItem /> } @catch (error) { <MenuItem /> }</Menu>
+		<Menu>@try { <MenuItem /> } @pending { <Bar /> }</Menu> // ERROR TS2322 <Bar
+		<Menu>@try { <MenuItem /> } @catch (error) { <Bar /> }</Menu> // ERROR TS2322 <Bar
+	</>
+}
+`;
+
+/**
+ * Children on their own lines, for a `children` prop that is required and one
+ * that isn't: an error is on the wrong child, not on the line before it or on
+ * the tag around it.
+ */
+export const LAYOUT_CASES = `import { Bar, MenuItem } from 'library';
+
+component Required(children: renders* MenuItem) @{ <ul>{children}</ul> }
+component Optional(children?: renders* MenuItem) @{ <ul>{children}</ul> }
+
+export component Layouts(on: boolean, xs: string[]) @{
+	<>
+		<Required /> // ERROR TS2322|TS2741 Required
+		<Required><MenuItem /><Bar /></Required> // ERROR TS2322 <Bar
+		<Required>
+			<MenuItem />
+			<Bar />{/* ERROR TS2322 <Bar */}
+			<p />{/* ERROR TS2322 <p */}
+		</Required>
+		<Required>
+			<Bar />{/* ERROR TS2322 <Bar */}
+		</Required>
+		<Required>
+			<p title="one" />{/* ERROR TS2322 <p */}
+		</Required>
+		<Required>
+			<MenuItem />
+			@if (on) {
+				<Bar /> // ERROR TS2322 <Bar
+			} @else {
+				<p /> // ERROR TS2322 <p
+			}
+		</Required>
+		<Optional>
+			<p>text</p>{/* ERROR TS2322 <p */}
+			<MenuItem />
+			<Bar />{/* ERROR TS2322 <Bar */}
+		</Optional>
+		<Optional>
+			@for (const x of xs; key x) {
+				<Bar /> // ERROR TS2322 <Bar
+			}
+		</Optional>
+		<Optional>
+			@if (on) {
+				<MenuItem />
+			}
+			<p />{/* ERROR TS2322 <p */}
+		</Optional>
+	</>
+}
+
+// A function in the same module can take components too.
+function Panel(props: { children?: renders* MenuItem; header?: renders MenuItem }) @{
+	<ul>{props.header}{props.children}</ul>
+}
+const Arrow = (props: { children?: renders* MenuItem }) => <ul>{props.children}</ul>;
+export const c1 = <Panel><MenuItem /></Panel>;
+export const c2 = <Panel><MenuItem /><MenuItem /></Panel>;
+export const c3 = <Panel header={<MenuItem />}>{[<MenuItem />]}</Panel>;
+export const c4 = <Arrow><MenuItem /></Arrow>;
+export const c5 = <Panel header={<Bar />} />; // ERROR TS2322 header
+export function Blocks({ on }: { on: boolean }) @{
+	<Panel>
+		@if (on) {
+			<MenuItem />
+		}
+	</Panel>
+}
+`;
+
+/**
+ * A `@ts-expect-error` between children covers the line after it, and no other.
+ * One with nothing to cover is an error itself.
+ */
+export const SUPPRESSED_CASES = `import { Bar, MenuItem } from 'library';
+
+component Item(label: string) @{ <li>{label}</li> }
+component One(children: renders MenuItem) @{ <ul>{children}</ul> }
+component Menu(children: renders* MenuItem) @{ <ul>{children}</ul> }
+component Any(children: unknown) @{ <ul>{children as any}</ul> }
+function Plain(props: { children?: any }) @{ <ul>{props.children}</ul> }
+
+export component Suppressed(on: boolean) @{
+	<>
+		<One>
+			{/* @ts-expect-error */}
+			<Bar />
+		</One>
+		<Menu>
+			{/* @ts-expect-error */}
+			<Bar />
+			<MenuItem />
+			<Bar />{/* ERROR TS2322 <Bar */}
+			{/* @ts-ignore */}
+			<p />
+			<p />{/* ERROR TS2322 <p */}
+		</Menu>
+		<Menu>
+			<MenuItem />
+			{/* a note */}
+
+			{/* @ts-expect-error */}
+
+			<Bar />
+		</Menu>
+		<Menu>
+			<MenuItem />
+			{/* @ts-expect-error */}{/* ERROR TS2578 /* @ts-expect-error */}
+			<MenuItem />
+		</Menu>
+		<Any>
+			<Item
+				label="a"
+			/>
+			{/* @ts-expect-error */}
+			<Item label={1} />
+			<Item label={1} />{/* ERROR TS2322 label */}
+		</Any>
+		<Plain>
+			text
+			{/* @ts-expect-error */}
+			<Item label={1} />
+			{'text'}
+			{/* @ts-expect-error */}
+			<Item label={1} />
+		</Plain>
+		<Menu>
+			<>
+				<MenuItem />
+				{/* @ts-expect-error */}
+				<MenuItem nope={1} />
+			</>
+		</Menu>
+		<Menu>
+			@if (on) {
+				<Bar /> // ERROR TS2322 <Bar
+			}
+			{/* @ts-expect-error */}
+			<Bar />
+		</Menu>
+	</>
+}
+`;
+
+/** Components declared in a function, which have no declaration of their own to merge with. */
+export const NESTED_CASES = `import { Bar, MenuItem } from 'library';
+
+export function create() {
+	component Inner() renders MenuItem @{ <MenuItem /> }
+	component Other() @{ <p /> }
+	component Menu(children: renders* MenuItem) @{ <ul>{children}</ul> }
+	component Only(children: renders Inner) @{ <ul>{children}</ul> }
+	const n1 = <Menu><Inner /></Menu>;
+	const n2 = <Only><Inner /></Only>;
+	const n3 = <Menu><Other /></Menu>; // ERROR TS2322 <Other
+	const n4 = <Only><MenuItem /></Only>; // ERROR TS2322 <MenuItem
+	const n5: renders MenuItem = <Inner />;
+	const n6: renders Inner = <Bar />; // ERROR TS2322 n6
+	return { Inner, Other, elements: [n1, n2, n3, n4, n5, n6] };
+}
+
+const { Inner, Other } = create();
+export const o1: renders MenuItem = <Inner />;
+export const o2: renders MenuItem = <Other />; // ERROR TS2322 o2
+`;
+
+/**
+ * A file with no `import` or `export`. Classic TypeScript crashes on the helper
+ * types' imports when it takes such a file for a script.
+ */
+export const NO_EXPORT_CASES = `component MenuItem(label: string) @{ <li>{label}</li> }
+component DangerItem() renders MenuItem @{ <MenuItem label="Delete" /> }
+component Broken() renders MenuItem @{ <p /> } // ERROR TS2322 <p
+`;
+
+/**
+ * A component's own promise, and what its body may return.
+ */
+export const CLAUSE_CASES = `${IMPORTS}
+export component Good(kind: number) renders Foo @{
+	@if (kind > 2) {
+		<Foo />
+	} @else {
+		@switch (kind) {
+			@case 1: { <Baz /> }
+			@default: {
+				@try { <Foo /> } @pending { <Baz /> } @catch (error) { <Foo /> }
+			}
+		}
+	}
+}
+export component Str() renders Foo @{ <Bar /> } // ERROR TS2322 <Bar
+export component Host() renders Foo @{ <b /> } // ERROR TS2322 <b
+export component Hold(on: boolean) renders Foo {
+	if (on) return null; // ERROR TS2322 return
+	return <Foo />;
+}
+export component Branch(on: boolean) renders Foo @{
+	@if (on) { <Foo /> } @else { <Bar /> } // ERROR TS2322 <Bar
+}
+export component Missing(on: boolean) renders MenuItem @{
+	@if (on) { <MenuItem /> } // ERROR TS2322 @if
+}
+export component Allowed(on: boolean) renders? MenuItem @{
+	@if (on) { <MenuItem /> }
+}
+export component Rows(xs: string[]) renders* MenuItem @{
+	@for (const x of xs; key x) { <MenuItem /> }
+}
+export component OneRow(xs: string[]) renders MenuItem @{
+	@for (const x of xs; key x) { <MenuItem /> } // ERROR TS2322 @for
+}
+export component Pending() renders Foo @{
+	@try { <Foo /> } @pending { <Bar /> } // ERROR TS2322 <Bar
+}
+export component Conditional(on: boolean) renders (Foo | Bar) {
+	return on ? <Foo /> : <Bar />;
+}
+export component WrongArm(on: boolean) renders Foo {
+	return on ? <Foo /> : <Bar />; // ERROR TS2322 <Bar
+}
+export component Passed(header: renders Foo) renders Foo { return header; }
+export component Local() renders Foo { const kept = <Baz />; return kept; }
+export component Wrapped() renders Foo @{ <><Baz /></> }
+
+// render_types/renders_maybe.js: MightRenderMenuItem
+export component Might(on: boolean) renders? MenuItem { return on ? null : <MenuItem />; }
+
+// component_syntax/annotation.js, call.js, nominal.js and signature.js
+Foo(); // ERROR TS2684|TS2348 Foo
+Poly({ foo: 1, bar: [1] }); // ERROR TS2684|TS2348 Poly
+export component Unsupported() { return Symbol(); } // ERROR TS2322 return
+export const p1 = <Poly foo={1} bar={[2]} />;
+export const p2 = <Poly foo={'a'} bar={['a']} />;
+export const p3 = <Poly foo={1} bar={['a']} />; // ERROR TS2322 'a'
+export const p4 = <Props label="a" range={{ min: 1, max: 2 }} aria-label="x" id="y" />;
+export const p5 = <Props label={1} range={{ min: 1, max: 2 }} />; // ERROR TS2322 label
+export const p6 = <Props range={{ min: 1, max: 2 }} />; // ERROR TS2741|TS2322 Props
+export const p7 = <Props label="a" size="x" range={{ min: 1, max: 2 }} />; // ERROR TS2322 size
+export component Tree(depth: number) @{ <ul><Tree depth={depth - 1} /></ul> }
+
+// component_syntax/exhaust.js
+export component NoReturn() { } // ERROR TS2355 NoReturn
+export component Throws() { throw new Error(); }
+export component HalfThrows(on: boolean) { // ERROR TS2355 HalfThrows
+	if (on) {
+		throw new Error();
+	} else {
+	}
+}
+export component NotExhaustive(kind: 'foo' | 'bar') { // ERROR TS2366 NotExhaustive
+	switch (kind) {
+		case 'foo':
+			return <Foo />;
+	}
+}
+export component Exhaustive(kind: 'foo' | 'bar') {
+	switch (kind) {
+		case 'foo':
+			return <Foo />;
+		case 'bar':
+			return <Foo />;
+	}
+}
+export component Breaks(kind: number, on: boolean) { // ERROR TS2366 Breaks
+	switch (kind) {
+		default:
+			if (on) break;
+			return <Foo />;
+	}
+}
+
+// render_types/validation: only a component can be an operand
+function Plain() { return <p />; }
+export type V1 = renders Plain; // ERROR TS2344 Plain
+type Alias = string;
+export type V2 = renders Alias; // ERROR TS2693 Alias
+export type V3 = renders MissingName; // ERROR TS2304 MissingName
+`;
+
+/**
+ * `renders T`, where `T` is the type of `children`.
+ */
+export const GENERIC_LIBRARY = `import type { Node } from './node.ts';
+
+export component Box<T extends Node>(children: T) renders T @{ <>{children}</> }
+export component Outer<T extends Node>(children: T) renders T { return <Box>{children}</Box>; }
+export component Optional<T extends Node>(children?: T) renders? T @{ <>{children}</> }
+`;
+
+export const GENERIC_CASES = `${IMPORTS}
+import { Box, Outer, Optional } from 'generic';
+
+// render_types/poly.js and render_types/generic_provider.js
+export const a1: renders Foo = <Box><Foo /></Box>;
+export const a2: renders Foo = <Box><Baz /></Box>;
+export const a3: renders Foo = <Box><Bar /></Box>; // ERROR TS2322 a3
+export const a4: renders Foo = <Outer><Baz /></Outer>;
+export const a5: renders Foo = <Outer><Bar /></Outer>; // ERROR TS2322 a5
+export const a6: renders Foo = <Box><Outer><Box><Foo /></Box></Outer></Box>;
+export const a7: renders Foo = <Box><Foo /><Foo /></Box>; // ERROR TS2322 a7
+export const a8 = <Page header={<Box><Foo /></Box>} />;
+export const a9 = <Page header={<Box><Bar /></Box>} />; // ERROR TS2322 header
+export const a10 = <Menu><Box><MenuItem /><MenuItem /><BlueMenuItem /></Box></Menu>;
+export const a11 = <Menu><Box><MenuItem /><Bar /></Box></Menu>; // ERROR TS2322 <Box
+export const a12 = <Menu><Box>{[1, 2].map(() => <MenuItem />)}</Box></Menu>;
+
+// render_types/poly_component_type.js
+export const b1: renders? Foo = <Optional />;
+export const b2: renders? Bar = <Optional />;
+export const b3: renders? Foo = <Optional><Foo /></Optional>;
+export const b4: renders? Bar = <Optional><Foo /></Optional>; // ERROR TS2322 b4
+export const b5: renders Foo = <Optional><Foo /></Optional>; // ERROR TS2322 b5
+export const b6: renders* Bar = <Optional><Foo /></Optional>; // ERROR TS2322 b6
+
+export component Through() renders Foo { return <Outer><Foo /></Outer>; }
+export component Broken() renders Foo { return <Outer><Bar /></Outer>; } // ERROR TS2322 return
+
+// render_types/generic_provider.js: the body has to render the children.
+export component Good1<T extends Node>(children: T) renders T { return children; }
+export component Good2<T extends Node>(children: T) renders T { return <Box><>{children}</></Box>; }
+export component Good3<T extends Node>('children' as kids: T, on: boolean) renders T @{ @if (on) { <>{kids}</> } @else { <Box>{kids}</Box> } }
+export component Good4<T extends Node>(children?: T) renders? T @{ @if (children) { <Box>{children}</Box> } }
+export component Good5<T extends Node>(children: T, on: boolean) renders? T { if (!on) return null; return <Outer>{children}</Outer>; }
+export component Good6<T extends Node>(children: T) renders T { const kids = children; return <>{kids}</>; }
+export component Bad1<T extends Node>(children: T) renders T { return <b>{children}</b>; } // ERROR TS2322 <b
+export component Bad2<T extends Node>(children: T) renders T @{ <Foo /> } // ERROR TS2322 <Foo
+export component Bad3<T extends Node>(children: T) renders T { return null; } // ERROR TS2322 return
+export component Bad4<T extends Node>(children: T, on: boolean) renders T @{
+	@if (on) { <>{children}</> } @else { <Bar /> } // ERROR TS2322 <Bar
+}
+export component Bad5<T extends Node>(children: T) renders T { return <Box><Foo /></Box>; } // ERROR TS2322 <Box
+export component Bad6<T extends Node>(children?: T) renders T { return <>{children}</>; } // ERROR TS2322 {
+export component Bad7<T extends Node>(children: T) renders T { return 'text'; } // ERROR TS2322 return
+
+export const c1: renders Foo = <Good3 on><Foo /></Good3>;
+export const c2: renders Foo = <Good5 on><Foo /></Good5>; // ERROR TS2322 c2
+export const c3: renders? Foo = <Good5 on><Foo /></Good5>;
+export const c4: renders Box = <Box><Foo /></Box>;
+`;
+
+/** What a target's own components render: their children, or a fallback. */
+export const WRAPPER_CASES = {
+	react: `import { Activity, createContext, Fragment, lazy, memo, Profiler, StrictMode, Suspense } from 'react';
+import type { ComponentType } from 'react';
+import { Bar, Baz, Foo, Menu, MenuItem } from 'library';
+import * as Library from 'library';
+
+declare const Anything: any;
+declare const Unknown: ComponentType<{}>;
+declare const on: boolean;
+const Memo = memo(MenuItem);
+const Lazy = lazy(async () => ({ default: MenuItem }));
+const MemoBaz = memo(Baz);
+const Context = createContext(1);
+const table = { MenuItem, Bar };
+
+export const a1: renders MenuItem = <Memo />;
+export const a2: renders MenuItem = <Lazy />;
+export const a3: renders Foo = <MemoBaz />;
+export const a4: renders Bar = <MemoBaz />; // ERROR TS2322 a4
+export const a5: renders? Memo = <MenuItem />;
+export const a6: renders MenuItem = <Library.BlueMenuItem />;
+export const a7: renders MenuItem = <table.MenuItem />;
+export const a8: renders MenuItem = <table.Bar />; // ERROR TS2322 a8
+export const b1 = <Menu><Fragment key="a"><MenuItem /></Fragment></Menu>;
+export const b2 = <Menu><Fragment key="a"><Bar /></Fragment></Menu>; // ERROR TS2322 <Fragment
+export const b3 = <Menu><Context.Provider value={1}><MenuItem /></Context.Provider></Menu>;
+export const b4 = <Menu><Context value={1}><MenuItem /></Context></Menu>;
+export const b5 = <Menu><Context value={1}><Bar /></Context></Menu>; // ERROR TS2322 <Context
+export const b6 = <Menu><Suspense fallback={<MenuItem />}><MenuItem /></Suspense></Menu>;
+export const b7 = <Menu><Suspense fallback={<Bar />}><MenuItem /></Suspense></Menu>; // ERROR TS2322 <Suspense
+export const b8 = <Menu><Suspense><MenuItem />{on && <MenuItem />}</Suspense></Menu>;
+export const b9 = <Menu><Profiler id="a" onRender={() => {}}><MenuItem /></Profiler></Menu>;
+export const b10 = <Menu><Activity mode="hidden"><MenuItem /></Activity></Menu>;
+export const b11 = <Menu><StrictMode><MenuItem /></StrictMode></Menu>; // ERROR TS2322 <StrictMode
+export const c1 = <Menu><Anything /></Menu>;
+export const c2 = <Menu><Unknown /></Menu>; // ERROR TS2322 <Unknown
+export const c3 = <Menu><Anything><Bar /></Anything></Menu>;
+export const c4: ComponentType<{}> = MenuItem;
+`,
+	preact: `import { createContext, Fragment } from 'preact';
+import { lazy, memo, Suspense } from 'preact/compat';
+import { Bar, Baz, Foo, Menu, MenuItem } from 'library';
+
+declare const Anything: any;
+const Memo = memo(MenuItem);
+const Lazy = lazy(async () => ({ default: MenuItem }));
+const MemoBaz = memo(Baz);
+const Context = createContext(1);
+
+export const a1: renders MenuItem = <Memo />;
+export const a2: renders MenuItem = <Lazy />;
+export const a3: renders Foo = <MemoBaz />;
+export const a4: renders Bar = <MemoBaz />; // ERROR TS2322 a4
+export const b1 = <Menu><Fragment key="a"><MenuItem /></Fragment></Menu>;
+export const b2 = <Menu><Fragment key="a"><Bar /></Fragment></Menu>; // ERROR TS2322 <Fragment
+export const b3 = <Menu><Context.Provider value={1}><MenuItem /></Context.Provider></Menu>;
+export const b4 = <Menu><Context.Provider value={1}><Bar /></Context.Provider></Menu>; // ERROR TS2322 <Context
+export const b6 = <Menu><Suspense fallback={<MenuItem />}><MenuItem /></Suspense></Menu>;
+export const b7 = <Menu><Suspense fallback={<Bar />}><MenuItem /></Suspense></Menu>; // ERROR TS2322 <Suspense
+export const c1 = <Menu><Anything /></Menu>;
+`,
+	solid: `import { createContext, Errored, For, lazy, Loading, Match, Show, Switch } from 'solid-js';
+import { Bar, Foo, Menu, MenuItem } from 'library';
+
+declare const Anything: any;
+declare const on: boolean;
+const Lazy = lazy(async () => ({ default: MenuItem }));
+const Context = createContext(1);
+
+export const a2: renders MenuItem = <Lazy />;
+export const b3 = <Menu><Context value={1}><MenuItem /></Context></Menu>;
+export const b4 = <Menu><Context value={1}><Bar /></Context></Menu>; // ERROR TS2322 <Context
+export const b6 = <Menu><Loading fallback={<MenuItem />}><MenuItem /></Loading></Menu>;
+export const b7 = <Menu><Loading fallback={<Bar />}><MenuItem /></Loading></Menu>; // ERROR TS2322 <Loading
+export const b8 = <Menu><Errored fallback={() => <Bar />}><MenuItem /></Errored></Menu>; // ERROR TS2322 <Errored
+export const b9 = <Menu><Show when={on}><MenuItem /></Show></Menu>;
+export const b10: renders? Foo = <Show when={on}><Foo /></Show>;
+export const b11: renders Foo = <Show when={on}><Foo /></Show>; // ERROR TS2322 b11
+export const b12: renders Foo = <Show when={on} fallback={<Foo />}><Foo /></Show>;
+export const b13 = <Menu><For each={[1]}>{() => <MenuItem />}</For></Menu>;
+export const b14 = <Menu><For each={[1]}>{() => <Bar />}</For></Menu>; // ERROR TS2322 <For
+export const b15 = <Menu><Switch><Match when={on}><MenuItem /></Match></Switch></Menu>;
+export const c1 = <Menu><Anything /></Menu>;
+`,
+	vue: `import { Fragment, KeepAlive } from 'vue';
+import { Bar, Menu, MenuItem } from 'library';
+
+declare const Anything: any;
+
+export const b1 = <Menu><Fragment><MenuItem /></Fragment></Menu>;
+export const b2 = <Menu><Fragment><Bar /></Fragment></Menu>; // ERROR TS2322 <Fragment
+export const b3 = <Menu><KeepAlive><MenuItem /></KeepAlive></Menu>;
+export const b4 = <Menu><KeepAlive><Bar /></KeepAlive></Menu>; // ERROR TS2322 <KeepAlive
+export const c1 = <Menu><Anything /></Menu>;
+`,
+	hono: `import { createContext, ErrorBoundary, Fragment, memo, Suspense } from 'hono/jsx';
+import { Bar, Baz, Foo, Menu, MenuItem } from 'library';
+
+declare const Anything: any;
+const Memo = memo(MenuItem);
+const MemoBaz = memo(Baz);
+const Context = createContext(1);
+
+export const a1: renders MenuItem = <Memo />;
+export const a3: renders Foo = <MemoBaz />;
+export const a4: renders Bar = <MemoBaz />; // ERROR TS2322 a4
+export const b1 = <Menu><Fragment key="a"><MenuItem /></Fragment></Menu>;
+export const b2 = <Menu><Fragment key="a"><Bar /></Fragment></Menu>; // ERROR TS2322 <Fragment
+export const b3 = <Menu><Context.Provider value={1}><MenuItem /></Context.Provider></Menu>;
+export const b4 = <Menu><Context.Provider value={1}><Bar /></Context.Provider></Menu>; // ERROR TS2322 <Context
+export const b6 = <Menu><Suspense fallback={<MenuItem />}><MenuItem /></Suspense></Menu>;
+export const b7 = <Menu><Suspense fallback={<Bar />}><MenuItem /></Suspense></Menu>; // ERROR TS2322 <Suspense
+export const b8 = <Menu><ErrorBoundary fallback={<Bar />}><MenuItem /></ErrorBoundary></Menu>; // ERROR TS2322 <ErrorBoundary
+export const c1 = <Menu><Anything /></Menu>;
+`,
+};
+
+/**
+ * A component can't say that it renders itself, in one step or in more. Vue's
+ * component is a `const`, so there TypeScript reports the error on its name (TS2502).
+ */
+export const CYCLE_LIBRARY = `import { Second } from 'cycles';
+
+export component First() renders Second { return <Second />; } // ERROR TS2344 Second / TS2502 First
+`;
+
+export const CYCLE_CASES = `import { First } from 'cycle-library';
+
+export component Second() renders? First @{ <First /> } // ERROR TS2344 First / TS2502 Second
+export component Self() renders Self { return <Self />; } // ERROR TS2344 Self / TS2502 Self(
+export component Fine() renders* Other @{ <Other /> }
+export component Other() { return <b />; }
+export component ViaUnion() renders (Other | ViaUnion) { return <Other />; } // ERROR TS2344 Other / TS2502 ViaUnion
+export component Outside() renders First { return <First />; }
+export component Recursive(depth: number) renders? Other @{ @if (depth > 0) { <Recursive depth={depth - 1} /> } }
+`;
+
+/**
+ * The rules the compiler checks: the error's code and the text it is at, or
+ * `null` where there is none.
+ *
+ * @type {Array<[title: string, source: string, expected: [code: string, at: string] | null]>}
+ */
+export const COMPONENT_RULE_CASES = [
+	[
+		'a component in a component',
+		'component A() { component B() @{ <b /> } return <B />; }',
+		['TSRX4008', 'B'],
+	],
+	[
+		'a component in a block of a component',
+		'component A(on: boolean) { if (on) { component B() @{ <b /> } } return null; }',
+		['TSRX4008', 'B'],
+	],
+	[
+		'a component in a hook',
+		'function useMenu() { component B() @{ <b /> } return B; }',
+		['TSRX4008', 'B'],
+	],
+	[
+		'a component in a hook that is an arrow',
+		'const useMenu = () => { component B() @{ <b /> } return B; };',
+		['TSRX4008', 'B'],
+	],
+	[
+		'a component in a hook that is a method',
+		'const api = { useMenu() { component B() @{ <b /> } return B; } };',
+		['TSRX4008', 'B'],
+	],
+	[
+		'a component in a hook that is a property',
+		'const api = { useMenu: () => { component B() @{ <b /> } return B; } };',
+		['TSRX4008', 'B'],
+	],
+	[
+		'a component in a hook that is a class field',
+		'class C { useMenu = () => { component B() @{ <b /> } return B; }; }',
+		['TSRX4008', 'B'],
+	],
+	[
+		'a component in a hook that is assigned',
+		'api.useMenu = () => { component B() @{ <b /> } return B; };',
+		['TSRX4008', 'B'],
+	],
+	[
+		'a component in a function with a computed name',
+		'const api = { [useMenu]() { component B() @{ <b /> } return B; } };',
+		null,
+	],
+	['a component in a function', 'function create() { component B() @{ <b /> } return B; }', null],
+	[
+		'a component in a function in a component',
+		'component A() { function create() { component B() @{ <b /> } return B; } return <p>{typeof create}</p>; }',
+		null,
+	],
+	[
+		'a component in a method of a component',
+		'component A() { class C { m() { component B() @{ <b /> } return B; } } return <p>{typeof C}</p>; }',
+		null,
+	],
+	['`this` in a component', 'component A() { this.x = 1; return null; }', ['TSRX4009', 'this']],
+	['`this` alone', 'component A() { this; return null; }', ['TSRX4009', 'this']],
+	[
+		'`this` in an arrow',
+		'component A() { const f = () => this; return <p>{typeof f}</p>; }',
+		['TSRX4009', 'this'],
+	],
+	[
+		'`this` in a default',
+		'component A(x: unknown = this) { return <p>{typeof x}</p>; }',
+		['TSRX4009', 'this'],
+	],
+	[
+		'`this` in a class or a function',
+		'component A() { class C { m() { return this; } } function f(this: C) { return this; } return <p>{typeof C}{typeof f}</p>; }',
+		null,
+	],
+	[
+		'assigning to a parameter',
+		'component A(p: number) { p = 1; return <p>{p}</p>; }',
+		['TSRX4005', 'p'],
+	],
+	[
+		'assigning to a renamed parameter',
+		"component A('a' as b: string) { b = 'x'; return <p>{b}</p>; }",
+		['TSRX4005', 'b'],
+	],
+	[
+		'assigning to a destructured parameter',
+		'component A(r as { min }: { min: number }) { min++; return <p>{min}</p>; }',
+		['TSRX4005', 'min'],
+	],
+	[
+		'assigning to the rest parameter',
+		'component A(...rest: { a?: string }) { rest = {}; return <p>{rest.a}</p>; }',
+		['TSRX4005', 'rest'],
+	],
+	[
+		'assigning in a pattern',
+		'component A(p: number) { [p] = [1]; return <p>{p}</p>; }',
+		['TSRX4005', 'p'],
+	],
+	[
+		'assigning in a loop head',
+		'component A(p: number) { for (p of [1]) {} return <p>{p}</p>; }',
+		['TSRX4005', 'p'],
+	],
+	[
+		'assigning in a callback',
+		'component A(p: number) { const f = () => { p = 1; }; return <p>{p}{typeof f}</p>; }',
+		['TSRX4005', 'p'],
+	],
+	[
+		'assigning to a name that shadows a parameter',
+		'component A(p: number) { const f = (p: number) => { p = 1; return p; }; return <p>{f(p)}</p>; }',
+		null,
+	],
+	[
+		'assigning to the only parameter, a rest',
+		'component A(...props: { a?: string }) { props = {}; return <p>{props.a}</p>; }',
+		['TSRX4005', 'props'],
+	],
+	['`this` in a tag', 'component A() { return <this.B />; }', ['TSRX4009', 'this']],
+	['`this` as a tag', 'component A() { return <this></this>; }', ['TSRX4009', 'this']],
+	[
+		'`this` in a class field',
+		'component A() { class C { x = this; } return <p>{typeof C}</p>; }',
+		null,
+	],
+	[
+		'`this` in the key of a class field',
+		'component A() { class C { [this] = 1; } return <p>{typeof C}</p>; }',
+		['TSRX4009', 'this'],
+	],
+	[
+		'`renders T` for the children',
+		'component A<T extends Node>(children: T) renders T { return children; }',
+		null,
+	],
+	[
+		'`renders? T` for the children',
+		'component A<T extends Node>(children?: T) renders? T { return children; }',
+		null,
+	],
+	[
+		'`renders T` for another prop',
+		'component A<T extends Node>(header: T) renders T { return header; }',
+		['TSRX4006', 'renders T'],
+	],
+	[
+		'`renders T` where the children are another type',
+		'component A<T extends Node>(children: T[]) renders T { return children[0]; }',
+		['TSRX4006', 'renders T'],
+	],
+	[
+		'`renders* T`',
+		'component A<T extends Node>(children: T) renders* T { return children; }',
+		['TSRX4006', 'renders* T'],
+	],
+	[
+		'a type parameter in a union',
+		'component A<T extends Node>(children: T) renders (T | B) { return children; }',
+		['TSRX4006', 'renders (T | B)'],
+	],
+	[
+		'a function that declares what it renders',
+		'function a(): renders B { return <B />; }',
+		['TSRX4006', 'renders B'],
+	],
+	[
+		'an arrow that declares what it renders',
+		'const a = (): (renders? B) => null;',
+		['TSRX4006', 'renders? B'],
+	],
+	[
+		'a method that declares what it renders',
+		'class C { a(): renders B { return <B />; } }',
+		['TSRX4006', 'renders B'],
+	],
+	[
+		'a type of function that renders',
+		'type A = (index: number) => renders B; let a: { b(): renders* B; };',
+		null,
+	],
+	[
+		'assigning to a property of a parameter',
+		'component A(p: { x: number }) { p.x = 1; return <p>{p.x}</p>; }',
+		null,
+	],
+];

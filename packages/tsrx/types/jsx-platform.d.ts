@@ -129,6 +129,12 @@ export interface JsxTransformContext {
  */
 export interface JsxTransformOptions {
 	/**
+	 * What tells the module apart from every other in the program, such as its
+	 * path in its package. The types of its `component` declarations have it.
+	 * Defaults to the file's name.
+	 */
+	moduleId?: string;
+	/**
 	 * Selects compiler-package compatibility imports or direct renderer runtime
 	 * package imports. Defaults to `'compiler'`. Direct mode requires the package
 	 * owning generated modules to declare the target runtime as a direct
@@ -431,7 +437,50 @@ export interface JsxServerModule {
  * descriptor at each platform-specific decision point instead of branching
  * on the platform name.
  */
+/**
+ * What a component of the target's own renders: its children, or one of these.
+ */
+export interface ComponentWrapper {
+	/** Its children any number of times, as `For` does. */
+	many?: boolean;
+	/** Its children or nothing, as `Show` does. */
+	maybe?: boolean;
+	/** The prop that holds what it can render instead, as `Suspense`'s `fallback`. */
+	fallback?: string;
+}
+
+/**
+ * How type-only output checks `component` declarations and `renders` types.
+ * Each type is written as in a declaration file, with `import('…')`.
+ */
+export interface ComponentTypesPlatform {
+	/** The type of an element. */
+	element: string;
+	/** What a component can return, without `undefined`. */
+	node: string;
+	/** Whether the type of an element includes `undefined`. */
+	undefined_elements?: boolean;
+	/** The generic type of a list of values the target renders. Default: `ReadonlyArray`. */
+	list?: string;
+	/** The generic type of a component that compiles to a `const`, not a function. */
+	binding?: string;
+	/** The type of a context, where an element can have one, or its `Provider`, as its tag. */
+	context?: string;
+	/**
+	 * What the type of a `ref` prop has to extend: `unknown` where the installed
+	 * version passes one to a component, or a string that says what's needed.
+	 */
+	ref?: string;
+	/** The target's own components that render their children, by module. */
+	wrappers?: Record<string, Record<string, ComponentWrapper>>;
+	/** Functions whose result stands for the component they get, where its type doesn't say so. */
+	keeps_component?: Record<string, string[]>;
+}
+
 export interface JsxPlatform {
+	/** Leave out for a target that doesn't check `component` declarations. */
+	componentTypes?: ComponentTypesPlatform;
+
 	/**
 	 * Human-readable platform name, used in error messages
 	 * (e.g. "React TSRX does not support …").
