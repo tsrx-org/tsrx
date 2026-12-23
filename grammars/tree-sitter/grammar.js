@@ -73,6 +73,21 @@ const TYPE_WORDS = [
 	'unknown',
 ];
 
+// The other words that can start a type.
+const TYPE_START_WORDS = [
+	'abstract',
+	'false',
+	'import',
+	'infer',
+	'keyof',
+	'new',
+	'null',
+	'readonly',
+	'true',
+	'typeof',
+	'void',
+];
+
 // The other words that are keywords where a member's name can be.
 const MEMBER_WORDS = [
 	'arguments',
@@ -226,7 +241,6 @@ module.exports = grammar({
 		[$.primary_expression, $._type_query_name],
 		[$.array, $.tuple_type],
 		[$.array_pattern, $.array, $.tuple_type],
-		[$.type, $.type_identifier, $._optional_tuple_parameter],
 		[$.type, $._import_type_member],
 		[$.shorthand_property_identifier_pattern, $._contextual_identifier],
 		[$.property_name, $._contextual_identifier],
@@ -265,6 +279,14 @@ module.exports = grammar({
 		[$._parameter_name, $.primary_expression, $.type, $.type_identifier],
 		[$._contextual_identifier, $.predefined_type],
 		[$.array_pattern, $.primary_expression],
+		[$.predefined_type, $._tuple_label],
+		[$.true, $._tuple_label],
+		[$.false, $._tuple_label],
+		[$.null, $._tuple_label],
+		[$.type, $.type_identifier, $._tuple_label],
+		[$.infer_type],
+		[$._contextual_identifier, $._tuple_label],
+		[$.arrow_function, $._tuple_label],
 	],
 
 	rules: {
@@ -291,7 +313,11 @@ module.exports = grammar({
 					seq(
 						'export',
 						optional('default'),
-						choice($.declaration, $.import_alias),
+						choice(
+							$.declaration,
+							$.import_alias,
+							alias($._import_require_statement, $.import_statement),
+						),
 						optional($._semicolon),
 					),
 				),
@@ -340,6 +366,9 @@ module.exports = grammar({
 		// `x = require('x')`
 		import_require_clause: ($) =>
 			seq($.identifier, '=', 'require', '(', field('source', $.string), ')'),
+
+		// What `export` can precede: `export import x = require('x')`
+		_import_require_statement: ($) => seq('import', optional('type'), $.import_require_clause),
 
 		// `import A = B.C;`
 		import_alias: ($) =>
@@ -2078,7 +2107,14 @@ module.exports = grammar({
 			),
 
 		_declaration_type_parameter: ($) =>
-			seq(repeat(choice('const', 'in', 'out')), $._type_parameter_rest),
+			seq(
+				repeat(choice('const', 'in', 'out')),
+				choice(
+					$._type_parameter_rest,
+					// `out` is a name when no other name follows: `<out>`, `<in out>`.
+					seq(alias('out', $.identifier), optional(seq('=', $.type))),
+				),
+			),
 
 		_type_annotation: ($) => seq(':', $.type),
 
@@ -2157,11 +2193,19 @@ module.exports = grammar({
 				),
 			),
 
-		// `infer U` and `infer U extends T`
+		// `infer U` and `infer U extends T`. With a `?` after `T`, the `extends` is a
+		// condition's: `[infer U extends T ? A : B]`. Right after another condition's
+		// `extends`, the `?` is that condition's: `X extends infer U extends T ? A : B`.
 		infer_type: ($) =>
-			prec.right(
-				TYPE_PREC.OPERATOR,
-				seq('infer', $.type_identifier, optional(seq('extends', $.type))),
+			choice(
+				prec(TYPE_PREC.CONDITIONAL, seq('infer', $.type_identifier)),
+				prec.dynamic(
+					1,
+					prec.left(
+						TYPE_PREC.CONDITIONAL,
+						seq('infer', $.type_identifier, 'extends', optional($._condition_extends), $.type),
+					),
+				),
 			),
 
 		// `import('x')` and `import('x').A.B` as types, whose nodes are the
@@ -2283,11 +2327,18 @@ module.exports = grammar({
 			),
 
 		// `[first?: A]` and `[A?]`, `[...rest: A[]]` and `[...A[]]`
-		_tuple_parameter: ($) => seq(field('name', $.identifier), $._type_annotation),
+		_tuple_parameter: ($) => seq(field('name', $._tuple_label), $._type_annotation),
 
-		_optional_tuple_parameter: ($) => seq(field('name', $.identifier), '?', $._type_annotation),
+		_optional_tuple_parameter: ($) => seq(field('name', $._tuple_label), '?', $._type_annotation),
 
-		_rest_tuple_parameter: ($) => seq('...', field('name', $.identifier), $._type_annotation),
+		_rest_tuple_parameter: ($) => seq('...', field('name', $._tuple_label), $._type_annotation),
+
+		// Any word can be a label, also one that starts a type.
+		_tuple_label: ($) =>
+			choice(
+				$.identifier,
+				...[...TYPE_WORDS, ...TYPE_START_WORDS].map((word) => alias(word, $.identifier)),
+			),
 
 		optional_type: ($) => seq($.type, '?'),
 

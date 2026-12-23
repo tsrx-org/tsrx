@@ -27,6 +27,10 @@
     (nested_identifier (identifier) @namespace)
   ])
 
+; The first parts of a name with three or more: `A` and `B` in `A.B.C`
+(nested_identifier
+  object: (nested_identifier (identifier) @namespace))
+
 (ambient_declaration "global" @namespace)
 
 ; Reserved identifiers

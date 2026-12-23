@@ -3157,3 +3157,243 @@ type A =
               (identifier))))
         (type
           (identifier))))))
+
+==================
+Infer Constraints And Conditions
+==================
+
+type A = T extends [infer U extends string ? 1 : 2] ? 3 : 4;
+type B = T extends infer U extends string ? U : never;
+type C = T extends [infer U extends A | B] ? U : never;
+type D = T extends infer U extends renders? A : B;
+
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (tuple_type
+            (type
+              (conditional_type
+                left: (type
+                  (infer_type
+                    (type_identifier
+                      (type_identifier))))
+                right: (type
+                  (predefined_type))
+                consequence: (type
+                  (literal_type
+                    (number)))
+                alternative: (type
+                  (literal_type
+                    (number)))))))
+        consequence: (type
+          (literal_type
+            (number)))
+        alternative: (type
+          (literal_type
+            (number))))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (infer_type
+            (type_identifier
+              (type_identifier))
+            (type
+              (predefined_type))))
+        consequence: (type
+          (identifier))
+        alternative: (type
+          (predefined_type)))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (tuple_type
+            (type
+              (infer_type
+                (type_identifier
+                  (type_identifier))
+                (type
+                  (union_type
+                    (type
+                      (identifier))
+                    (type
+                      (identifier))))))))
+        consequence: (type
+          (identifier))
+        alternative: (type
+          (predefined_type)))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (infer_type
+            (type_identifier
+              (type_identifier))
+            (type
+              (identifier))))
+        consequence: (type
+          (identifier))
+        alternative: (type
+          (identifier))))))
+
+==================
+Tuple Labels That Start A Type
+==================
+
+type A = [string: number, object?: string, ...any: any[]];
+type B = [string, object?, ...any[]];
+type C = [infer: A, new: B, void: C, null?: D];
+
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (tuple_type
+        (required_parameter
+          name: (identifier)
+          (type
+            (predefined_type)))
+        (optional_parameter
+          name: (identifier)
+          (type
+            (predefined_type)))
+        (rest_parameter
+          name: (identifier)
+          (type
+            (array_type
+              (type
+                (predefined_type))))))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (tuple_type
+        (type
+          (predefined_type))
+        (optional_type
+          (type
+            (predefined_type)))
+        (rest_type
+          (type
+            (array_type
+              (type
+                (predefined_type))))))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (tuple_type
+        (required_parameter
+          name: (identifier)
+          (type
+            (identifier)))
+        (required_parameter
+          name: (identifier)
+          (type
+            (identifier)))
+        (required_parameter
+          name: (identifier)
+          (type
+            (identifier)))
+        (optional_parameter
+          name: (identifier)
+          (type
+            (identifier)))))))
+
+==================
+Type Parameters Named Out
+==================
+
+class C<out> {}
+interface I<out, T> {}
+type A<in out = string> = out;
+type B<in out out> = out;
+
+---
+
+(program
+  (class_declaration
+    name: (identifier)
+    type_parameters: (type_parameters
+      (type_parameter
+        (identifier)))
+    body: (class_body))
+  (interface_declaration
+    name: (type_identifier
+      (type_identifier))
+    type_parameters: (type_parameters
+      (type_parameter
+        (identifier))
+      (type_parameter
+        (identifier)))
+    body: (interface_body))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    type_parameters: (type_parameters
+      (type_parameter
+        (identifier)
+        (type
+          (predefined_type))))
+    value: (type
+      (identifier)))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    type_parameters: (type_parameters
+      (type_parameter
+        (identifier)))
+    value: (type
+      (identifier))))
+
+==================
+Exported Import Assignments
+==================
+
+export import fs = require('fs');
+export import type T = require('t');
+export import a = b.c;
+
+---
+
+(program
+  (export_statement
+    (import_statement
+      (import_require_clause
+        (identifier)
+        source: (string))))
+  (export_statement
+    (import_statement
+      (import_require_clause
+        (identifier)
+        source: (string))))
+  (export_statement
+    (import_alias
+      (identifier)
+      (nested_identifier
+        object: (identifier)
+        property: (identifier)))))
