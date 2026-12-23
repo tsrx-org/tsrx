@@ -410,28 +410,34 @@ static bool advance_inline_whitespace_and_comments(TSLexer *lexer) {
   }
 }
 
-// Whether a name is next that isn't a word that carries on an expression or a
-// type (the compiler's `CONTINUING_WORDS`), as in `component as T`.
-static bool scan_declarable_name(TSLexer *lexer) {
-  static const char *const continuing_words[] = {
-    "as", "extends", "in", "instanceof", "is", "of", "satisfies",
-  };
-  if (!is_identifier_start(lexer->lookahead) && lexer->lookahead < 0x80) return false;
+// The words that carry on an expression or a type after a name, as in
+// `component as T`: the compiler's `CONTINUING_WORDS`.
+static const char *const CONTINUING_WORDS[] = {
+  "as", "extends", "in", "instanceof", "is", "of", "satisfies", NULL,
+};
 
-  char word[16];
-  scan_identifier_word(lexer, word, sizeof(word));
-  if (lexer->lookahead >= 0x80) return true;
-  for (unsigned i = 0; i < sizeof(continuing_words) / sizeof(*continuing_words); i++) {
-    if (strcmp(word, continuing_words[i]) == 0) return false;
+// The words that can't name a declaration: the compiler's `RESERVED_WORDS`.
+static const char *const RESERVED_WORDS[] = {
+  "break", "case", "catch", "class", "const", "continue", "debugger", "default",
+  "delete", "do", "else", "enum", "export", "extends", "false", "finally", "for",
+  "function", "if", "import", "in", "instanceof", "new", "null", "return", "super",
+  "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while", "with",
+  NULL,
+};
+
+static bool is_one_of(const char *word, const char *const *words) {
+  for (; *words != NULL; words++) {
+    if (strcmp(word, *words) == 0) return true;
   }
-  return true;
+  return false;
 }
 
 // `component` where it starts a declaration, and `renders`, `renders?` or
 // `renders*` where it starts a render type. Both are names anywhere else
 // (`component(x)`, `renders | null`, `(renders?: T) => U`), so this looks past
 // them as the compiler's `is_name_after` and `renders_operator_at` do: a name
-// follows on the same line or, after `renders`, a `(` or a string.
+// follows on the same line or, after `renders`, a `(` or a string. The compiler
+// reports a reserved word after `renders`, which is still a render type.
 static bool scan_component_word(TSLexer *lexer, const bool *valid_symbols) {
   while (iswspace(lexer->lookahead)) {
     skip(lexer);
@@ -458,7 +464,12 @@ static bool scan_component_word(TSLexer *lexer, const bool *valid_symbols) {
   if (is_renders && (lexer->lookahead == '(' || lexer->lookahead == '\'' || lexer->lookahead == '"')) {
     return true;
   }
-  return has_gap && scan_declarable_name(lexer);
+  if (!has_gap || (!is_identifier_start(lexer->lookahead) && lexer->lookahead < 0x80)) return false;
+
+  scan_identifier_word(lexer, word, sizeof(word));
+  // With a letter outside ASCII next, `word` is only the start of the name.
+  if (lexer->lookahead >= 0x80) return true;
+  return !is_one_of(word, CONTINUING_WORDS) && (is_renders || !is_one_of(word, RESERVED_WORDS));
 }
 
 static bool is_html_whitespace(int32_t c) {
