@@ -13,6 +13,7 @@ import {
 	runSharedHookBodyTests,
 	runSharedTsxExpressionTsrxTests,
 } from '@tsrx/core/test-harness/compile';
+import { runSharedComponentDeclarationTests } from '@tsrx/core/test-harness/component-declarations';
 import { runSharedSourceMappingTests } from '@tsrx/core/test-harness/source-mappings';
 import { compile as compileServer } from '../src/index.js';
 import { compile_to_volar_mappings as compileServerToVolarMappings } from '../src/index.js';
@@ -21,6 +22,17 @@ import { compile_to_volar_mappings as compileDomToVolarMappings } from '../src/d
 import { hono_dom_validation_work } from '../src/platform.js';
 import * as honoServerRuntime from '../src/index.js';
 import * as honoDomRuntime from '../src/dom.js';
+
+runSharedComponentDeclarationTests({
+	compile: compileServer,
+	compile_to_volar_mappings: compileServerToVolarMappings,
+	name: 'hono',
+});
+runSharedComponentDeclarationTests({
+	compile: compileDom,
+	compile_to_volar_mappings: compileDomToVolarMappings,
+	name: 'hono-dom',
+});
 
 runSharedSourceMappingTests({
 	compile: compileServer,

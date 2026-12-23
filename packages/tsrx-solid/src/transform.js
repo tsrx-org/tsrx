@@ -1,6 +1,6 @@
 /** @import * as AST from 'estree' */
 /** @import * as ESTreeJSX from 'estree-jsx' */
-/** @import { JsxPlatform, JsxTransformContext as TransformContext } from '@tsrx/core/types' */
+/** @import { JsxPlatform, JsxTransformContext as TransformContext, LivePropsPlatform } from '@tsrx/core/types' */
 /**
  * @import {
  *   SolidBranchArrow,
@@ -207,6 +207,18 @@ const solid_platform = {
 };
 
 export const transform = createJsxTransform(solid_platform);
+
+/**
+ * How a `component` reads its props: from the props object, which Solid keeps
+ * live, with a memo for a default or a pattern.
+ *
+ * @type {LivePropsPlatform}
+ */
+export const live_props = {
+	derive: { name: 'createMemo', source: 'solid-js', read: (memo) => b.call(memo) },
+	omit: { name: 'omit', source: 'solid-js' },
+	dynamic: { name: 'dynamic', source: '@solidjs/web' },
+};
 
 /**
  * The transform for a server build (`compile`'s `ssr` option). It differs only

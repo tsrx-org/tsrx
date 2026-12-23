@@ -3,6 +3,7 @@
   (statement_block)
   (component_body)
   (class_body)
+  (enum_body)
   (switch_body)
   (jsx_switch_body)
   (jsx_template_block)

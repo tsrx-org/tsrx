@@ -1763,3 +1763,1679 @@ function f(...[first, second]: Pair) {}
         (type
           (identifier))))
     body: (statement_block)))
+
+==================
+Optional Calls
+==================
+
+f?.(x);
+a.b?.(x, y)?.c;
+f?.<T>(x);
+a?.[0]?.(b);
+const n = a?.5:b;
+
+---
+
+(program
+  (expression_statement
+    (call_expression
+      function: (identifier)
+      arguments: (arguments
+        (identifier))))
+  (expression_statement
+    (member_expression
+      object: (call_expression
+        function: (member_expression
+          object: (identifier)
+          property: (identifier))
+        arguments: (arguments
+          (identifier)
+          (identifier)))
+      property: (identifier)))
+  (expression_statement
+    (call_expression
+      function: (identifier)
+      type_arguments: (type_arguments
+        (type
+          (identifier)))
+      arguments: (arguments
+        (identifier))))
+  (expression_statement
+    (call_expression
+      function: (subscript_expression
+        object: (identifier)
+        index: (number))
+      arguments: (arguments
+        (identifier))))
+  (variable_declaration
+    (variable_declarator
+      name: (identifier)
+      (initializer
+        (ternary_expression
+          condition: (identifier)
+          consequence: (number)
+          alternative: (identifier))))))
+
+==================
+Conditional Types
+==================
+
+type A = X extends Y ? B : C;
+type B = X extends A | B
+	? X extends C ? 1 : 2
+	: never;
+type C = T extends (infer U extends string)[] ? U : never;
+type D = T extends (...args: infer P) => infer R ? [P, R] : never;
+let x = a as T ? b : c;
+
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (identifier))
+        consequence: (type
+          (identifier))
+        alternative: (type
+          (identifier)))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (union_type
+            (type
+              (identifier))
+            (type
+              (identifier))))
+        consequence: (type
+          (conditional_type
+            left: (type
+              (identifier))
+            right: (type
+              (identifier))
+            consequence: (type
+              (literal_type
+                (number)))
+            alternative: (type
+              (literal_type
+                (number)))))
+        alternative: (type
+          (predefined_type)))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (array_type
+            (type
+              (parenthesized_type
+                (type
+                  (infer_type
+                    (type_identifier
+                      (type_identifier))
+                    (type
+                      (predefined_type))))))))
+        consequence: (type
+          (identifier))
+        alternative: (type
+          (predefined_type)))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (function_type
+            (formal_parameters
+              (rest_parameter
+                (identifier)
+                (type
+                  (infer_type
+                    (type_identifier
+                      (type_identifier))))))
+            (type
+              (infer_type
+                (type_identifier
+                  (type_identifier))))))
+        consequence: (type
+          (tuple_type
+            (type
+              (identifier))
+            (type
+              (identifier))))
+        alternative: (type
+          (predefined_type)))))
+  (variable_declaration
+    (variable_declarator
+      name: (identifier)
+      (initializer
+        (ternary_expression
+          condition: (as_expression
+            (identifier)
+            (type
+              (identifier)))
+          consequence: (identifier)
+          alternative: (identifier))))))
+
+==================
+Render Types In Conditional Types
+==================
+
+type A = X extends renders? B : C;
+type B = X extends (renders? B) ? C : D;
+type C = X extends Y ? renders? B : renders* C;
+type D = X extends renders B ? C : D;
+
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (identifier))
+        consequence: (type
+          (identifier))
+        alternative: (type
+          (identifier)))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (parenthesized_type
+            (type
+              (renders_type
+                (type
+                  (identifier))))))
+        consequence: (type
+          (identifier))
+        alternative: (type
+          (identifier)))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (identifier))
+        consequence: (type
+          (renders_type
+            (type
+              (identifier))))
+        alternative: (type
+          (renders_type
+            (type
+              (identifier)))))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (renders_type
+            (type
+              (identifier))))
+        consequence: (type
+          (identifier))
+        alternative: (type
+          (identifier))))))
+
+==================
+Namespaces And Modules
+==================
+
+namespace A {
+	export const x = 1;
+}
+export namespace A.B.C {}
+module D {}
+declare module 'x' {
+	export function f(): void;
+}
+declare module 'y';
+declare global {
+	interface Window {}
+}
+namespace.x = module(namespace);
+
+---
+
+(program
+  (internal_module
+    name: (identifier)
+    body: (statement_block
+      (export_statement
+        (variable_declaration
+          (variable_declarator
+            name: (identifier)
+            (initializer
+              (number)))))))
+  (export_statement
+    (internal_module
+      name: (nested_identifier
+        object: (nested_identifier
+          object: (identifier)
+          property: (identifier))
+        property: (identifier))
+      body: (statement_block)))
+  (module_declaration
+    name: (identifier)
+    body: (module_body))
+  (ambient_declaration
+    (module_declaration
+      name: (string)
+      body: (module_body
+        (export_statement
+          (function_signature
+            name: (identifier)
+            parameters: (formal_parameters)
+            (type
+              (predefined_type)))))))
+  (ambient_declaration
+    (module_declaration
+      name: (string)))
+  (ambient_declaration
+    (statement_block
+      (interface_declaration
+        name: (type_identifier
+          (type_identifier))
+        body: (interface_body))))
+  (expression_statement
+    (assignment_expression
+      left: (member_expression
+        object: (identifier)
+        property: (identifier))
+      right: (call_expression
+        function: (identifier)
+        arguments: (arguments
+          (identifier))))))
+
+==================
+Const And Variance Type Parameters
+==================
+
+function f<const T extends readonly unknown[]>(x: T): T { return x; }
+interface Box<in out T> {}
+type Get<out T, const U = T> = () => T;
+class C<in T> {}
+
+---
+
+(program
+  (function_declaration
+    name: (identifier)
+    type_parameters: (type_parameters
+      (type_parameter
+        (identifier)
+        (type
+          (readonly_type
+            (type
+              (array_type
+                (type
+                  (predefined_type))))))))
+    parameters: (formal_parameters
+      (required_parameter
+        pattern: (identifier)
+        (type
+          (identifier))))
+    (type
+      (identifier))
+    body: (statement_block
+      (return_statement
+        (identifier))))
+  (interface_declaration
+    name: (type_identifier
+      (type_identifier))
+    type_parameters: (type_parameters
+      (type_parameter
+        (identifier)))
+    body: (interface_body))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    type_parameters: (type_parameters
+      (type_parameter
+        (identifier))
+      (type_parameter
+        (identifier)
+        (type
+          (identifier))))
+    value: (type
+      (function_type
+        (formal_parameters)
+        (type
+          (identifier)))))
+  (class_declaration
+    name: (identifier)
+    type_parameters: (type_parameters
+      (type_parameter
+        (identifier)))
+    body: (class_body)))
+
+==================
+Type Predicates
+==================
+
+function isString(x: unknown): x is string { return true; }
+function assertIsString(x: unknown): asserts x is string {}
+function assert(x: unknown): asserts x;
+const is = (x: T): x is U => true;
+type Guard = (object: unknown) => object is Foo;
+class Node { isLeaf(): this is Leaf { return true; } }
+
+---
+
+(program
+  (function_declaration
+    name: (identifier)
+    parameters: (formal_parameters
+      (required_parameter
+        pattern: (identifier)
+        (type
+          (predefined_type))))
+    (type_predicate
+      name: (identifier)
+      type: (type
+        (predefined_type)))
+    body: (statement_block
+      (return_statement
+        (true))))
+  (function_declaration
+    name: (identifier)
+    parameters: (formal_parameters
+      (required_parameter
+        pattern: (identifier)
+        (type
+          (predefined_type))))
+    (asserts
+      (type_predicate
+        name: (identifier)
+        type: (type
+          (predefined_type))))
+    body: (statement_block))
+  (function_signature
+    name: (identifier)
+    parameters: (formal_parameters
+      (required_parameter
+        pattern: (identifier)
+        (type
+          (predefined_type))))
+    (asserts
+      (identifier)))
+  (variable_declaration
+    (variable_declarator
+      name: (identifier)
+      (initializer
+        (arrow_function
+          parameters: (formal_parameters
+            (required_parameter
+              pattern: (identifier)
+              (type
+                (identifier))))
+          (type_predicate
+            name: (identifier)
+            type: (type
+              (identifier)))
+          body: (true)))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (function_type
+        (formal_parameters
+          (required_parameter
+            pattern: (identifier)
+            (type
+              (predefined_type))))
+        (type_predicate
+          name: (identifier)
+          type: (type
+            (identifier))))))
+  (class_declaration
+    name: (identifier)
+    body: (class_body
+      (method_definition
+        name: (property_name
+          (identifier))
+        parameters: (formal_parameters)
+        (type_predicate
+          name: (identifier)
+          type: (type
+            (identifier)))
+        body: (statement_block
+          (return_statement
+            (true)))))))
+
+==================
+Functions Without A Body
+==================
+
+declare function f(x: number): string;
+function g(x: number): void
+function g(x: string): void
+function g(x: any)
+{
+	return x;
+}
+export async function h<T>(): Promise<T>;
+
+---
+
+(program
+  (ambient_declaration
+    (function_signature
+      name: (identifier)
+      parameters: (formal_parameters
+        (required_parameter
+          pattern: (identifier)
+          (type
+            (predefined_type))))
+      (type
+        (predefined_type))))
+  (function_signature
+    name: (identifier)
+    parameters: (formal_parameters
+      (required_parameter
+        pattern: (identifier)
+        (type
+          (predefined_type))))
+    (type
+      (predefined_type)))
+  (function_signature
+    name: (identifier)
+    parameters: (formal_parameters
+      (required_parameter
+        pattern: (identifier)
+        (type
+          (predefined_type))))
+    (type
+      (predefined_type)))
+  (function_declaration
+    name: (identifier)
+    parameters: (formal_parameters
+      (required_parameter
+        pattern: (identifier)
+        (type
+          (predefined_type))))
+    body: (statement_block
+      (return_statement
+        (identifier))))
+  (export_statement
+    (function_signature
+      name: (identifier)
+      type_parameters: (type_parameters
+        (type_parameter
+          (identifier)))
+      parameters: (formal_parameters)
+      (type
+        (generic_type
+          (identifier)
+          (type_arguments
+            (type
+              (identifier))))))))
+
+==================
+Ambient Declarations
+==================
+
+declare const x: string;
+declare let a: number, b: string;
+export declare class C {
+	m(): void;
+}
+declare enum E {}
+declare type T = U;
+
+---
+
+(program
+  (ambient_declaration
+    (variable_declaration
+      (variable_declarator
+        name: (identifier)
+        (type
+          (predefined_type)))))
+  (ambient_declaration
+    (variable_declaration
+      (variable_declarator
+        name: (identifier)
+        (type
+          (predefined_type)))
+      (variable_declarator
+        name: (identifier)
+        (type
+          (predefined_type)))))
+  (export_statement
+    (ambient_declaration
+      (class_declaration
+        name: (identifier)
+        body: (class_body
+          (method_signature
+            name: (property_name
+              (identifier))
+            parameters: (formal_parameters)
+            (type
+              (predefined_type)))))))
+  (ambient_declaration
+    (enum_declaration
+      name: (identifier)
+      body: (enum_body)))
+  (ambient_declaration
+    (type_alias_declaration
+      name: (type_identifier
+        (type_identifier))
+      value: (type
+        (identifier)))))
+
+==================
+Enums
+==================
+
+enum Color {
+	Red,
+	Green = 'green',
+	'a-b' = 1 << 2,
+}
+export const enum Empty {}
+const x = { enum: enum };
+
+---
+
+(program
+  (enum_declaration
+    name: (identifier)
+    body: (enum_body
+      name: (property_name
+        (identifier))
+      (enum_assignment
+        name: (property_name
+          (identifier))
+        (initializer
+          (string)))
+      (enum_assignment
+        name: (property_name
+          (string))
+        (initializer
+          (binary_expression
+            left: (number)
+            right: (number))))))
+  (export_statement
+    (enum_declaration
+      name: (identifier)
+      body: (enum_body)))
+  (variable_declaration
+    (variable_declarator
+      name: (identifier)
+      (initializer
+        (object
+          (pair
+            key: (property_name
+              (identifier))
+            value: (identifier)))))))
+
+==================
+Call Signatures
+==================
+
+type F = {
+	<T>(x: T): T;
+	(x: string): x is 'a';
+	new (x: number): F;
+	new: string;
+};
+
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (object_type
+        (call_signature
+          type_parameters: (type_parameters
+            (type_parameter
+              (identifier)))
+          parameters: (formal_parameters
+            (required_parameter
+              pattern: (identifier)
+              (type
+                (identifier))))
+          (type
+            (identifier)))
+        (call_signature
+          parameters: (formal_parameters
+            (required_parameter
+              pattern: (identifier)
+              (type
+                (predefined_type))))
+          (type_predicate
+            name: (identifier)
+            type: (type
+              (literal_type
+                (string)))))
+        (method_signature
+          name: (property_name
+            (identifier))
+          parameters: (formal_parameters
+            (required_parameter
+              pattern: (identifier)
+              (type
+                (predefined_type))))
+          (type
+            (identifier)))
+        (property_signature
+          name: (property_name
+            (identifier))
+          (type
+            (predefined_type)))))))
+
+==================
+Mapped Types
+==================
+
+type A = { [K in keyof T]?: T[K] };
+type B = { -readonly [K in Keys as `on${K}`]-?: () => void };
+type C = { +readonly [K in A]+?: B };
+type D = { readonly [key: string]: B };
+
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (object_type
+        (index_signature
+          (mapped_type_clause
+            name: (type_identifier
+              (type_identifier))
+            type: (type
+              (index_type_query
+                (type
+                  (identifier)))))
+          (type
+            (lookup_type
+              (type
+                (identifier))
+              (type
+                (identifier))))))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (object_type
+        (index_signature
+          (mapped_type_clause
+            name: (type_identifier
+              (type_identifier))
+            type: (type
+              (identifier))
+            alias: (type
+              (template_literal_type
+                (template_type
+                  (type
+                    (identifier))))))
+          (type
+            (function_type
+              (formal_parameters)
+              (type
+                (predefined_type))))))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (object_type
+        (index_signature
+          (mapped_type_clause
+            name: (type_identifier
+              (type_identifier))
+            type: (type
+              (identifier)))
+          (type
+            (identifier))))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (object_type
+        (index_signature
+          name: (identifier)
+          (type
+            (predefined_type))
+          (type
+            (identifier)))))))
+
+==================
+Tuple Members
+==================
+
+type A = [];
+type B = [first: string, second?: number, ...rest: boolean[]];
+type C = [string, number?, ...boolean[]];
+type D = [
+	A,
+	B,
+];
+
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (tuple_type)))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (tuple_type
+        (required_parameter
+          name: (identifier)
+          (type
+            (predefined_type)))
+        (optional_parameter
+          name: (identifier)
+          (type
+            (predefined_type)))
+        (rest_parameter
+          name: (identifier)
+          (type
+            (array_type
+              (type
+                (predefined_type))))))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (tuple_type
+        (type
+          (predefined_type))
+        (optional_type
+          (type
+            (predefined_type)))
+        (rest_type
+          (type
+            (array_type
+              (type
+                (predefined_type))))))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (tuple_type
+        (type
+          (identifier))
+        (type
+          (identifier))))))
+
+==================
+Import Types
+==================
+
+type A = import('x');
+type B = import('x').C.D<E>;
+type C = typeof import('x');
+type D = typeof import('x').y;
+const e = f as typeof a.b & C;
+
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (call_expression
+        function: (import)
+        arguments: (arguments
+          (string)))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (generic_type
+        (member_expression
+          object: (member_expression
+            object: (call_expression
+              function: (import)
+              arguments: (arguments
+                (string)))
+            property: (identifier))
+          property: (identifier))
+        (type_arguments
+          (type
+            (identifier))))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (type_query
+        (call_expression
+          function: (import)
+          arguments: (arguments
+            (string))))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (type_query
+        (member_expression
+          object: (call_expression
+            function: (import)
+            arguments: (arguments
+              (string)))
+          property: (identifier)))))
+  (variable_declaration
+    (variable_declarator
+      name: (identifier)
+      (initializer
+        (as_expression
+          (identifier)
+          (type
+            (intersection_type
+              (type
+                (type_query
+                  (nested_type_identifier
+                    (identifier)
+                    (type_identifier
+                      (type_identifier)))))
+              (type
+                (identifier)))))))))
+
+==================
+Import And Export Forms
+==================
+
+import data from './data.json' with { type: 'json' };
+import './style.css';
+import defer * as late from 'late';
+import fs = require('fs');
+import type T = N.T;
+import { type A, type as b } from 'x';
+export * from 'x' with { type: 'json' };
+export { type };
+export = value;
+export as namespace Lib;
+
+---
+
+(program
+  (import_statement
+    (import_clause
+      (identifier))
+    (from_clause
+      (string))
+    (import_attribute
+      (object
+        (pair
+          key: (property_name
+            (identifier))
+          value: (string)))))
+  (import_statement
+    (string))
+  (import_statement
+    (namespace_import
+      (identifier))
+    (from_clause
+      (string)))
+  (import_statement
+    (import_require_clause
+      (identifier)
+      source: (string)))
+  (import_alias
+    (identifier)
+    (nested_identifier
+      object: (identifier)
+      property: (identifier)))
+  (import_statement
+    (import_clause
+      (named_imports
+        (import_specifier
+          name: (identifier))
+        (import_specifier
+          name: (identifier)
+          alias: (identifier))))
+    (from_clause
+      (string)))
+  (export_statement
+    (from_clause
+      (string))
+    (import_attribute
+      (object
+        (pair
+          key: (property_name
+            (identifier))
+          value: (string)))))
+  (export_statement
+    (export_clause
+      (export_specifier
+        name: (identifier))))
+  (export_statement
+    (identifier))
+  (export_statement
+    (identifier)))
+
+==================
+Meta Properties
+==================
+
+const url = import.meta.url;
+import.meta.hot?.accept();
+function F() { return new.target; }
+
+---
+
+(program
+  (variable_declaration
+    (variable_declarator
+      name: (identifier)
+      (initializer
+        (member_expression
+          object: (meta_property)
+          property: (identifier)))))
+  (expression_statement
+    (call_expression
+      function: (member_expression
+        object: (member_expression
+          object: (meta_property)
+          property: (identifier))
+        property: (identifier))
+      arguments: (arguments)))
+  (function_declaration
+    name: (identifier)
+    parameters: (formal_parameters)
+    body: (statement_block
+      (return_statement
+        (meta_property)))))
+
+==================
+Definite Assignment
+==================
+
+let x!: string;
+class C {
+	y!: number;
+}
+
+---
+
+(program
+  (variable_declaration
+    (variable_declarator
+      name: (identifier)
+      (type
+        (predefined_type))))
+  (class_declaration
+    name: (identifier)
+    body: (class_body
+      (field_definition
+        property: (property_name
+          (identifier))
+        (type
+          (predefined_type))))))
+
+==================
+Class Members Without A Body
+==================
+
+abstract class C<T> extends Base<T> implements I {
+	constructor(private readonly a: A, public b?: B, readonly c = 1) { super(); }
+	constructor(x: number);
+	protected abstract area(): number;
+	abstract readonly name: string;
+	private static async run?<T>(x: T): Promise<T> {}
+	get size(): number;
+	static [key: string]: unknown;
+	public override x = 1;
+}
+
+---
+
+(program
+  (class_declaration
+    name: (identifier)
+    type_parameters: (type_parameters
+      (type_parameter
+        (identifier)))
+    (class_heritage
+      (identifier)
+      type_arguments: (type_arguments
+        (type
+          (identifier)))
+      (type
+        (identifier)))
+    body: (class_body
+      (method_definition
+        name: (property_name
+          (identifier))
+        parameters: (formal_parameters
+          (required_parameter
+            (accessibility_modifier)
+            pattern: (identifier)
+            (type
+              (identifier)))
+          (required_parameter
+            (accessibility_modifier)
+            pattern: (identifier)
+            (type
+              (identifier)))
+          (required_parameter
+            pattern: (identifier)
+            (initializer
+              (number))))
+        body: (statement_block
+          (expression_statement
+            (call_expression
+              function: (super)
+              arguments: (arguments)))))
+      (method_signature
+        name: (property_name
+          (identifier))
+        parameters: (formal_parameters
+          (required_parameter
+            pattern: (identifier)
+            (type
+              (predefined_type)))))
+      (abstract_method_signature
+        (accessibility_modifier)
+        name: (property_name
+          (identifier))
+        parameters: (formal_parameters)
+        (type
+          (predefined_type)))
+      (field_definition
+        property: (property_name
+          (identifier))
+        (type
+          (predefined_type)))
+      (method_definition
+        (accessibility_modifier)
+        name: (property_name
+          (identifier))
+        type_parameters: (type_parameters
+          (type_parameter
+            (identifier)))
+        parameters: (formal_parameters
+          (required_parameter
+            pattern: (identifier)
+            (type
+              (identifier))))
+        (type
+          (generic_type
+            (identifier)
+            (type_arguments
+              (type
+                (identifier)))))
+        body: (statement_block))
+      (method_signature
+        name: (property_name
+          (identifier))
+        parameters: (formal_parameters)
+        (type
+          (predefined_type)))
+      (index_signature
+        name: (identifier)
+        (type
+          (predefined_type))
+        (type
+          (predefined_type)))
+      (field_definition
+        (accessibility_modifier)
+        property: (property_name
+          (identifier))
+        (initializer
+          (number))))))
+
+==================
+Unique Symbols
+==================
+
+declare const key: unique symbol;
+const unique = 1;
+unique + unique;
+
+---
+
+(program
+  (ambient_declaration
+    (variable_declaration
+      (variable_declarator
+        name: (identifier)
+        (type
+          (predefined_type)))))
+  (variable_declaration
+    (variable_declarator
+      name: (identifier)
+      (initializer
+        (number))))
+  (expression_statement
+    (binary_expression
+      left: (identifier)
+      right: (identifier))))
+
+==================
+Instantiation Expressions
+==================
+
+const f = g<string>;
+const h = a < b > c;
+type T = typeof g<string>;
+
+---
+
+(program
+  (variable_declaration
+    (variable_declarator
+      name: (identifier)
+      (initializer
+        (instantiation_expression
+          (identifier)
+          type_arguments: (type_arguments
+            (type
+              (predefined_type)))))))
+  (variable_declaration
+    (variable_declarator
+      name: (identifier)
+      (initializer
+        (binary_expression
+          left: (binary_expression
+            left: (identifier)
+            right: (identifier))
+          right: (identifier)))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (type_query
+        (instantiation_expression
+          (identifier)
+          type_arguments: (type_arguments
+            (type
+              (predefined_type))))))))
+
+==================
+Contextual Keywords As Names
+==================
+
+const type = 1, get = 2, readonly = type || get;
+const o = { type, get, set: declare, async: abstract, object };
+object.x = number + string;
+for (const [module, namespace] of enum) override(module);
+const f = (type, { get, set }, object?: T) => type;
+symbol => symbol.x;
+declare
+module
+type
+
+---
+
+(program
+  (variable_declaration
+    (variable_declarator
+      name: (identifier)
+      (initializer
+        (number)))
+    (variable_declarator
+      name: (identifier)
+      (initializer
+        (number)))
+    (variable_declarator
+      name: (identifier)
+      (initializer
+        (binary_expression
+          left: (identifier)
+          right: (identifier)))))
+  (variable_declaration
+    (variable_declarator
+      name: (identifier)
+      (initializer
+        (object
+          (shorthand_property_identifier
+            (shorthand_property_identifier_pattern))
+          (shorthand_property_identifier
+            (shorthand_property_identifier_pattern))
+          (pair
+            key: (property_name
+              (identifier))
+            value: (identifier))
+          (pair
+            key: (property_name
+              (identifier))
+            value: (identifier))
+          (shorthand_property_identifier
+            (shorthand_property_identifier_pattern))))))
+  (expression_statement
+    (assignment_expression
+      left: (member_expression
+        object: (identifier)
+        property: (identifier))
+      right: (binary_expression
+        left: (identifier)
+        right: (identifier))))
+  (for_of_statement
+    (array_pattern
+      (identifier)
+      (identifier))
+    right: (identifier)
+    body: (expression_statement
+      (call_expression
+        function: (identifier)
+        arguments: (arguments
+          (identifier)))))
+  (variable_declaration
+    (variable_declarator
+      name: (identifier)
+      (initializer
+        (arrow_function
+          parameters: (formal_parameters
+            (required_parameter
+              pattern: (identifier))
+            (required_parameter
+              pattern: (object_pattern
+                (shorthand_property_identifier_pattern
+                  (shorthand_property_identifier))
+                (shorthand_property_identifier_pattern
+                  (shorthand_property_identifier))))
+            (required_parameter
+              pattern: (identifier)
+              (type
+                (identifier))))
+          body: (identifier)))))
+  (expression_statement
+    (arrow_function
+      parameter: (identifier)
+      body: (member_expression
+        object: (identifier)
+        property: (identifier))))
+  (expression_statement
+    (identifier))
+  (expression_statement
+    (identifier))
+  (expression_statement
+    (identifier)))
+
+==================
+Optional Arrow Parameters
+==================
+
+const f = (a?: string, b?, c? : T) => a;
+const g = a ? (b) : c;
+const h = a ? (b) : (c) => d;
+
+---
+
+(program
+  (variable_declaration
+    (variable_declarator
+      name: (identifier)
+      (initializer
+        (arrow_function
+          parameters: (formal_parameters
+            (required_parameter
+              pattern: (identifier)
+              (type
+                (predefined_type)))
+            (required_parameter
+              pattern: (identifier))
+            (required_parameter
+              pattern: (identifier)
+              (type
+                (identifier))))
+          body: (identifier)))))
+  (variable_declaration
+    (variable_declarator
+      name: (identifier)
+      (initializer
+        (ternary_expression
+          condition: (identifier)
+          consequence: (parenthesized_expression
+            (identifier))
+          alternative: (identifier)))))
+  (variable_declaration
+    (variable_declarator
+      name: (identifier)
+      (initializer
+        (ternary_expression
+          condition: (identifier)
+          consequence: (parenthesized_expression
+            (identifier))
+          alternative: (arrow_function
+            parameters: (formal_parameters
+              (required_parameter
+                pattern: (identifier)))
+            body: (identifier)))))))
+
+==================
+Leading Ampersand
+==================
+
+type A =
+	& B
+	& C;
+
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (intersection_type
+        (type
+          (intersection_type
+            (type
+              (identifier))))
+        (type
+          (identifier))))))
+
+==================
+Infer Constraints And Conditions
+==================
+
+type A = T extends [infer U extends string ? 1 : 2] ? 3 : 4;
+type B = T extends infer U extends string ? U : never;
+type C = T extends [infer U extends A | B] ? U : never;
+type D = T extends infer U extends renders? A : B;
+type E = T extends A | infer U extends B ? C : D;
+type F = T extends keyof infer U extends A ? B : C;
+
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (tuple_type
+            (type
+              (conditional_type
+                left: (type
+                  (infer_type
+                    (type_identifier
+                      (type_identifier))))
+                right: (type
+                  (predefined_type))
+                consequence: (type
+                  (literal_type
+                    (number)))
+                alternative: (type
+                  (literal_type
+                    (number)))))))
+        consequence: (type
+          (literal_type
+            (number)))
+        alternative: (type
+          (literal_type
+            (number))))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (infer_type
+            (type_identifier
+              (type_identifier))
+            (type
+              (predefined_type))))
+        consequence: (type
+          (identifier))
+        alternative: (type
+          (predefined_type)))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (tuple_type
+            (type
+              (infer_type
+                (type_identifier
+                  (type_identifier))
+                (type
+                  (union_type
+                    (type
+                      (identifier))
+                    (type
+                      (identifier))))))))
+        consequence: (type
+          (identifier))
+        alternative: (type
+          (predefined_type)))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (infer_type
+            (type_identifier
+              (type_identifier))
+            (type
+              (identifier))))
+        consequence: (type
+          (identifier))
+        alternative: (type
+          (identifier)))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (union_type
+            (type
+              (identifier))
+            (type
+              (infer_type
+                (type_identifier
+                  (type_identifier))
+                (type
+                  (identifier))))))
+        consequence: (type
+          (identifier))
+        alternative: (type
+          (identifier)))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (index_type_query
+            (type
+              (infer_type
+                (type_identifier
+                  (type_identifier))
+                (type
+                  (identifier))))))
+        consequence: (type
+          (identifier))
+        alternative: (type
+          (identifier))))))
+
+==================
+Tuple Labels That Start A Type
+==================
+
+type A = [string: number, object?: string, ...any: any[]];
+type B = [string, object?, ...any[]];
+type C = [infer: A, new: B, void: C, null?: D];
+
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (tuple_type
+        (required_parameter
+          name: (identifier)
+          (type
+            (predefined_type)))
+        (optional_parameter
+          name: (identifier)
+          (type
+            (predefined_type)))
+        (rest_parameter
+          name: (identifier)
+          (type
+            (array_type
+              (type
+                (predefined_type))))))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (tuple_type
+        (type
+          (predefined_type))
+        (optional_type
+          (type
+            (predefined_type)))
+        (rest_type
+          (type
+            (array_type
+              (type
+                (predefined_type))))))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (tuple_type
+        (required_parameter
+          name: (identifier)
+          (type
+            (identifier)))
+        (required_parameter
+          name: (identifier)
+          (type
+            (identifier)))
+        (required_parameter
+          name: (identifier)
+          (type
+            (identifier)))
+        (optional_parameter
+          name: (identifier)
+          (type
+            (identifier)))))))
+
+==================
+Type Parameters Named Out
+==================
+
+class C<out> {}
+interface I<out, T> {}
+type A<in out = string> = out;
+type B<in out out> = out;
+
+---
+
+(program
+  (class_declaration
+    name: (identifier)
+    type_parameters: (type_parameters
+      (type_parameter
+        (identifier)))
+    body: (class_body))
+  (interface_declaration
+    name: (type_identifier
+      (type_identifier))
+    type_parameters: (type_parameters
+      (type_parameter
+        (identifier))
+      (type_parameter
+        (identifier)))
+    body: (interface_body))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    type_parameters: (type_parameters
+      (type_parameter
+        (identifier)
+        (type
+          (predefined_type))))
+    value: (type
+      (identifier)))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    type_parameters: (type_parameters
+      (type_parameter
+        (identifier)))
+    value: (type
+      (identifier))))
+
+==================
+Exported Import Assignments
+==================
+
+export import fs = require('fs');
+export import type T = require('t');
+export import a = b.c;
+
+---
+
+(program
+  (export_statement
+    (import_statement
+      (import_require_clause
+        (identifier)
+        source: (string))))
+  (export_statement
+    (import_statement
+      (import_require_clause
+        (identifier)
+        source: (string))))
+  (export_statement
+    (import_alias
+      (identifier)
+      (nested_identifier
+        object: (identifier)
+        property: (identifier)))))

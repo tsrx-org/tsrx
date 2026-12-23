@@ -7,11 +7,12 @@ import {
 	createVolarMappingsResult,
 	dedupeMappings,
 	hasPlatformNamespace,
+	lowerComponents,
 	parseModule,
 	specializePlatform,
 	withPlatformTypes,
 } from '@tsrx/core';
-import { transform } from './transform.js';
+import { live_props, transform } from './transform.js';
 
 export { isRefProp } from './ref.js';
 
@@ -52,6 +53,11 @@ export function compile(source, filename, options) {
 		filename,
 		collect ? { errors, comments } : undefined,
 	);
+	ast = lowerComponents(ast, filename, {
+		liveProps: live_props,
+		errors: collect ? errors : undefined,
+		comments,
+	});
 	const analysis = analyzeTsrx(
 		ast,
 		filename,
@@ -94,6 +100,12 @@ export function compile_to_volar_mappings(source, filename, options) {
 	});
 	const uses_platform_flags = hasPlatformNamespace(ast);
 	ast = specializePlatform(ast, options?.platform, filename, { errors, comments });
+	ast = lowerComponents(ast, filename, {
+		typeOnly: true,
+		liveProps: live_props,
+		errors,
+		comments,
+	});
 	analyzeTsrx(ast, filename, {
 		collect: true,
 		loose: !!options?.loose,

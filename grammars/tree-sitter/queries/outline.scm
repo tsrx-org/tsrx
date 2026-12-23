@@ -12,9 +12,20 @@
 (function_declaration
   name: (identifier) @name) @item
 
+(function_signature
+  name: (identifier) @name) @item
+
 ; Classes
 (class_declaration
   name: (identifier) @name) @item
+
+; Enums
+(enum_declaration
+  name: (identifier) @name) @item
+
+; Namespaces
+(internal_module
+  name: (_) @name) @item
 
 ; Methods
 (method_definition

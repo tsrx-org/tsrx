@@ -1,6 +1,6 @@
 /** @import * as AST from 'estree' */
 /** @import * as ESTreeJSX from 'estree-jsx' */
-/** @import { Binding, JsxHelperComponent, JsxPlatform, JsxTransformContext as TransformContext, JsxTransformOptions, JsxTransformResult, ScopeInterface } from '@tsrx/core/types' */
+/** @import { Binding, JsxHelperComponent, JsxPlatform, JsxTransformContext as TransformContext, JsxTransformOptions, JsxTransformResult, LivePropsPlatform, ScopeInterface } from '@tsrx/core/types' */
 /** @typedef {{ scope: ScopeInterface, scopes: Map<AST.Node, ScopeInterface> }} OwnerAnalysis */
 
 import { walk } from 'zimmerframe';
@@ -299,6 +299,17 @@ const vue_platform = {
 };
 
 const transform_jsx = createJsxTransform(vue_platform);
+
+/**
+ * How a `component` reads its props: destructured, as vue-jsx-vapor keeps
+ * them live, with a `computed` for what it doesn't.
+ *
+ * @type {LivePropsPlatform}
+ */
+export const live_props = {
+	derive: { name: 'computed', source: 'vue', read: (derived) => b.member(derived, 'value') },
+	pattern: { key: get_declared_prop_key, keeps: is_kept_prop_binding },
+};
 
 /**
  * `createJsxTransform`'s transform for Vue. `analysis` is the scope analysis
@@ -1585,13 +1596,18 @@ function wrap_native_function_component(fn, source, ctx, path) {
 		return null;
 	}
 
-	if (!fn.metadata?.native_tsrx_function && !returns_local_jsx_binding(fn)) {
+	const is_component = fn.metadata?.component;
+	if (!is_component && !fn.metadata?.native_tsrx_function && !returns_local_jsx_binding(fn)) {
 		return null;
 	}
 
 	ctx.needs_define_vapor_component = true;
-	validate_prop_defaults(fn, ctx);
-	validate_props_param(fn, ctx);
+	if (is_component && ctx.typeOnly) {
+		validate_component_prop_names(fn, ctx);
+	} else {
+		validate_prop_defaults(fn, ctx);
+		validate_props_param(fn, ctx);
+	}
 	if (!ctx.typeOnly) {
 		fn = read_children_from_default_slot(fn, name, ctx);
 	}
@@ -1922,6 +1938,106 @@ function is_kept_prop_default(node) {
 		default:
 			return false;
 	}
+}
+
+/**
+ * The key a `component`'s props pattern reads a prop by: Vue camelizes a
+ * declared prop's name, and vue-jsx-vapor reads only keys that are names. A
+ * name that can't be one (`'xlink:href'`) stays as written, and is reported
+ * (TSRX2031).
+ *
+ * @param {AST.AssignmentProperty} property
+ * @returns {AST.AssignmentProperty['key']}
+ */
+function get_declared_prop_key({ key, computed }) {
+	if (computed || key.type !== 'Literal' || typeof key.value !== 'string') return key;
+	const name = camelize_prop_name(key.value);
+	return IDENTIFIER_NAME.test(name) ? b.id(name, has_location(key) ? key : undefined) : key;
+}
+
+/**
+ * Whether vue-jsx-vapor keeps the binding of a `component`'s prop live and
+ * whole, so it can stay in the props pattern: not one `validate_prop_defaults`
+ * or `validate_prop_value` reports for a function, nor one whose default reads
+ * another prop, which isn't in scope where the macro moves the default.
+ *
+ * @param {AST.AssignmentProperty} property
+ * @param {Set<string>} names every name the component's parameters bind
+ * @returns {boolean}
+ */
+function is_kept_prop_binding(property, names) {
+	const key = get_declared_prop_key(property);
+	// Reported by `validate_props_param`.
+	if (property.computed || key.type !== 'Identifier') return true;
+	const { value } = property;
+	if (value.type !== 'AssignmentPattern') return is_kept_prop_pattern(value);
+	// `read_children_from_default_slot` moves a `children` default to its reads.
+	if (key.name === 'children' && value.left.type === 'Identifier') return true;
+	return (
+		is_kept_prop_default(value.right) &&
+		!reads_a_name(/** @type {AST.Node} */ (value.right), names) &&
+		is_kept_prop_pattern(value.left)
+	);
+}
+
+/**
+ * @param {AST.Pattern} pattern
+ * @returns {boolean}
+ */
+function is_kept_prop_pattern(pattern) {
+	if (pattern.type === 'Identifier') return true;
+	if (pattern.type === 'ArrayPattern') {
+		return pattern.elements.every((element) => !element || is_kept_prop_pattern(element));
+	}
+	return (
+		pattern.type === 'ObjectPattern' &&
+		pattern.properties.every(
+			(property) =>
+				property.type === 'Property' &&
+				!property.computed &&
+				property.key.type === 'Identifier' &&
+				is_kept_prop_pattern(property.value),
+		)
+	);
+}
+
+/**
+ * @param {AST.Node} root
+ * @param {Set<string>} names
+ * @returns {boolean}
+ */
+function reads_a_name(root, names) {
+	let found = false;
+	walk(root, null, {
+		Identifier(node, { path, stop }) {
+			const parent = path.at(-1);
+			if (names.has(node.name) && (!parent || is_reference(node, parent))) {
+				found = true;
+				stop();
+			}
+		},
+	});
+	return found;
+}
+
+/**
+ * The type-only output keeps a `component`'s props pattern as written, so of
+ * what `validate_props_param` reports only the names no pattern can read are
+ * errors there.
+ *
+ * @param {AST.Function} fn
+ * @param {TransformContext} ctx
+ * @returns {void}
+ */
+function validate_component_prop_names(fn, ctx) {
+	const param = fn.params[0];
+	if (param?.type !== 'ObjectPattern') return;
+	const properties = param.properties.filter(
+		(property) =>
+			property.type === 'Property' &&
+			(property.computed || get_declared_prop_key(property).type !== 'Identifier'),
+	);
+	validate_prop_keys({ ...param, properties }, 'props', false, ctx);
 }
 
 /**

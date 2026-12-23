@@ -11,6 +11,7 @@ import {
 	runSharedHookBodyTests,
 	runSharedTsxExpressionTsrxTests,
 } from '@tsrx/core/test-harness/compile';
+import { runSharedComponentDeclarationTests } from '@tsrx/core/test-harness/component-declarations';
 import { runSharedSourceMappingTests } from '@tsrx/core/test-harness/source-mappings';
 import { compile, compile_to_volar_mappings } from '../src/index.js';
 import { for_items, for_keyed_rows } from '../src/iterable.js';
@@ -18,6 +19,74 @@ import { for_items, for_keyed_rows } from '../src/iterable.js';
 const SOLID_COMPONENT_AWAIT = expect.objectContaining(
 	TSRX_ERRORS.TARGET_COMPONENT_AWAIT_UNSUPPORTED('Solid'),
 );
+
+runSharedComponentDeclarationTests({
+	compile,
+	compile_to_volar_mappings,
+	name: 'solid',
+	// A component runs once, so each read is of `props`.
+	written: {
+		'plain and optional parameters':
+			'function A(props: { title: string; count?: number }) { return <b title={props.title}>{props.count}</b>; }',
+		'a default':
+			"function A(props: { size?: string }) { const size = () => props.size === undefined ? 'm' : props.size; return <b title={size()} />; }",
+		'a default that is not a literal':
+			"import { createMemo as __createMemo } from 'solid-js'; function A(props: { tags?: string[] }) { const tags = __createMemo(() => props.tags === undefined ? [] : props.tags); return <b>{tags().length}</b>; }",
+		'a quoted name':
+			"function A(props: { 'aria-label': string }) { return <b title={props['aria-label']} />; }",
+		'a reserved name': 'function A(props: { for?: string }) { return <b title={props.for} />; }',
+		'a pattern':
+			"import { createMemo as __createMemo } from 'solid-js'; function A(props: { user: User }) { const __bindings = __createMemo(() => { const { name, tags: [first] } = props.user; return { name, first }; }); return <b title={__bindings().name}>{__bindings().first}</b>; }",
+		'the other props':
+			"import { omit as __omit } from 'solid-js'; function A(props: { title: string } & Rest) { const rest = __omit(props, 'title'); return <b {...rest}>{props.title}</b>; }",
+		'a pattern for the other props':
+			'function A(props: { title: string } & Rest) { return <b id={props.id} lang={props.lang}>{props.title}</b>; }',
+		'type parameters':
+			'function A<T extends string>(props: { items: T[] }) { return <b>{props.items.length}</b>; }',
+		'a template body':
+			'function A(props: { title: string }) @{ const text = props.title; <b>{text}</b> }',
+		'an export': 'export function A(props: { title: string }) @{ <b>{props.title}</b> }',
+		'a default export':
+			'export default function A(props: { title: string }) @{ <b>{props.title}</b> }',
+		'a nested scope':
+			'export function make() { function A(props: { title: string }) @{ <b>{props.title}</b> } return A; }',
+		'names an inner scope declares again':
+			'function A(props: { title: string }) { const show = (title: string) => title; return <b>{show(props.title)}</b>; }',
+	},
+});
+
+describe('@tsrx/solid component declarations', () => {
+	/** @param {string} source */
+	const compiled = (source) => compile(source, 'App.tsrx').code.replace(/\s+/g, ' ');
+
+	it('follows a component that a prop names', () => {
+		const code = compiled(
+			'component A(Icon: C, icons: Icons) @{ <div><Icon /><icons.Star>x</icons.Star></div> }',
+		);
+		expect(code).toContain("import { dynamic as __dynamic } from '@solidjs/web'");
+		expect(code).toContain('const Dynamic_Icon = __dynamic(() => props.Icon);');
+		expect(code).toContain('const Dynamic_icons_Star = __dynamic(() => props.icons.Star);');
+		expect(code).toContain('<Dynamic_Icon /><Dynamic_icons_Star>x</Dynamic_icons_Star>');
+	});
+
+	it('reads the props of the component around a nested one', () => {
+		const code = compiled(
+			'component A(title: string) @{ component B(size: string) @{ <i>{size}{title}</i> } <B size={title} /> }',
+		);
+		expect(code).toContain('<i>{props.size}{props_1.title}</i>');
+		expect(code).toContain('<B size={props_1.title} />');
+	});
+
+	it('reads a computed name in the scope of the component', () => {
+		expect(
+			compiled(
+				'component A(key: string, ...{ [key]: value, ...rest }: P) { return [value, rest]; }',
+			),
+		).toContain(
+			"const value = () => props[props.key]; const rest = __createMemo(() => __omit(props, 'key', props.key)); return [value(), rest()];",
+		);
+	});
+});
 
 runSharedSourceMappingTests({
 	compile,

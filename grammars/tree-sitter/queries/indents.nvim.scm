@@ -3,6 +3,7 @@
   (statement_block "}" @indent.end)
   (component_body "}" @indent.end)
   (class_body "}" @indent.end)
+  (enum_body "}" @indent.end)
   (switch_body "}" @indent.end)
   (jsx_switch_body "}" @indent.end)
   (jsx_template_block "}" @indent.end)
