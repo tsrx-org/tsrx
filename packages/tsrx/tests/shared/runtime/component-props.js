@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import Page, {
 	AllProps,
+	ChildrenDefault,
 	Defaults,
 	Names,
 	Patterns,
@@ -64,6 +65,13 @@ const cases = [
 		[{ title: 'b', size: 2, items: [{ name: 'z' }] }, '0zbigb-x'],
 	],
 	[Tags, { text: 'a', tags }, 'aa!', [{ text: 'b', tags }, 'bb!']],
+	[
+		ChildrenDefault,
+		{ 'data-tone': 'a' },
+		'plain 1 a',
+		[{ label: 'b', range: { min: 2 }, 'data-tone': 'c' }, 'b 2 c'],
+		[{ 'data-tone': 'c', children: 'd' }, 'd'],
+	],
 	[Page, { title: 'a' }, 'a?a', [{ title: 'b' }, 'b?b']],
 ];
 

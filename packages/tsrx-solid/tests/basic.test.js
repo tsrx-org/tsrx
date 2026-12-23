@@ -77,10 +77,14 @@ describe('@tsrx/solid component declarations', () => {
 		expect(code).toContain('<B size={props_1.title} />');
 	});
 
-	it('leaves a computed name out of the other props', () => {
+	it('reads a computed name in the scope of the component', () => {
 		expect(
-			compiled('component A(...{ [key]: value, ...rest }: P) { return [value, rest]; }'),
-		).toContain('const rest = __omit(props, key); return [props[key], rest];');
+			compiled(
+				'component A(key: string, ...{ [key]: value, ...rest }: P) { return [value, rest]; }',
+			),
+		).toContain(
+			"const value = () => props[props.key]; const rest = __createMemo(() => __omit(props, 'key', props.key)); return [value(), rest()];",
+		);
 	});
 });
 

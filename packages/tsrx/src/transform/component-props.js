@@ -104,29 +104,31 @@ export function read_props_live(fn, context) {
 	} else {
 		const local = unique('props');
 		props = { ...b.id(local), typeAnnotation: param.typeAnnotation };
-		for (const { key, computed, value } of properties) {
-			bind(value, (at) => {
+		for (const property of properties) {
+			const { key, computed, value } = property;
+			/** @type {ReadName} */
+			const read = (at) => {
 				const name = clone_ast_node(/** @type {AST.Expression} */ (key));
 				return b.member(
 					b.id(local),
 					at ? b.set_location(name, at, true) : name,
 					computed || key.type !== 'Identifier',
 				);
-			});
+			};
+			bind(value, read, has_dynamic_key(property));
 		}
 		if (rest && platform.omit) {
-			setup.push([
-				rest,
-				b.call(
-					context.use(platform.omit),
-					b.id(local),
-					...properties.map(({ key, computed }) =>
-						key.type === 'Identifier' && !computed
-							? b.literal(key.name)
-							: clone_ast_node(/** @type {AST.Expression} */ (key)),
-					),
+			const others = b.call(
+				context.use(platform.omit),
+				b.id(local),
+				...properties.map(({ key, computed }) =>
+					key.type === 'Identifier' && !computed
+						? b.literal(key.name)
+						: clone_ast_node(/** @type {AST.Expression} */ (key)),
 				),
-			]);
+			);
+			if (properties.some(has_dynamic_key)) derive(rest, others);
+			else setup.push([rest, others]);
 		}
 	}
 
@@ -164,7 +166,8 @@ export function read_props_live(fn, context) {
 	];
 	return {
 		...fn,
-		params: [props],
+		// A default the pattern keeps can read a prop that it doesn't.
+		params: [/** @type {AST.Pattern} */ (rewrite_reads(props, state))],
 		body: declarations.length > 0 ? with_setup(body, declarations) : body,
 	};
 
@@ -173,9 +176,11 @@ export function read_props_live(fn, context) {
 	 *
 	 * @param {AST.Pattern} binding
 	 * @param {ReadName} read
+	 * @param {boolean} [in_setup] whether `read` has a name of the author's, so
+	 * it can't go where another scope might declare that name
 	 */
-	function bind(binding, read) {
-		if (binding.type === 'Identifier') {
+	function bind(binding, read, in_setup = false) {
+		if (binding.type === 'Identifier' && !in_setup) {
 			reads.set(binding.name, read);
 			return;
 		}
@@ -186,13 +191,12 @@ export function read_props_live(fn, context) {
 			: read();
 
 		if (target.type === 'Identifier') {
-			if (is_primitive(fallback)) {
+			if (!fallback || is_primitive(fallback)) {
 				// Reading it again gives the same value, so there is nothing to keep.
 				setup.push([target, b.arrow([], value)]);
 				reads.set(target.name, (at) => b.call(b.id(target.name, at)));
 			} else {
-				setup.push([target, b.call(context.use(platform.derive), b.arrow([], value))]);
-				reads.set(target.name, (at) => platform.derive.read(b.id(target.name, at)));
+				derive(target, value);
 			}
 			return;
 		}
@@ -217,6 +221,15 @@ export function read_props_live(fn, context) {
 		for (const name of bound) {
 			reads.set(name, (at) => b.member(platform.derive.read(b.id(derived)), b.id(name, at)));
 		}
+	}
+
+	/**
+	 * @param {AST.Identifier} id
+	 * @param {AST.Expression} value
+	 */
+	function derive(id, value) {
+		setup.push([id, b.call(context.use(platform.derive), b.arrow([], value))]);
+		reads.set(id.name, (at) => platform.derive.read(b.id(id.name, at)));
 	}
 }
 
@@ -391,6 +404,14 @@ function tag_text(name) {
  */
 function read_at(id, read) {
 	return has_location(id) ? b.set_location(read(id), id, true) : read();
+}
+
+/**
+ * @param {AST.AssignmentProperty} property
+ * @returns {boolean}
+ */
+function has_dynamic_key({ key, computed }) {
+	return computed && key.type !== 'Literal';
 }
 
 /**

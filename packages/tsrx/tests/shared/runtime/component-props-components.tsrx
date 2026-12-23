@@ -99,6 +99,16 @@ export component Card(title: string, children?: unknown) @{
 	</section>
 }
 
+// Vue reads the default of `children` where the component renders them.
+export component ChildrenDefault(
+	label: string = fallback.tone,
+	range as { min }: { min: number } = fallback.range,
+	'data-tone' as tone: string,
+	children: unknown = <i>{`${label} ${min} ${tone}`}</i>,
+) @{
+	<p>{children}</p>
+}
+
 export default component Page(title: string) @{
 	<Card title={`${title}?`}>
 		<Bold text={title} />
