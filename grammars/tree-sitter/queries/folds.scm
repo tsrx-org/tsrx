@@ -3,6 +3,7 @@
   (statement_block)
   (component_body)
   (class_body)
+  (enum_body)
   (object)
   (jsx_statement_container)
   (jsx_template_block)
