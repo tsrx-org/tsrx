@@ -141,7 +141,10 @@ export function lower_components(ast, filename = null, options = {}) {
 			JSXIdentifier(node, { path }) {
 				if (node.name !== 'this' || !is_component_this([...path, node])) return;
 				const parent = path[path.length - 1];
-				if (parent.type === 'JSXMemberExpression' && parent.object === node) {
+				if (
+					parent.type === 'JSXOpeningElement' ||
+					(parent.type === 'JSXMemberExpression' && parent.object === node)
+				) {
 					report(TSRX_ERRORS.COMPONENT_THIS, node);
 				}
 			},

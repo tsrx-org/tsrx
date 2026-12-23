@@ -8,6 +8,7 @@ import {
 	CYCLE_LIBRARY,
 	GENERIC_CASES,
 	GENERIC_LIBRARY,
+	LAYOUT_CASES,
 	OWN_NAMES_CASES,
 	RENDER_TYPE_CASES,
 	SLOT_CASES,
@@ -125,8 +126,8 @@ function check(target, compiler, files, options) {
 
 /**
  * The errors the cases expect, and whether each reported one is where its case
- * says: `// ERROR <code>[|<code>…] <text> [/ <code> <text>]`, where the text is
- * what the error starts at.
+ * says: `// ERROR <code>[|<code>…] <text> [/ <code> <text>]`, or the same in a
+ * JSX comment, where the text is what the error starts at.
  *
  * @param {Record<string, string>} files
  * @param {string} output
@@ -138,7 +139,7 @@ function compare(files, output) {
 	let count = 0;
 	for (const [file, source] of Object.entries(files)) {
 		for (const [index, text] of source.split('\n').entries()) {
-			const [code, expected] = text.split(/\s*\/\/ ERROR /);
+			const [code, expected] = text.split(/\s*(?:\/\/|\{\/\*) ERROR | \*\/\}$/);
 			const found = reported.filter((error) => error.file === file && error.line === index + 1);
 			for (const error of found) reported.splice(reported.indexOf(error), 1);
 			if (expected) count++;
@@ -167,6 +168,7 @@ describe.each(Object.keys(TARGETS))('component types on %s', (target) => {
 		Object.entries({
 			'render-types': RENDER_TYPE_CASES,
 			slots: SLOT_CASES,
+			layouts: LAYOUT_CASES,
 			clauses: CLAUSE_CASES,
 			generics: GENERIC_CASES,
 			wrappers: /** @type {Record<string, string>} */ (WRAPPER_CASES)[target],

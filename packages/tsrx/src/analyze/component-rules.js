@@ -94,7 +94,8 @@ function is_component_or_function(node) {
 }
 
 /**
- * The name a function is declared with, or given in `const useMenu = …`.
+ * The name a function is declared with, or given by what it is assigned to: a
+ * variable, a property, a method or a class field.
  *
  * @param {AST.Node[]} path
  * @param {number} at
@@ -102,11 +103,28 @@ function is_component_or_function(node) {
 function function_name(path, at) {
 	const fn = /** @type {AST.Function} */ (path[at]);
 	if ('id' in fn && fn.id) return fn.id.name;
-	const parent = path[at - 1];
-	if (parent?.type === 'VariableDeclarator' && parent.id.type === 'Identifier') {
-		return parent.id.name;
+	const parent = /** @type {any} */ (path[at - 1]);
+	switch (parent?.type) {
+		case 'VariableDeclarator':
+			return plain_name(parent.id);
+		case 'AssignmentExpression':
+			return plain_name(parent.left);
+		case 'Property':
+		case 'MethodDefinition':
+		case 'PropertyDefinition':
+			return parent.computed ? null : plain_name(parent.key);
+		default:
+			return null;
 	}
-	return null;
+}
+
+/**
+ * @param {any} node
+ * @returns {string | null}
+ */
+function plain_name(node) {
+	if (node.type === 'MemberExpression') return node.computed ? null : plain_name(node.property);
+	return node.type === 'Identifier' || node.type === 'PrivateIdentifier' ? node.name : null;
 }
 
 /** @param {string | null} name */

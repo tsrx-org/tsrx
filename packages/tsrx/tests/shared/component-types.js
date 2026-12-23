@@ -9,7 +9,8 @@
  * rest cover what only TSRX has: directive blocks, `@{ … }` bodies and props.
  *
  * A line that must be an error ends with `// ERROR <code> <text>`: the error is
- * on that line and starts at that text. Any other error fails the test.
+ * on that line and starts at that text. Any other error fails the test. Between
+ * a component's children, where `//` is text, a JSX comment says it instead.
  */
 
 /**
@@ -233,6 +234,77 @@ export function Blocks({ on, xs, k }: { on: boolean; xs: string[]; k: number }) 
 		<Menu>@try { <MenuItem /> } @pending { <Bar /> }</Menu> // ERROR TS2322 <Bar
 		<Menu>@try { <MenuItem /> } @catch (error) { <Bar /> }</Menu> // ERROR TS2322 <Bar
 	</>
+}
+`;
+
+/**
+ * Children on their own lines, for a `children` prop that is required and one
+ * that isn't: an error is on the wrong child, not on the line before it or on
+ * the tag around it.
+ */
+export const LAYOUT_CASES = `import { Bar, MenuItem } from 'library';
+
+component Required(children: renders* MenuItem) @{ <ul>{children}</ul> }
+component Optional(children?: renders* MenuItem) @{ <ul>{children}</ul> }
+
+export component Layouts(on: boolean, xs: string[]) @{
+	<>
+		<Required /> // ERROR TS2322|TS2741 Required
+		<Required><MenuItem /><Bar /></Required> // ERROR TS2322 <Bar
+		<Required>
+			<MenuItem />
+			<Bar />{/* ERROR TS2322 <Bar */}
+			<p />{/* ERROR TS2322 <p */}
+		</Required>
+		<Required>
+			<Bar />{/* ERROR TS2322 <Bar */}
+		</Required>
+		<Required>
+			<p title="one" />{/* ERROR TS2322 <p */}
+		</Required>
+		<Required>
+			<MenuItem />
+			@if (on) {
+				<Bar /> // ERROR TS2322 <Bar
+			} @else {
+				<p /> // ERROR TS2322 <p
+			}
+		</Required>
+		<Optional>
+			<p>text</p>{/* ERROR TS2322 <p */}
+			<MenuItem />
+			<Bar />{/* ERROR TS2322 <Bar */}
+		</Optional>
+		<Optional>
+			@for (const x of xs; key x) {
+				<Bar /> // ERROR TS2322 <Bar
+			}
+		</Optional>
+		<Optional>
+			@if (on) {
+				<MenuItem />
+			}
+			<p />{/* ERROR TS2322 <p */}
+		</Optional>
+	</>
+}
+
+// A function in the same module can take components too.
+function Panel(props: { children?: renders* MenuItem; header?: renders MenuItem }) @{
+	<ul>{props.header}{props.children}</ul>
+}
+const Arrow = (props: { children?: renders* MenuItem }) => <ul>{props.children}</ul>;
+export const c1 = <Panel><MenuItem /></Panel>;
+export const c2 = <Panel><MenuItem /><MenuItem /></Panel>;
+export const c3 = <Panel header={<MenuItem />}>{[<MenuItem />]}</Panel>;
+export const c4 = <Arrow><MenuItem /></Arrow>;
+export const c5 = <Panel header={<Bar />} />; // ERROR TS2322 header
+export function Blocks({ on }: { on: boolean }) @{
+	<Panel>
+		@if (on) {
+			<MenuItem />
+		}
+	</Panel>
 }
 `;
 
@@ -567,6 +639,31 @@ export const COMPONENT_RULE_CASES = [
 		'const useMenu = () => { component B() @{ <b /> } return B; };',
 		['TSRX4008', 'B'],
 	],
+	[
+		'a component in a hook that is a method',
+		'const api = { useMenu() { component B() @{ <b /> } return B; } };',
+		['TSRX4008', 'B'],
+	],
+	[
+		'a component in a hook that is a property',
+		'const api = { useMenu: () => { component B() @{ <b /> } return B; } };',
+		['TSRX4008', 'B'],
+	],
+	[
+		'a component in a hook that is a class field',
+		'class C { useMenu = () => { component B() @{ <b /> } return B; }; }',
+		['TSRX4008', 'B'],
+	],
+	[
+		'a component in a hook that is assigned',
+		'api.useMenu = () => { component B() @{ <b /> } return B; };',
+		['TSRX4008', 'B'],
+	],
+	[
+		'a component in a function with a computed name',
+		'const api = { [useMenu]() { component B() @{ <b /> } return B; } };',
+		null,
+	],
 	['a component in a function', 'function create() { component B() @{ <b /> } return B; }', null],
 	[
 		'a component in a function in a component',
@@ -641,6 +738,7 @@ export const COMPONENT_RULE_CASES = [
 		['TSRX4005', 'props'],
 	],
 	['`this` in a tag', 'component A() { return <this.B />; }', ['TSRX4009', 'this']],
+	['`this` as a tag', 'component A() { return <this></this>; }', ['TSRX4009', 'this']],
 	[
 		'`this` in a class field',
 		'component A() { class C { x = this; } return <p>{typeof C}</p>; }',

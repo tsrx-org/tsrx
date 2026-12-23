@@ -19,7 +19,8 @@ component Menu(children: renders* MenuItem) @{ <ul>{children}</ul> }
 
 <Menu>
 	<DangerItem />
-	<p /> // error: not a MenuItem
+	{/* error: a <p> isn't a MenuItem */}
+	<p />
 </Menu>
 ```
 

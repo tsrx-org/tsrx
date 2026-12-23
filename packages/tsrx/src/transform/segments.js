@@ -968,6 +968,16 @@ export function convert_source_map_to_mappings(
 			generatedLengths: [end + 1 - start],
 			data: { ...mapping_data_verify_only, customData: {} },
 		});
+		// The `{` and the helper after it start at the same place in the source, so
+		// the TypeScript 7 content mapper would leave the `{` out, and an error on
+		// it would go to the end of the child before. Volar ignores this mapping.
+		mappings.push({
+			sourceOffsets: [node.start],
+			lengths: [1],
+			generatedOffsets: [start],
+			generatedLengths: [1],
+			data: { customData: {} },
+		});
 	}
 
 	/**

@@ -131,7 +131,7 @@ declare function __tsrx_leaf<S, const V extends S>(slot: S, value: { readonly [n
 declare function __tsrx_each<T, R>(items: Iterable<T> | ArrayLike<T> | null | undefined | false, render: (item: T, index: number) => R): readonly R[];
 ${
 	binding
-		? `type __TsrxSlots<P> = P extends { children: infer C } ? Omit<P, 'children'> & ({ 'v-slots': C, children?: undefined } | { children: C })
+		? `type __TsrxSlots<P> = P extends { children: infer C } ? Omit<P, 'children'> & ({ 'v-slots': C, children?: undefined } | { 'v-slots'?: C, children: C })
 	: P extends { children?: infer C } ? 'children' extends keyof P ? Omit<P, 'children'> & { 'v-slots'?: C, children?: C } : P
 	: P;
 type __TsrxBinding<P extends Record<string, any>, I> = ${binding}<P> & { readonly __tsrx: I };
@@ -627,7 +627,7 @@ class ComponentTypes {
 				? `Omit<${props_type}, 'children'> & (${
 						optional
 							? `{ 'v-slots'?: ${props_type}['children'], children?: ${props_type}['children'] }`
-							: `{ 'v-slots': ${props_type}['children'], children?: undefined } | { children: ${props_type}['children'] }`
+							: `{ 'v-slots': ${props_type}['children'], children?: undefined } | { 'v-slots'?: ${props_type}['children'], children: ${props_type}['children'] }`
 					})`
 				: rest
 					? `__TsrxSlots<${props_type}>`
@@ -750,20 +750,34 @@ class ComponentTypes {
 	 * @param {ScopeInterface} scope
 	 */
 	children(node, visited, scope) {
-		if (!this.takes_part(node, scope)) return visited;
+		if (!this.takes_part(node, scope)) {
+			// A function in this module can have a `renders` type in its props.
+			const root = jsx_tag_root(node.openingElement.name);
+			const known = root && scope.get(root.name);
+			if (!known || !node.children.some((/** @type {any} */ c) => this.has_component(c, scope)))
+				return visited;
+		}
 		const slot = b.call('__tsrx_slot', tag_expression(node.openingElement.name));
 		/** @type {AST.Node[] | null} */
 		let children = null;
 		for (const [i, child] of node.children.entries()) {
 			if (!is_tsrx_render_output_node(child) || child.type === 'JSXStyleElement') continue;
 			const wrapped = this.wrap(child, visited.children[i], scope, slot);
-			if (wrapped === visited.children[i]) continue;
+			// The braces also place an error on the whole of a plain element.
+			if (wrapped === visited.children[i] && !(child.type === 'JSXElement' && is_host(child)))
+				continue;
 			children ??= [...visited.children];
 			children[i] = b.jsx_expression_container(wrapped);
 			b.set_location(children[i], /** @type {AST.NodeWithLocation} */ (child));
 			children[i].metadata = { path: [], wraps_child: true };
 		}
-		return children ? { ...visited, children } : visited;
+		if (!children) return visited;
+		// TypeScript counts the children after a `{/* comment */}` wrong, and would
+		// report an error on the one before.
+		children = children.filter(
+			(/** @type {any} */ child) => child.expression?.type !== 'JSXEmptyExpression',
+		);
+		return { ...visited, children };
 	}
 
 	/**
