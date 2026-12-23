@@ -13,6 +13,8 @@ enum TokenType {
   RENDERS,
   RENDERS_OPTIONAL,
   RENDERS_MANY,
+  FUNCTION_SIGNATURE_AUTOMATIC_SEMICOLON,
+  CONDITION_EXTENDS,
 };
 
 void *tree_sitter_tsrx_external_scanner_create() { return NULL; }
@@ -111,6 +113,15 @@ static bool scan_automatic_semicolon(TSLexer *lexer) {
   return true;
 }
 
+// The end of a function without a body: where a semicolon can be left out, but
+// not before a body on the next line (`{` or `@{`).
+static bool scan_function_signature_semicolon(TSLexer *lexer) {
+  if (!scan_automatic_semicolon(lexer)) return false;
+  lexer->result_symbol = FUNCTION_SIGNATURE_AUTOMATIC_SEMICOLON;
+  if (lexer->lookahead == '@') advance(lexer);
+  return lexer->lookahead != '{';
+}
+
 static bool scan_template_chars(TSLexer *lexer) {
   lexer->result_symbol = TEMPLATE_CHARS;
   for (bool has_content = false;; has_content = true) {
@@ -147,9 +158,18 @@ static bool scan_ternary_qmark(TSLexer *lexer) {
       lexer->mark_end(lexer);
       lexer->result_symbol = TERNARY_QMARK;
 
-      if (lexer->lookahead == '.') return false;
+      // `a?.b` is an optional chain, but `a?.5:b` is a ternary.
+      if (lexer->lookahead == '.') {
+        advance(lexer);
+        return iswdigit(lexer->lookahead);
+      }
 
-      return true;
+      // Nothing a ternary could choose comes next, so the `?` marks an optional
+      // parameter: `(a?: T) => b`, `(a?, b?) => c`.
+      while (iswspace(lexer->lookahead)) {
+        advance(lexer);
+      }
+      return lexer->lookahead != ':' && lexer->lookahead != ')' && lexer->lookahead != ',';
     }
   }
 
@@ -452,6 +472,9 @@ static bool scan_component_word(TSLexer *lexer, const bool *valid_symbols) {
   }
 
   lexer->result_symbol = is_renders ? RENDERS : COMPONENT;
+  // Right after a condition's `extends`, a `?` is the condition's, as in the
+  // compiler: `X extends renders? A : B`. In parentheses it isn't.
+  if (is_renders && valid_symbols[CONDITION_EXTENDS] && lexer->lookahead == '?') return false;
   bool has_sign = is_renders && (lexer->lookahead == '?' || lexer->lookahead == '*');
   if (has_sign) {
     lexer->result_symbol = lexer->lookahead == '?' ? RENDERS_OPTIONAL : RENDERS_MANY;
@@ -537,6 +560,10 @@ bool tree_sitter_tsrx_external_scanner_scan(void *payload, TSLexer *lexer,
     return scan_template_chars(lexer);
   }
 
+  if (valid_symbols[FUNCTION_SIGNATURE_AUTOMATIC_SEMICOLON]) {
+    return scan_function_signature_semicolon(lexer);
+  }
+
   if (valid_symbols[AUTOMATIC_SEMICOLON]) {
     bool ret = scan_automatic_semicolon(lexer);
     // A `?` here can never be an automatic semicolon; when TERNARY_QMARK is
@@ -550,7 +577,14 @@ bool tree_sitter_tsrx_external_scanner_scan(void *payload, TSLexer *lexer,
   }
 
   if (valid_symbols[TERNARY_QMARK]) {
-    return scan_ternary_qmark(lexer);
+    // A function or a class can be a value too, so after its `}` both a ternary
+    // and a `component` declaration can follow.
+    while (iswspace(lexer->lookahead)) {
+      skip(lexer);
+    }
+    if (lexer->lookahead == '?' || !valid_symbols[COMPONENT]) {
+      return scan_ternary_qmark(lexer);
+    }
   }
 
   if (valid_symbols[COMPONENT] || valid_symbols[RENDERS]) {

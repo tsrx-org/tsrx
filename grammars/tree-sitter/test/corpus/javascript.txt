@@ -590,3 +590,121 @@ class C {
             (member_expression
               object: (this)
               property: (private_property_identifier))))))))
+
+==================
+Sequence Expressions
+==================
+
+a = 1, b = 2;
+for (i = 0; i < n; i++, j--) f(i);
+const x = (a, b, c);
+
+---
+
+(program
+  (expression_statement
+    (sequence_expression
+      (assignment_expression
+        left: (identifier)
+        right: (number))
+      (assignment_expression
+        left: (identifier)
+        right: (number))))
+  (for_statement
+    initializer: (expression_statement
+      (assignment_expression
+        left: (identifier)
+        right: (number)))
+    condition: (expression_statement
+      (binary_expression
+        left: (identifier)
+        right: (identifier)))
+    increment: (sequence_expression
+      (update_expression
+        argument: (identifier))
+      (update_expression
+        argument: (identifier)))
+    body: (expression_statement
+      (call_expression
+        function: (identifier)
+        arguments: (arguments
+          (identifier)))))
+  (variable_declaration
+    (variable_declarator
+      name: (identifier)
+      (initializer
+        (parenthesized_expression
+          (sequence_expression
+            (identifier)
+            (identifier)
+            (identifier)))))))
+
+==================
+Assignment Targets
+==================
+
+[a[0], a[1]] = [a[1], a[0]];
+[b.c, d = 1] = pair;
+(a) = 1;
+(a.b) += 1;
+
+---
+
+(program
+  (expression_statement
+    (assignment_expression
+      left: (array_pattern
+        (subscript_expression
+          object: (identifier)
+          index: (number))
+        (subscript_expression
+          object: (identifier)
+          index: (number)))
+      right: (array
+        (subscript_expression
+          object: (identifier)
+          index: (number))
+        (subscript_expression
+          object: (identifier)
+          index: (number)))))
+  (expression_statement
+    (assignment_expression
+      left: (array_pattern
+        (member_expression
+          object: (identifier)
+          property: (identifier))
+        (assignment_pattern
+          left: (identifier)
+          right: (number)))
+      right: (identifier)))
+  (expression_statement
+    (assignment_expression
+      left: (parenthesized_expression
+        (identifier))
+      right: (number)))
+  (expression_statement
+    (augmented_assignment_expression
+      left: (parenthesized_expression
+        (member_expression
+          object: (identifier)
+          property: (identifier)))
+      right: (number))))
+
+==================
+Private Names In An Object
+==================
+
+const has = #x in y && z;
+
+---
+
+(program
+  (variable_declaration
+    (variable_declarator
+      name: (identifier)
+      (initializer
+        (binary_expression
+          left: (binary_expression
+            left: (private_property_identifier)
+            right: (identifier))
+          right: (identifier))))))

@@ -1725,3 +1725,154 @@ export function App() @{
           (jsx_closing_element
             (jsx_element_name
               (identifier))))))))
+
+==================
+Hyphenated Element Names
+==================
+
+<my-element data-id="1">
+	<x-icon />
+	<svg:font-face></svg:font-face>
+</my-element>;
+
+---
+
+(program
+  (expression_statement
+    (jsx_element
+      open_tag: (jsx_opening_element
+        name: (jsx_element_name
+          (jsx_hyphenated_name
+            (identifier)
+            (identifier)))
+        attribute: (jsx_attribute
+          name: (jsx_hyphenated_name
+            (identifier)
+            (identifier))
+          value: (string)))
+      children: (jsx_text)
+      children: (jsx_self_closing_element
+        name: (jsx_non_namespaced_element_name
+          (jsx_hyphenated_name
+            (identifier)
+            (identifier))))
+      children: (jsx_text)
+      children: (jsx_element
+        open_tag: (jsx_opening_element
+          name: (jsx_element_name
+            (jsx_namespace_name
+              (identifier)
+              (jsx_hyphenated_name
+                (identifier)
+                (identifier)))))
+        close_tag: (jsx_closing_element
+          name: (jsx_element_name
+            (jsx_namespace_name
+              (identifier)
+              (jsx_hyphenated_name
+                (identifier)
+                (identifier))))))
+      children: (jsx_text)
+      close_tag: (jsx_closing_element
+        name: (jsx_element_name
+          (jsx_hyphenated_name
+            (identifier)
+            (identifier)))))))
+
+==================
+Element Names With Type Arguments
+==================
+
+<List<Item> items={items} />;
+<Menu.Root<A, B>>text</Menu.Root>;
+
+---
+
+(program
+  (expression_statement
+    (jsx_self_closing_element
+      name: (jsx_non_namespaced_element_name
+        (identifier))
+      type_arguments: (type_arguments
+        (type
+          (identifier)))
+      attribute: (jsx_attribute
+        name: (identifier)
+        value: (jsx_expression
+          (component_statement
+            (expression_statement
+              (identifier)))))))
+  (expression_statement
+    (jsx_element
+      open_tag: (jsx_opening_element
+        name: (jsx_element_name
+          (jsx_member_name
+            (identifier)
+            (identifier)))
+        type_arguments: (type_arguments
+          (type
+            (identifier))
+          (type
+            (identifier))))
+      children: (jsx_text)
+      close_tag: (jsx_closing_element
+        name: (jsx_element_name
+          (jsx_member_name
+            (identifier)
+            (identifier)))))))
+
+==================
+Attribute Strings On Several Lines
+==================
+
+<path
+	d="M0 0
+		L1 1"
+	title='a
+b'
+/>;
+
+---
+
+(program
+  (expression_statement
+    (jsx_self_closing_element
+      name: (jsx_non_namespaced_element_name
+        (identifier))
+      attribute: (jsx_attribute
+        name: (identifier)
+        value: (string))
+      attribute: (jsx_attribute
+        name: (identifier)
+        value: (string)))))
+
+==================
+For Loops Over Bare Patterns
+==================
+
+@for ([key, value] of entries; key key) {
+	<li>{value}</li>
+}
+
+---
+
+(program
+  (expression_statement
+    (jsx_for_expression
+      (array_pattern
+        (identifier)
+        (identifier))
+      right: (identifier)
+      (identifier)
+      body: (jsx_template_block
+        children: (jsx_element
+          open_tag: (jsx_opening_element
+            name: (jsx_element_name
+              (identifier)))
+          children: (jsx_expression
+            (component_statement
+              (expression_statement
+                (identifier))))
+          close_tag: (jsx_closing_element
+            name: (jsx_element_name
+              (identifier))))))))

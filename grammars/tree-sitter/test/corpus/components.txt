@@ -502,6 +502,80 @@ interface C { renders?: A; component(): B }
         (type
           (identifier))))))
 
+=====================================
+Component After A Function Or A Class
+=====================================
+
+function f() {}
+component A() {}
+
+// A comment between them
+async function g() {}
+/* c */ component B() {}
+
+module M {
+	class C {}
+	component D() @{ <b /> }
+}
+
+function h() {}
+component(x);
+
+y = class {}
+	? component : z;
+
+---
+
+(program
+  (function_declaration
+    name: (identifier)
+    parameters: (formal_parameters)
+    body: (statement_block))
+  (component_declaration
+    name: (identifier)
+    parameters: (formal_parameters)
+    body: (statement_block))
+  (comment)
+  (function_declaration
+    name: (identifier)
+    parameters: (formal_parameters)
+    body: (statement_block))
+  (comment)
+  (component_declaration
+    name: (identifier)
+    parameters: (formal_parameters)
+    body: (statement_block))
+  (module_declaration
+    name: (identifier)
+    body: (module_body
+      (class_declaration
+        name: (identifier)
+        body: (class_body))
+      (component_declaration
+        name: (identifier)
+        parameters: (formal_parameters)
+        body: (jsx_statement_container
+          children: (jsx_self_closing_element
+            name: (jsx_non_namespaced_element_name
+              (identifier)))))))
+  (function_declaration
+    name: (identifier)
+    parameters: (formal_parameters)
+    body: (statement_block))
+  (expression_statement
+    (call_expression
+      function: (identifier)
+      arguments: (arguments
+        (identifier))))
+  (expression_statement
+    (assignment_expression
+      left: (identifier)
+      right: (ternary_expression
+        condition: (class_expression
+          body: (class_body))
+        consequence: (identifier)
+        alternative: (identifier)))))
+
 =============================
 Reserved Word After Component
 :error
