@@ -13,7 +13,7 @@ export const DEMO_TARGET_VALUES = DEMO_TARGET_OPTIONS.map((target) => target.val
 export type DemoTarget = (typeof DEMO_TARGET_VALUES)[number];
 
 /**
- * The targets that compile `component`. No released compiler does yet, so every playground
- * example is written with functions. playground-targets.test.ts fails when this list is wrong.
+ * The targets that compile `component`. On the others, the playground examples are written
+ * with functions. playground-targets.test.ts fails when this list is wrong.
  */
-export const COMPONENT_TARGETS: string[] = [];
+export const COMPONENT_TARGETS: string[] = ['react', 'preact', 'solid', 'vue', 'hono', 'hono-dom'];
