@@ -69,6 +69,14 @@ describe('@tsrx/vue component declarations', () => {
 		expect(code).toContain(flat(body));
 	});
 
+	it('reports an assignment to a prop in the default of `children`', () => {
+		const source =
+			"component A(title: string, children: Node = (title = 'x')) @{ <b>{children}</b> }";
+		expect(() => compile(source, 'App.tsrx')).toThrow(
+			expect.objectContaining({ code: 'TSRX4005', pos: source.indexOf('title =') }),
+		);
+	});
+
 	it('makes a component that returns no template a Vapor component', () => {
 		expect(
 			flat(compile('component A(children?: Node) { return children; }', 'App.tsrx').code),
