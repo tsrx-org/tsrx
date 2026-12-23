@@ -157,3 +157,347 @@ fragment Card({ children }) {
             close_tag: (jsx_closing_element
               name: (jsx_element_name
                 (identifier)))))))))
+
+=====================
+Component Declaration
+=====================
+
+export default component Card<T>(title: string, children?: renders* Item) renders Panel @{
+	const upper = title.toUpperCase()
+	component Row() { return null; }
+	<Panel>component Text renders Text</Panel>
+}
+
+---
+
+(program
+  (export_statement
+    (component_declaration
+      name: (identifier)
+      type_parameters: (type_parameters
+        (type_parameter
+          (identifier)))
+      parameters: (formal_parameters
+        (required_parameter
+          pattern: (identifier)
+          (type
+            (predefined_type)))
+        (required_parameter
+          pattern: (identifier)
+          (type
+            (renders_type
+              (type
+                (identifier))))))
+      renders: (renders_type
+        (type
+          (identifier)))
+      body: (jsx_statement_container
+        statement: (variable_declaration
+          (variable_declarator
+            name: (identifier)
+            (initializer
+              (call_expression
+                function: (member_expression
+                  object: (identifier)
+                  property: (identifier))
+                arguments: (arguments)))))
+        statement: (component_declaration
+          name: (identifier)
+          parameters: (formal_parameters)
+          body: (statement_block
+            (return_statement
+              (null))))
+        children: (jsx_element
+          open_tag: (jsx_opening_element
+            name: (jsx_element_name
+              (identifier)))
+          children: (jsx_text)
+          close_tag: (jsx_closing_element
+            name: (jsx_element_name
+              (identifier))))))))
+
+====================
+Component Parameters
+====================
+
+component Slider(
+	'data-x' as id: string,
+	class as cls?: string,
+	as as as: string,
+	range as { min, max: top }: Range = full,
+	...{ a, b }: Rest
+) {}
+
+---
+
+(program
+  (component_declaration
+    name: (identifier)
+    parameters: (formal_parameters
+      (required_parameter
+        name: (string)
+        pattern: (identifier)
+        (type
+          (predefined_type)))
+      (required_parameter
+        name: (identifier)
+        pattern: (identifier)
+        (type
+          (predefined_type)))
+      (required_parameter
+        name: (identifier)
+        pattern: (identifier)
+        (type
+          (predefined_type)))
+      (required_parameter
+        name: (identifier)
+        pattern: (object_pattern
+          (shorthand_property_identifier_pattern
+            (shorthand_property_identifier))
+          (pair_pattern
+            key: (property_name
+              (identifier))
+            value: (identifier)))
+        (type
+          (identifier))
+        (initializer
+          (identifier)))
+      (rest_parameter
+        (object_pattern
+          (shorthand_property_identifier_pattern
+            (shorthand_property_identifier))
+          (shorthand_property_identifier_pattern
+            (shorthand_property_identifier)))
+        (type
+          (identifier))))
+    body: (statement_block)))
+
+========================
+Component Renders Clause
+========================
+
+component Long() renders? (
+	| Header
+	| ui.Footer
+) {}
+
+component Chart() renders
+	'svg'
+{}
+
+---
+
+(program
+  (component_declaration
+    name: (identifier)
+    parameters: (formal_parameters)
+    renders: (renders_type
+      (type
+        (parenthesized_type
+          (type
+            (union_type
+              (type
+                (union_type
+                  (type
+                    (identifier))))
+              (type
+                (nested_type_identifier
+                  (identifier)
+                  (type_identifier
+                    (type_identifier)))))))))
+    body: (statement_block))
+  (component_declaration
+    name: (identifier)
+    parameters: (formal_parameters)
+    renders: (renders_type
+      (type
+        (literal_type
+          (string))))
+    body: (statement_block)))
+
+=========================
+Component Header Comments
+=========================
+
+component /* c */ A(a /* c */ as b: T) renders /* c */ B {}
+
+---
+
+(program
+  (component_declaration
+    (comment)
+    name: (identifier)
+    parameters: (formal_parameters
+      (required_parameter
+        name: (identifier)
+        (comment)
+        pattern: (identifier)
+        (type
+          (identifier))))
+    renders: (renders_type
+      (comment)
+      (type
+        (identifier)))
+    body: (statement_block)))
+
+==================
+Renders Types
+==================
+
+type A = renders Item | null;
+type B = { item: renders? (A | B); items: (renders* Item)[] };
+render<renders(A)>(value as renders B);
+
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (union_type
+        (type
+          (renders_type
+            (type
+              (identifier))))
+        (type
+          (literal_type
+            (null))))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (object_type
+        (property_signature
+          name: (property_name
+            (identifier))
+          (type
+            (renders_type
+              (type
+                (parenthesized_type
+                  (type
+                    (union_type
+                      (type
+                        (identifier))
+                      (type
+                        (identifier)))))))))
+        (property_signature
+          name: (property_name
+            (identifier))
+          (type
+            (array_type
+              (type
+                (parenthesized_type
+                  (type
+                    (renders_type
+                      (type
+                        (identifier))))))))))))
+  (expression_statement
+    (call_expression
+      function: (identifier)
+      type_arguments: (type_arguments
+        (type
+          (renders_type
+            (type
+              (parenthesized_type
+                (type
+                  (identifier)))))))
+      arguments: (arguments
+        (as_expression
+          (identifier)
+          (type
+            (renders_type
+              (type
+                (identifier)))))))))
+
+==============================
+Component and Renders as Names
+==============================
+
+component(x);
+component as T;
+component
+Foo;
+const { component, renders } = props;
+renders ? a : b;
+a < renders(b);
+type A = renders | renders[];
+type B = (renders?: A) => renders;
+interface C { renders?: A; component(): B }
+
+---
+
+(program
+  (expression_statement
+    (call_expression
+      function: (identifier)
+      arguments: (arguments
+        (identifier))))
+  (expression_statement
+    (as_expression
+      (identifier)
+      (type
+        (identifier))))
+  (expression_statement
+    (identifier))
+  (expression_statement
+    (identifier))
+  (variable_declaration
+    (variable_declarator
+      name: (object_pattern
+        (shorthand_property_identifier_pattern
+          (shorthand_property_identifier))
+        (shorthand_property_identifier_pattern
+          (shorthand_property_identifier)))
+      (initializer
+        (identifier))))
+  (expression_statement
+    (ternary_expression
+      condition: (identifier)
+      consequence: (identifier)
+      alternative: (identifier)))
+  (expression_statement
+    (binary_expression
+      left: (identifier)
+      right: (call_expression
+        function: (identifier)
+        arguments: (arguments
+          (identifier)))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (union_type
+        (type
+          (identifier))
+        (type
+          (array_type
+            (type
+              (identifier)))))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (function_type
+        (formal_parameters
+          (required_parameter
+            pattern: (identifier)
+            (type
+              (identifier))))
+        (type
+          (identifier)))))
+  (interface_declaration
+    name: (type_identifier
+      (type_identifier))
+    body: (interface_body
+      (property_signature
+        name: (property_name
+          (identifier))
+        (type
+          (identifier)))
+      (method_signature
+        name: (property_name
+          (identifier))
+        parameters: (formal_parameters)
+        (type
+          (identifier))))))

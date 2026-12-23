@@ -1,4 +1,5 @@
 ; Keywords
+(component_declaration "component" @keyword)
 (fragment_declaration "fragment" @keyword)
 (module_declaration
   "module" @keyword
@@ -36,12 +37,20 @@
 ; Variables
 (identifier) @variable
 
+; After the general pattern above, so that this one has priority
+(component_declaration
+  name: (identifier) @function)
+
 ; Parameters
 (required_parameter
   pattern: (identifier) @variable.parameter)
 
 (rest_parameter
   (identifier) @variable.parameter)
+
+; The prop in a component's `class as cls: string`
+(required_parameter
+  name: (identifier) @property)
 
 ; JSX/Components
 (jsx_opening_element
@@ -262,10 +271,13 @@
   "as"
 ] @keyword.control.import
 
-; Type assertions (`value as const`) are not import syntax; re-scope their
-; `as` after the group above so this more specific pattern takes precedence.
+; Type assertions (`value as const`) and renamed props are not import syntax;
+; re-scope their `as` after the group above so this more specific pattern takes
+; precedence.
 (as_expression "as" @keyword)
 (satisfies_expression "satisfies" @keyword)
+(required_parameter "as" @keyword)
+(renders_type operator: _ @keyword)
 (non_null_expression "!" @operator)
 
 ; Other keywords

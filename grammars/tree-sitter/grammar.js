@@ -49,6 +49,12 @@ module.exports = grammar({
 		$.jsx_text,
 		$._script_content,
 		$._style_content,
+		// The scanner reads these only where they are keywords, as the compiler
+		// does (see `scan_component_word`). Everywhere else they are names.
+		$._component,
+		$._renders,
+		$._renders_optional,
+		$._renders_many,
 	],
 
 	extras: ($) => [/\s/, $.comment],
@@ -460,6 +466,7 @@ module.exports = grammar({
 		declaration: ($) =>
 			choice(
 				$.function_declaration,
+				$.component_declaration,
 				$.fragment_declaration,
 				$.class_declaration,
 				$.lexical_declaration,
@@ -467,6 +474,50 @@ module.exports = grammar({
 				$.using_declaration,
 				$.interface_declaration,
 				$.type_alias_declaration,
+			),
+
+		// `component Name<T>(prop: Type, …) renders Other { … }`, as in Flow.
+		component_declaration: ($) =>
+			seq(
+				alias($._component, 'component'),
+				field('name', $.identifier),
+				optional(field('type_parameters', $.type_parameters)),
+				field('parameters', alias($._component_parameters, $.formal_parameters)),
+				optional(field('renders', alias($._renders_clause, $.renders_type))),
+				field('body', choice($.statement_block, $.jsx_statement_container)),
+			),
+
+		_component_parameters: ($) =>
+			seq(
+				'(',
+				commaSep(choice(alias($._component_parameter, $.required_parameter), $.rest_parameter)),
+				optional(','),
+				')',
+			),
+
+		// One prop, and with `as` what the component calls it: `title: string`,
+		// `'data-x' as id: string`, `range as { min, max }: Range`.
+		_component_parameter: ($) =>
+			seq(
+				choice(
+					field('pattern', $.identifier),
+					seq(
+						field('name', choice($.identifier, $.string)),
+						'as',
+						field('pattern', choice($.identifier, $._destructuring_pattern)),
+					),
+				),
+				optional('?'),
+				optional($._type_annotation),
+				optional($.initializer),
+			),
+
+		// After the parameters, `renders` can only start the render type, so what it
+		// takes may be on the next line, unlike in a type (see `renders_type`).
+		_renders_clause: ($) =>
+			prec.right(
+				TYPE_PREC.OPERATOR,
+				seq(field('operator', choice('renders', 'renders?', 'renders*')), $.type),
 			),
 
 		fragment_declaration: ($) =>
@@ -961,7 +1012,8 @@ module.exports = grammar({
 				optional($.initializer),
 			),
 
-		rest_parameter: ($) => seq('...', $.identifier, optional($._type_annotation)),
+		rest_parameter: ($) =>
+			seq('...', choice($.identifier, $._destructuring_pattern), optional($._type_annotation)),
 
 		_destructuring_pattern: ($) => choice($.object_pattern, $.array_pattern),
 
@@ -1611,6 +1663,7 @@ module.exports = grammar({
 				$.type_query,
 				$.index_type_query,
 				$.readonly_type,
+				$.renders_type,
 			),
 
 		predefined_type: ($) =>
@@ -1635,7 +1688,7 @@ module.exports = grammar({
 			seq(optional('readonly'), field('name', $.property_name), optional('?'), $._type_annotation),
 
 		// Type precedence, tightest first, as in TypeScript: the postfix `T[]` and
-		// `T[K]`, then `keyof` and `readonly`, then `&`, then `|`. So
+		// `T[K]`, then `keyof`, `readonly` and `renders`, then `&`, then `|`. So
 		// `A | B[]` is `A | (B[])` and `readonly T[]` is `readonly (T[])`.
 		array_type: ($) => prec(TYPE_PREC.POSTFIX, seq($.type, '[', ']')),
 
@@ -1648,9 +1701,26 @@ module.exports = grammar({
 
 		readonly_type: ($) => prec.right(TYPE_PREC.OPERATOR, seq('readonly', $.type)),
 
+		renders_type: ($) =>
+			prec.right(
+				TYPE_PREC.OPERATOR,
+				seq(
+					field(
+						'operator',
+						choice(
+							alias($._renders, 'renders'),
+							alias($._renders_optional, 'renders?'),
+							alias($._renders_many, 'renders*'),
+						),
+					),
+					$.type,
+				),
+			),
+
 		tuple_type: ($) => seq('[', commaSep1($.type), optional(','), ']'),
 
-		union_type: ($) => prec.left(TYPE_PREC.UNION, seq($.type, '|', $.type)),
+		// The first `|` may have no type before it, as when each is on its own line.
+		union_type: ($) => prec.left(TYPE_PREC.UNION, seq(optional($.type), '|', $.type)),
 
 		intersection_type: ($) => prec.left(TYPE_PREC.INTERSECTION, seq($.type, '&', $.type)),
 
