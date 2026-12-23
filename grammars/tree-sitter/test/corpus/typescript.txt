@@ -1719,3 +1719,47 @@ try {
             (identifier)
             (arguments
               (identifier))))))))
+
+=============================
+Union Type With a Leading Bar
+=============================
+
+type A =
+	| 'a'
+	| B;
+
+---
+
+(program
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (union_type
+        (type
+          (union_type
+            (type
+              (literal_type
+                (string)))))
+        (type
+          (identifier))))))
+
+===========================
+Destructured Rest Parameter
+===========================
+
+function f(...[first, second]: Pair) {}
+
+---
+
+(program
+  (function_declaration
+    name: (identifier)
+    parameters: (formal_parameters
+      (rest_parameter
+        (array_pattern
+          (identifier)
+          (identifier))
+        (type
+          (identifier))))
+    body: (statement_block)))

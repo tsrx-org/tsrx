@@ -198,6 +198,8 @@ const DECORATABLE_NODE_TYPES = new Set([
 	'MethodDefinition',
 	'PropertyDefinition',
 ]);
+/** A component's name starts with a capital letter, as a tag that isn't an element's does. */
+const regex_component_name = /^\p{Lu}/u;
 const regex_identifier = /[$_\p{ID_Start}][$_\u200c\u200d\p{ID_Continue}]*/uy;
 /** An identifier that may be written with Unicode escapes, as TypeScript's scanner reads one. */
 const regex_escaped_identifier =
@@ -217,6 +219,13 @@ const { isIdentifierChar: is_identifier_char, isIdentifierStart: is_identifier_s
 // The files TypeScript reads without JSX, and the ones where it reserves the
 // syntax a JSX file would read as a tag (TS7059, TS7060).
 const regex_file_without_jsx = /\.[cm]?ts$/;
+/** The JavaScript and TypeScript files, where `component` and `renders` are only names. */
+const regex_file_without_components = /\.[cm]?[jt]sx?$/;
+// The words that carry on an expression or a type after a name: `component as T`
+// is an expression, and `renders is T` a type predicate.
+const CONTINUING_WORDS = new Set(['as', 'extends', 'in', 'instanceof', 'is', 'of', 'satisfies']);
+// The modifiers `component` doesn't take, though a function does.
+const COMPONENT_MODIFIERS = new Set(['async', 'declare']);
 const regex_reserved_jsx_like_file = /\.[cm]ts$/;
 
 const regex_line_break = /\r\n?|[\n\u2028\u2029]/;
@@ -595,6 +604,7 @@ function collect_statement_labels(node, labels) {
 	}
 	if (
 		type === 'FunctionDeclaration' ||
+		type === 'ComponentDeclaration' ||
 		type === 'FunctionExpression' ||
 		type === 'ArrowFunctionExpression' ||
 		type === 'ClassDeclaration' ||
@@ -1520,11 +1530,16 @@ function end_after_parentheses(input, node) {
 }
 
 /**
- * Whether `node` is a function declaration, or an overload's signature.
+ * Whether `node` is a function declaration, an overload's signature, or a
+ * `component`, which compiles to a function.
  * @param {AST.Node} node
  */
 function is_function_declaration(node) {
-	return node.type === 'FunctionDeclaration' || node.type === 'TSDeclareFunction';
+	return (
+		node.type === 'FunctionDeclaration' ||
+		node.type === 'TSDeclareFunction' ||
+		node.type === 'ComponentDeclaration'
+	);
 }
 
 // The declarations whose name a `declare global` block adds to the global
@@ -1773,6 +1788,7 @@ function exported_declaration_symbols(declaration) {
 		}
 		case 'FunctionDeclaration':
 		case 'TSDeclareFunction':
+		case 'ComponentDeclaration':
 			return named(
 				declaration.id,
 				SYMBOL_FUNCTION,
@@ -2067,6 +2083,83 @@ function scan_identifier_from(input, i) {
 }
 
 /**
+ * `skip_space_and_comments_from`, within a line: -1 when a line break comes
+ * before the next token, in a comment or not.
+ * @param {string} input
+ * @param {number} i
+ */
+function skip_inline_space_and_comments_from(input, i) {
+	const end = skip_space_and_comments_from(input, i);
+	return end === -1 || regex_line_break.test(input.slice(i, end)) ? -1 : end;
+}
+
+/**
+ * Whether a name that can be a declaration's follows `end` on its line: not a
+ * reserved word, or a word that carries on an expression.
+ * @param {string} input
+ * @param {number} end
+ */
+function is_name_after(input, end) {
+	const start = skip_inline_space_and_comments_from(input, end);
+	if (start === -1 || start === end) return false;
+	const name_end = scan_identifier_from(input, start);
+	if (name_end === -1) return false;
+	const name = input.slice(start, name_end);
+	return !RESERVED_WORDS.has(name) && !CONTINUING_WORDS.has(name);
+}
+
+/**
+ * The operator of the render type whose `renders` ends at `end`: `renders`,
+ * `renders?` or `renders*`, or `null` where `renders` is only a name, as in
+ * `renders[]`, `renders | null`, `(renders?: T) => U` or
+ * `T extends renders ? A : B`. The `?` and `*` are part of the word, as in
+ * Flow. A name, a `(` or a string starts what it takes, on the same line unless
+ * nothing else can follow (`any_line`).
+ * @param {string} input
+ * @param {number} end
+ * @param {boolean} [any_line]
+ * @returns {'renders' | 'renders?' | 'renders*' | null}
+ */
+function renders_operator_at(input, end, any_line = false) {
+	const sign = input[end] === '?' || input[end] === '*' ? input[end] : '';
+	const from = end + sign.length;
+	const next = any_line
+		? skip_space_and_comments_from(input, from)
+		: skip_inline_space_and_comments_from(input, from);
+	if (next === -1) return null;
+	const operator = /** @type {'renders' | 'renders?' | 'renders*'} */ (`renders${sign}`);
+	if (input[next] === '(' || input[next] === "'" || input[next] === '"') return operator;
+	if (next === end) return null;
+	const word_end = scan_identifier_from(input, next);
+	if (word_end === -1 || CONTINUING_WORDS.has(input.slice(next, word_end))) return null;
+	return operator;
+}
+
+/**
+ * Whether `type` can follow `renders`: a component's name (`Header`,
+ * `ui.Header`), a type parameter, `'svg'`, or these in parentheses, where they
+ * can make a union.
+ * @param {AST.Node | null | undefined} type
+ * @returns {boolean}
+ */
+function is_renders_operand(type) {
+	switch (type?.type) {
+		case 'TSTypeReference':
+			return !type.typeArguments;
+		case 'TSLiteralType':
+			return type.literal.type === 'Literal' && type.literal.value === 'svg';
+		case 'TSParenthesizedType': {
+			const inner = /** @type {AST.Node} */ (type.typeAnnotation);
+			return inner.type === 'TSUnionType'
+				? inner.types.every((member) => is_renders_operand(/** @type {AST.Node} */ (member)))
+				: is_renders_operand(inner);
+		}
+		default:
+			return false;
+	}
+}
+
+/**
  * `scan_identifier_from`, for an identifier that may be written with Unicode
  * escapes (`\u0054`), as TypeScript's scanner reads one.
  * @param {string} input
@@ -2231,6 +2324,9 @@ export function TSRXPlugin(config) {
 			// `.mts`, or `.cts` file. Without JSX, a `<` where an expression starts
 			// is a generic arrow function's or a type assertion's.
 			#jsxFile = true;
+			// Whether `component` declarations and `renders` types are syntax here, as
+			// in a `.tsrx` file. In a `.ts` or `.tsx` file they are only names.
+			#componentFile = true;
 			// Where a `<` must not start a type assertion, while
 			// `#parseArrowOrTypeAssertion` reads it as a generic arrow function's.
 			#arrowFirstAt = -1;
@@ -2636,6 +2732,7 @@ export function TSRXPlugin(config) {
 				this.#errors = tsrx_options?.errors;
 				this.#filename = tsrx_options?.filename || null;
 				this.#jsxFile = !regex_file_without_jsx.test(this.#filename ?? '');
+				this.#componentFile = !regex_file_without_components.test(this.#filename ?? '');
 				this.#textComments = tsrx_options?.textComments;
 				this.#textReadAsCode = tsrx_options?.textReadAsCode;
 				if (this.#collect) {
@@ -6161,6 +6258,7 @@ export function TSRXPlugin(config) {
 				let node = /** @type {AST.Node} */ (maybe_node);
 				if (
 					node.type === 'FunctionDeclaration' ||
+					node.type === 'ComponentDeclaration' ||
 					node.type === 'FunctionExpression' ||
 					node.type === 'ArrowFunctionExpression' ||
 					// A `return` in a class `static` block is TS18041 (see `raise`).
@@ -8192,9 +8290,13 @@ export function TSRXPlugin(config) {
 			 * checker. Skip parameter property modifiers too, so that
 			 * `tsParseBindingListForSignature` reads them, and a strict parse throws
 			 * TS2369 at the first, as a collecting one records it (#1162).
+			 *
+			 * `renders? Header` in parentheses is a render type, not the start of an
+			 * optional parameter named `renders`.
 			 * @type {Parse.Parser['tsSkipParameterStart']}
 			 */
 			tsSkipParameterStart() {
+				if (this.#rendersOperator() !== null) return false;
 				this.#asCollecting(() =>
 					this.tsParseModifiers({ modified: {}, allowedModifiers: PARAMETER_MODIFIERS }),
 				);
@@ -9329,6 +9431,254 @@ export function TSRXPlugin(config) {
 					);
 				}
 				return parsed;
+			}
+
+			/**
+			 * Whether the current token starts a `component` declaration: in a `.tsrx`
+			 * file, the word before a name on its line, which is a syntax error
+			 * otherwise. So `component(x)`, `component = 1` and `component` at the end
+			 * of a line stay what they are.
+			 */
+			#startsComponent() {
+				return (
+					this.#componentFile &&
+					this.type === tt.name &&
+					this.value === 'component' &&
+					!this.containsEsc &&
+					is_name_after(this.input, this.end)
+				);
+			}
+
+			/**
+			 * Report `async` or `declare` before a `component` declaration, which takes
+			 * no modifiers.
+			 */
+			#checkComponentModifier() {
+				if (
+					!this.#componentFile ||
+					!Parser.acornTypeScript.tokenIsIdentifier(this.type) ||
+					!COMPONENT_MODIFIERS.has(/** @type {string} */ (this.value))
+				) {
+					return;
+				}
+				const start = skip_inline_space_and_comments_from(this.input, this.end);
+				const end = start === -1 ? -1 : scan_identifier_from(this.input, start);
+				if (
+					end !== -1 &&
+					this.input.slice(start, end) === 'component' &&
+					is_name_after(this.input, end)
+				) {
+					this.raise(
+						this.start,
+						TSRX_ERRORS.COMPONENT_MODIFIER(/** @type {string} */ (this.value)),
+					);
+				}
+			}
+
+			/**
+			 * A `component` declaration, from its keyword (#1648):
+			 *
+			 * ```
+			 * component Name<T>(prop: Type, …) renders Other { … }
+			 * ```
+			 *
+			 * The tree is Flow's. The body is read as a function's, `{ … }` or
+			 * `@{ … }`, with the parameters' bindings as that function's parameters.
+			 * @param {boolean} [is_default] After `export default`
+			 * @returns {AST.ComponentDeclaration}
+			 */
+			#parseComponentDeclaration(is_default = false) {
+				const node = /** @type {AST.ComponentDeclaration} */ (this.startNode());
+				this.next(); // `component`
+				node.id = this.parseIdent();
+				if (!regex_component_name.test(node.id.name)) {
+					this.#raiseCheckerError(
+						/** @type {number} */ (node.id.start),
+						TSRX_ERRORS.COMPONENT_NAME(node.id.name),
+						node.id.end,
+					);
+				}
+				const outer_declaration = this.#declaration;
+				if (!is_default && node.start !== this.#exportedDeclarationStart) {
+					this.#declaration = { kind: 'function', scope: this.currentScope() };
+				}
+				try {
+					this.checkLValSimple(node.id, BINDING_TYPES.BIND_LEXICAL);
+				} finally {
+					this.#declaration = outer_declaration;
+				}
+
+				const { yieldPos, awaitPos, awaitIdentPos, maybeInArrowParameters } = this;
+				this.yieldPos = 0;
+				this.awaitPos = 0;
+				this.awaitIdentPos = 0;
+				this.maybeInArrowParameters = false;
+				this.enterScope(SCOPE_FUNCTION);
+				node.typeParameters = this.tsTryParseTypeParameters(this.tsParseConstModifier) ?? null;
+				node.params = this.#parseComponentParameters();
+				if (this.type === tt.colon) this.raise(this.start, TSRX_ERRORS.COMPONENT_RETURN_TYPE);
+				node.rendersType = this.#parseRendersClause();
+				// `parseFunctionBody` reads these, and leaves the scope.
+				const body = /** @type {AST.FunctionDeclaration} */ (
+					/** @type {unknown} */ ({
+						type: 'FunctionDeclaration',
+						start: node.start,
+						id: node.id,
+						params: node.params.map((param) =>
+							param.type === 'ComponentParameter' ? param.local : param,
+						),
+					})
+				);
+				this.parseFunctionBody(body, false, false, false);
+				node.body = body.body;
+				this.yieldPos = yieldPos;
+				this.awaitPos = awaitPos;
+				this.awaitIdentPos = awaitIdentPos;
+				this.maybeInArrowParameters = maybeInArrowParameters;
+				return this.finishNode(node, 'ComponentDeclaration');
+			}
+
+			/**
+			 * A component's parameters, with their parentheses. Each one is a prop.
+			 * @returns {AST.ComponentDeclaration['params']}
+			 */
+			#parseComponentParameters() {
+				/** @type {AST.ComponentDeclaration['params']} */
+				const params = [];
+				/** @type {Map<string, AST.ComponentParameter>} */
+				const props = new Map();
+				const outer_close = this.#bindingListClose;
+				const outer_list = this.#parameterList;
+				const outer_generic_arrow = this.#readingGenericArrowParameters;
+				this.expect(tt.parenL);
+				// As `parseBindingList` sets them for a function's parameters.
+				this.#bindingListClose = tt.parenR;
+				this.#parameterList = null;
+				this.#readingGenericArrowParameters = false;
+				try {
+					while (!this.eat(tt.parenR)) {
+						if (params.length > 0) {
+							this.expect(tt.comma);
+							if (this.eat(tt.parenR)) break;
+						}
+						if (this.type === tt.ellipsis) {
+							const rest = this.parseRestBinding();
+							this.parseBindingListItem(rest);
+							this.#checkComponentParameterType(rest);
+							this.#reportCommaAfterRestParameter();
+							params.push(rest);
+							continue;
+						}
+						const param = this.#parseComponentParameter();
+						const prop = String(
+							param.name.type === 'Identifier' ? param.name.name : param.name.value,
+						);
+						const earlier = props.get(prop);
+						if (!earlier) {
+							props.set(prop, param);
+						} else if (!earlier.shorthand || !param.shorthand) {
+							// Two parameters of the same name are TS2300 already.
+							this.#raiseCheckerError(
+								/** @type {number} */ (param.name.start),
+								TSRX_ERRORS.COMPONENT_DUPLICATE_PROP(prop),
+								param.name.end,
+							);
+						}
+						params.push(param);
+					}
+				} finally {
+					this.#bindingListClose = outer_close;
+					this.#parameterList = outer_list;
+					this.#readingGenericArrowParameters = outer_generic_arrow;
+				}
+				this.checkYieldAwaitInDefaultParams();
+				return params;
+			}
+
+			/**
+			 * One prop: `name: Type`, `name?: Type`, `name: Type = value`, or, to bind
+			 * it to another name or a pattern, `name as local: Type`. A name that can't
+			 * be a variable's (`'aria-label'`, `class`) needs the `as`.
+			 * @returns {AST.ComponentParameter}
+			 */
+			#parseComponentParameter() {
+				const node = /** @type {AST.ComponentParameter} */ (this.startNode());
+				if (this.type === tt.braceL || this.type === tt.bracketL) {
+					this.raise(this.start, TSRX_ERRORS.COMPONENT_PARAMETER_PATTERN);
+				}
+				const name =
+					this.type === tt.string
+						? /** @type {AST.Literal} */ (this.parseLiteral(this.value))
+						: this.parseIdent(true);
+				node.name = name;
+				/** @type {AST.Pattern} */
+				let local;
+				const renamed = this.isContextual('as');
+				if (renamed) {
+					this.next();
+					// acorn-typescript reads a `this` parameter here.
+					if (this.type === tt._this) this.unexpected();
+					local = this.parseBindingAtom();
+				} else {
+					if (name.type !== 'Identifier' || RESERVED_WORDS.has(name.name)) {
+						this.raise(
+							/** @type {number} */ (name.start),
+							TSRX_ERRORS.COMPONENT_PARAMETER_NAME(
+								String(name.type === 'Identifier' ? name.name : name.value),
+								this.input.slice(/** @type {number} */ (name.start), name.end),
+							),
+						);
+					}
+					// The same name again: its type, `?` and end are the binding's.
+					const loc = /** @type {AST.SourceLocation} */ (name.loc);
+					const binding = /** @type {AST.Identifier} */ (
+						this.startNodeAt(/** @type {number} */ (name.start), loc.start)
+					);
+					binding.name = name.name;
+					local = this.finishNodeAt(
+						binding,
+						'Identifier',
+						/** @type {number} */ (name.end),
+						loc.end,
+					);
+					this.checkUnreserved(/** @type {AST.Identifier & AST.NodeWithLocation} */ (binding));
+				}
+				this.parseBindingListItem(local);
+				this.#checkComponentParameterType(local);
+				node.local = this.parseMaybeDefault(
+					/** @type {number} */ (local.start),
+					/** @type {AST.SourceLocation} */ (local.loc).start,
+					local,
+				);
+				node.shorthand = !renamed;
+				return this.finishNode(node, 'ComponentParameter');
+			}
+
+			/**
+			 * Every parameter of a component has a type.
+			 * @param {AST.Pattern} binding
+			 */
+			#checkComponentParameterType(binding) {
+				if (/** @type {{ typeAnnotation?: unknown }} */ (binding).typeAnnotation) return;
+				this.#raiseCheckerError(
+					/** @type {number} */ (binding.start),
+					TSRX_ERRORS.COMPONENT_PARAMETER_TYPE,
+					binding.end,
+				);
+			}
+
+			/**
+			 * What a component renders, after its parameters: a render type (see
+			 * `#parseRendersType`), or `null` without one.
+			 * @returns {AST.TSTypeOperator | null}
+			 */
+			#parseRendersClause() {
+				if (!this.isContextual('renders')) return null;
+				const operator = renders_operator_at(this.input, this.end, true);
+				if (operator === null) this.raise(this.start, TSRX_ERRORS.RENDERS_OPERAND);
+				const type = this.tsInType(() => this.#parseRendersType(operator));
+				if (this.type === tt.bitwiseOR) this.raise(this.start, TSRX_ERRORS.RENDERS_UNION);
+				return type;
 			}
 
 			/**
@@ -10767,6 +11117,8 @@ export function TSRXPlugin(config) {
 								(is_identifier(after.type) || after.type === tt.braceL)
 							);
 						}
+						case 'component':
+							return this.#componentFile && is_name_after(this.input, token.end);
 						case 'interface':
 						case 'type':
 						case 'defer':
@@ -11007,7 +11359,45 @@ export function TSRXPlugin(config) {
 				) {
 					this.raise(this.start, TS_ERRORS.KEYWORD_ESCAPE);
 				}
+				const operator = this.#rendersOperator();
+				// Right after a condition's `extends`, the `?` is the condition's, as in
+				// TypeScript: `X extends renders? A : B`. In parentheses it isn't.
+				const condition = operator === 'renders?' && this.inDisallowConditionalTypesContext;
+				if (operator !== null && !condition) return this.#parseRendersType(operator);
 				return super.tsParseTypeOperatorOrHigher();
+			}
+
+			/**
+			 * The operator of the render type that starts at the current token, or
+			 * `null` (see `renders_operator_at`).
+			 */
+			#rendersOperator() {
+				return this.#componentFile && this.isContextual('renders')
+					? renders_operator_at(this.input, this.end)
+					: null;
+			}
+
+			/**
+			 * A render type, from its `renders` (#1648): a type operator that binds as
+			 * `keyof` does, so `renders A | B` is `(renders A) | B`.
+			 * @param {'renders' | 'renders?' | 'renders*'} operator
+			 * @returns {AST.TSTypeOperator}
+			 */
+			#parseRendersType(operator) {
+				const node = /** @type {AST.TSTypeOperator} */ (this.startNode());
+				this.next(); // `renders`
+				if (operator !== 'renders') this.next(); // `?` or `*`
+				node.operator = operator;
+				const operand = this.tsParseTypeOperatorOrHigher();
+				node.typeAnnotation = operand;
+				if (!is_renders_operand(/** @type {AST.Node} */ (operand))) {
+					this.#raiseCheckerError(
+						/** @type {number} */ (operand.start),
+						TSRX_ERRORS.RENDERS_OPERAND,
+						operand.end,
+					);
+				}
+				return this.finishNode(node, /** @type {AST.TSTypeOperator['type']} */ ('TSTypeOperator'));
 			}
 
 			// UPSTREAM(sveltejs/acorn-typescript#147): remove once a release includes the fix
@@ -11228,6 +11618,12 @@ export function TSRXPlugin(config) {
 					this.type === tstt.at &&
 					!this.#isCodeBlockStart(this.start) &&
 					!this.#isJSXControlFlowDirectiveStart();
+				this.#checkComponentModifier();
+				if (this.#startsComponent()) {
+					return /** @type {AST.Declaration} */ (
+						/** @type {unknown} */ (this.#parseComponentDeclaration(true))
+					);
+				}
 				const parse = () => {
 					if (decorated) {
 						// Throws unless a class follows, as for decorators before a
@@ -11330,6 +11726,8 @@ export function TSRXPlugin(config) {
 				}
 				// UPSTREAM(sveltejs/acorn-typescript#146): remove once a release includes the fix
 				if (this.type === tstt.global && this.lookahead().type === tt.braceL) return true;
+				this.#checkComponentModifier();
+				if (this.#startsComponent()) return true;
 				// UPSTREAM(sveltejs/acorn-typescript#155): remove once a release includes the fix
 				if (this.#pendingModifiers || this.#readModifiedDeclaration(true)) return true;
 				return super.shouldParseExportStatement();
@@ -17739,6 +18137,12 @@ export function TSRXPlugin(config) {
 				if (context == null) {
 					const skipped = this.#checkStatementStart();
 					if (skipped) return /** @type {AST.Statement} */ (/** @type {unknown} */ (skipped));
+					this.#checkComponentModifier();
+					if (this.#startsComponent()) {
+						return /** @type {AST.Statement} */ (
+							/** @type {unknown} */ (this.#parseComponentDeclaration())
+						);
+					}
 				} else {
 					const kind = this.#blockScopedDeclarationKind();
 					if (kind !== null) {

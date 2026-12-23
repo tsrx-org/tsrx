@@ -918,6 +918,46 @@ export {};
 `,
 	},
 	{
+		error: TSRX_ERRORS.COMPONENT_NAME,
+		source: `export component header(title: string) @{ <h1>{title}</h1> }`,
+	},
+	{
+		error: TSRX_ERRORS.COMPONENT_MODIFIER,
+		source: `export async component Header(title: string) @{ <h1>{title}</h1> }`,
+	},
+	{
+		error: TSRX_ERRORS.COMPONENT_RETURN_TYPE,
+		source: `export component Header(title: string): string { return title; }`,
+	},
+	{
+		error: TSRX_ERRORS.COMPONENT_PARAMETER_PATTERN,
+		source: `export component Header({ title }: { title: string }) @{ <h1>{title}</h1> }`,
+	},
+	{
+		error: TSRX_ERRORS.COMPONENT_PARAMETER_NAME,
+		source: `export component Header('aria-label': string) @{ <h1 /> }`,
+	},
+	{
+		error: TSRX_ERRORS.COMPONENT_PARAMETER_TYPE,
+		source: `export component Header(title) @{ <h1>{title}</h1> }`,
+	},
+	{
+		error: TSRX_ERRORS.COMPONENT_DUPLICATE_PROP,
+		source: `export component Header(title: string, title as other: string) @{ <h1>{title}{other}</h1> }`,
+	},
+	{
+		error: TSRX_ERRORS.RENDERS_OPERAND,
+		source: `export component Header() renders 'div' @{ <div /> }`,
+	},
+	{
+		error: TSRX_ERRORS.RENDERS_UNION,
+		source: `export component Header() renders Title | Banner @{ <Title /> }`,
+	},
+	{
+		error: TSRX_ERRORS.COMPONENT_UNSUPPORTED,
+		source: `export component Header(title: string) @{ <h1>{title}</h1> }`,
+	},
+	{
 		error: TSRX_ERRORS.DUPLICATED_ATTRIBUTE_KEY,
 		source: `import data from './data.json' with { type: 'json', type: 'json' };
 export { data };

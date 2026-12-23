@@ -9,6 +9,10 @@ enum TokenType {
   JSX_TEXT,
   SCRIPT_CONTENT,
   STYLE_CONTENT,
+  COMPONENT,
+  RENDERS,
+  RENDERS_OPTIONAL,
+  RENDERS_MANY,
 };
 
 void *tree_sitter_tsrx_external_scanner_create() { return NULL; }
@@ -382,6 +386,92 @@ static bool scan_jsx_text(TSLexer *lexer) {
   }
 }
 
+static bool is_line_break(int32_t c) {
+  return c == '\n' || c == '\r' || c == 0x2028 || c == 0x2029;
+}
+
+// Reads whitespace and comments up to the next token on the line. False when a
+// line break, in a comment or not, or the end of the file comes first.
+static bool advance_inline_whitespace_and_comments(TSLexer *lexer) {
+  for (;;) {
+    if (lexer->lookahead == 0 || is_line_break(lexer->lookahead)) return false;
+    if (lexer->lookahead == '/') {
+      advance(lexer);
+      if (lexer->lookahead != '*') return false;
+      advance(lexer);
+      for (bool star = false; !(star && lexer->lookahead == '/'); advance(lexer)) {
+        if (lexer->lookahead == 0 || is_line_break(lexer->lookahead)) return false;
+        star = lexer->lookahead == '*';
+      }
+    } else if (!iswspace(lexer->lookahead)) {
+      return true;
+    }
+    advance(lexer);
+  }
+}
+
+// The words that carry on an expression or a type after a name, as in
+// `component as T`: the compiler's `CONTINUING_WORDS`.
+static const char *const CONTINUING_WORDS[] = {
+  "as", "extends", "in", "instanceof", "is", "of", "satisfies", NULL,
+};
+
+// The words that can't name a declaration: the compiler's `RESERVED_WORDS`.
+static const char *const RESERVED_WORDS[] = {
+  "break", "case", "catch", "class", "const", "continue", "debugger", "default",
+  "delete", "do", "else", "enum", "export", "extends", "false", "finally", "for",
+  "function", "if", "import", "in", "instanceof", "new", "null", "return", "super",
+  "switch", "this", "throw", "true", "try", "typeof", "var", "void", "while", "with",
+  NULL,
+};
+
+static bool is_one_of(const char *word, const char *const *words) {
+  for (; *words != NULL; words++) {
+    if (strcmp(word, *words) == 0) return true;
+  }
+  return false;
+}
+
+// `component` where it starts a declaration, and `renders`, `renders?` or
+// `renders*` where it starts a render type. Both are names anywhere else
+// (`component(x)`, `renders | null`, `(renders?: T) => U`), so this looks past
+// them as the compiler's `is_name_after` and `renders_operator_at` do: a name
+// follows on the same line or, after `renders`, a `(` or a string. The compiler
+// reports a reserved word after `renders`, which is still a render type.
+static bool scan_component_word(TSLexer *lexer, const bool *valid_symbols) {
+  while (iswspace(lexer->lookahead)) {
+    skip(lexer);
+  }
+
+  char word[16];
+  scan_identifier_word(lexer, word, sizeof(word));
+  bool is_renders = strcmp(word, "renders") == 0;
+  if (is_renders ? !valid_symbols[RENDERS]
+                 : !valid_symbols[COMPONENT] || strcmp(word, "component") != 0) {
+    return false;
+  }
+
+  lexer->result_symbol = is_renders ? RENDERS : COMPONENT;
+  bool has_sign = is_renders && (lexer->lookahead == '?' || lexer->lookahead == '*');
+  if (has_sign) {
+    lexer->result_symbol = lexer->lookahead == '?' ? RENDERS_OPTIONAL : RENDERS_MANY;
+    advance(lexer);
+  }
+  lexer->mark_end(lexer);
+
+  bool has_gap = has_sign || iswspace(lexer->lookahead) || lexer->lookahead == '/';
+  if (!advance_inline_whitespace_and_comments(lexer)) return false;
+  if (is_renders && (lexer->lookahead == '(' || lexer->lookahead == '\'' || lexer->lookahead == '"')) {
+    return true;
+  }
+  if (!has_gap || (!is_identifier_start(lexer->lookahead) && lexer->lookahead < 0x80)) return false;
+
+  scan_identifier_word(lexer, word, sizeof(word));
+  // With a letter outside ASCII next, `word` is only the start of the name.
+  if (lexer->lookahead >= 0x80) return true;
+  return !is_one_of(word, CONTINUING_WORDS) && (is_renders || !is_one_of(word, RESERVED_WORDS));
+}
+
 static bool is_html_whitespace(int32_t c) {
   return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r';
 }
@@ -455,11 +545,16 @@ bool tree_sitter_tsrx_external_scanner_scan(void *payload, TSLexer *lexer,
     if (!ret && valid_symbols[TERNARY_QMARK] && lexer->lookahead == '?') {
       return scan_ternary_qmark(lexer);
     }
-    return ret;
+    // A statement can start here without a semicolon, as after `do {} while (x)`.
+    return ret || (valid_symbols[COMPONENT] && scan_component_word(lexer, valid_symbols));
   }
 
   if (valid_symbols[TERNARY_QMARK]) {
     return scan_ternary_qmark(lexer);
+  }
+
+  if (valid_symbols[COMPONENT] || valid_symbols[RENDERS]) {
+    return scan_component_word(lexer, valid_symbols);
   }
 
   if (valid_symbols[JSX_TEXT]) {

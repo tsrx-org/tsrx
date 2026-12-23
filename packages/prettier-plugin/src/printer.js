@@ -155,13 +155,21 @@ export const printer = {
 	// Prettier's JSX printer prints an element's own comments, and so does this
 	// plugin for the elements it prints itself (`printElement`). It also prints
 	// the comments of a `@{ … }` value or a directive (inside its parentheses),
-	// and of a tag name (`printTagNameComments`).
+	// of a tag name (`printTagNameComments`), and of what a render type takes
+	// (`printRendersType`).
 	/**
 	 * @param {AstPath<Node>} path
 	 * @param {...unknown} rest
 	 */
 	willPrintOwnComments(path, ...rest) {
-		if (isTsrxValue(path) || isCommentedTagName(path) || isCatchDirective(path)) return true;
+		if (
+			isTsrxValue(path) ||
+			isCommentedTagName(path) ||
+			isCatchDirective(path) ||
+			isOperandOnOwnLine(path, /** @type {ParserOptions<Node>} */ (rest[0]))
+		) {
+			return true;
+		}
 		const willPrintOwnComments = /** @type {(...args: unknown[]) => boolean} */ (
 			estree.willPrintOwnComments
 		);
@@ -446,13 +454,14 @@ function isTsrxValueNode(node, parent, key) {
 	const { tsrxType, tsrxCodeBlock } = /** @type {Node} */ (node);
 	if (TSRX_DIRECTIVES.has(tsrxType)) return true;
 	if (!tsrxCodeBlock) return false;
-	// A function's `@{ … }` body, and a `@{ … }` that is a statement (a nested
-	// template output), aren't values.
+	// A function's or a component's `@{ … }` body, and a `@{ … }` that is a
+	// statement (a nested template output), aren't values.
 	return !(
 		(key === 'body' &&
 			(parent?.type === 'FunctionDeclaration' ||
 				parent?.type === 'FunctionExpression' ||
 				parent?.type === 'ArrowFunctionExpression' ||
+				parent?.type === 'ComponentDeclaration' ||
 				parent?.type === 'BlockStatement' ||
 				parent?.type === 'StaticBlock' ||
 				parent?.type === 'Program')) ||
@@ -826,6 +835,9 @@ function printTsrx(path, options, print) {
 			// braces of `name={name}`
 			return node.shorthand ? print('value') : null;
 
+		case 'TSTypeOperator':
+			return node.operator.startsWith('renders') ? printRendersType(path, options, print) : null;
+
 		case 'IfStatement':
 			return node.tsrxElseIf ? printIf(path, options, print, 'if') : null;
 
@@ -917,6 +929,82 @@ function printTsrx(path, options, print) {
 	}
 
 	return null;
+}
+
+/**
+ * A render type (`renders A`), as Prettier prints a type operator, with the
+ * parentheses that only TSRX needs.
+ * @param {AstPath<Node>} path
+ * @param {ParserOptions<Node>} options
+ * @param {Print} print
+ * @returns {Doc}
+ */
+function printRendersType(path, options, print) {
+	/** @returns {Doc} */
+	const printOperand = () =>
+		path.call(
+			(operand) =>
+				isOperandOnOwnLine(operand, options)
+					? ['(', indent([hardline, printOwnComments(operand, options, print())]), hardline, ')']
+					: print(),
+			'typeAnnotation',
+		);
+	const printed = /** @type {Doc} */ (estree.print(path, asTypeScript(options), printOperand));
+	return isRendersInCondition(path) ? ['(', printed, ')'] : printed;
+}
+
+/**
+ * Whether `path` is what a render type takes, after a comment that ends its
+ * line. A type's `renders` and what it takes are on one line, unless that is in
+ * parentheses, so it keeps them and the comment goes inside. A component's
+ * clause can go on to the next line, and newer Prettier versions print a
+ * union's comments in its parentheses themselves.
+ * @param {AstPath<Node>} path
+ * @param {ParserOptions<Node>} options
+ * @returns {boolean}
+ */
+function isOperandOnOwnLine(path, options) {
+	const { node, parent } = path;
+	return (
+		parent?.type === 'TSTypeOperator' &&
+		parent.operator.startsWith('renders') &&
+		path.grandparent?.rendersType !== parent &&
+		/** @type {Node[]} */ (node.comments ?? []).some(
+			(comment) =>
+				comment.leading &&
+				(comment.type === 'Line' ||
+					comment.value.includes('\n') ||
+					hasNewline(options.originalText, comment.end)),
+		) &&
+		!(/** @type {(...args: unknown[]) => boolean} */ (estree.willPrintOwnComments)(path, options))
+	);
+}
+
+/**
+ * Whether a `renders? A` type is what a condition's or an `infer`'s `extends`
+ * takes, or part of its union or intersection. It keeps its parentheses there,
+ * as in `X extends (renders? A) ? B : C`: without them, the `?` is read as the
+ * condition's.
+ * @param {AstPath<Node>} path
+ * @returns {boolean}
+ */
+function isRendersInCondition(path) {
+	if (path.node.operator !== 'renders?') return false;
+	/** @type {Node} */
+	let child = path.node;
+	for (const ancestor of path.ancestors) {
+		if (ancestor.type !== 'TSUnionType' && ancestor.type !== 'TSIntersectionType') {
+			// Of the type parameters, only an `infer`'s has the condition's `extends`.
+			return (
+				ancestor.extendsType === child ||
+				(ancestor.type === 'TSTypeParameter' &&
+					ancestor.constraint === child &&
+					path.ancestors[path.ancestors.indexOf(ancestor) + 1]?.type === 'TSInferType')
+			);
+		}
+		child = ancestor;
+	}
+	return false;
 }
 
 /**

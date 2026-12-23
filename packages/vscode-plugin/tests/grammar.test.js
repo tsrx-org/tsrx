@@ -534,6 +534,184 @@ describe('TSRX TextMate grammar: using declarations', () => {
 	});
 });
 
+describe('TSRX TextMate grammar: components and render types (#1648)', () => {
+	const COMPONENT = 'storage.type.function.js';
+	const RENDERS = 'keyword.operator.expression.renders.js';
+
+	it('highlights a component as a function, with its render type', () => {
+		const tokens = tokenize(
+			[
+				'export default component Card<T>(title: string, children?: renders* Item) renders Panel @{',
+				'  component Inner() renders? (A | B) { return null; }',
+				'  <Panel>component Text renders Text</Panel>',
+				'}',
+				'component Chart()',
+				"  renders 'svg'",
+				'{}',
+			].join('\n'),
+		);
+
+		expect(find(tokens, 'export').scopes).toContain('keyword.control.export.js');
+		expect(find(tokens, 'default').scopes).toContain('keyword.control.default.js');
+		for (const occurrence of [0, 1, 2]) {
+			expect(find(tokens, 'component', occurrence).scopes).toContain(COMPONENT);
+		}
+		for (const name of ['Card', 'Inner', 'Chart']) {
+			expect(find(tokens, name).scopes).toContain('entity.name.function.js');
+		}
+		expect(find(tokens, 'title').scopes).toContain('variable.parameter.js');
+		for (const operator of ['renders*', 'renders', 'renders?']) {
+			expect(find(tokens, operator).scopes).toContain(RENDERS);
+		}
+		expect(find(tokens, 'renders', 1).scopes).toContain(RENDERS);
+		for (const type of ['Item', 'Panel', 'A', 'B']) {
+			expect(find(tokens, type).scopes).toContain('entity.name.type.js');
+		}
+		expect(find(tokens, '@').scopes).toContain('keyword.control.directive.tsrx');
+		expect(find(tokens, 'component Text renders Text').scopes).toContain('meta.jsx.children.js');
+	});
+
+	it('highlights what a prop is named and what the component calls it', () => {
+		const tokens = tokenize(
+			"component A('data-x' as id: string, class as cls: T, range as { min }: R, ...rest: P) {}",
+		);
+
+		expect(find(tokens, 'data-x').scopes).toContain('string.quoted.single.js');
+		for (const prop of ['class', 'range']) {
+			expect(find(tokens, prop).scopes).toContain('variable.object.property.js');
+		}
+		for (const occurrence of [0, 1, 2]) {
+			expect(find(tokens, 'as', occurrence).scopes).toContain('keyword.control.as.js');
+		}
+		for (const name of ['id', 'cls', 'min', 'rest']) {
+			expect(find(tokens, name).scopes).toContain('variable.parameter.js');
+		}
+	});
+
+	it('highlights a render type wherever a type goes', () => {
+		const tokens = tokenize(
+			[
+				'type T = { a: renders A; b: (renders A)[] } | renders A;',
+				'let x: Array<renders A> = y as renders A;',
+				'f<renders A>(x);',
+			].join('\n'),
+		);
+
+		for (const occurrence of [0, 1, 2, 3, 4, 5]) {
+			expect(find(tokens, 'renders', occurrence).scopes).toContain(RENDERS);
+			expect(find(tokens, 'A', occurrence).scopes).toContain('entity.name.type.js');
+		}
+	});
+
+	it('needs no space after `renders` in the type arguments of a call', () => {
+		const tokens = tokenize(
+			[
+				'f<renders(A)>(x);',
+				'f<renders?A>(x);',
+				'f<renders*(A | B)>(x);',
+				"f<renders'svg'>(x);",
+			].join('\n'),
+		);
+
+		for (const occurrence of [0, 1, 2, 3]) {
+			expect(find(tokens, 'f', occurrence).scopes).toContain('entity.name.function.js');
+		}
+		for (const operator of ['renders', 'renders?', 'renders*']) {
+			expect(find(tokens, operator).scopes).toContain(RENDERS);
+		}
+		expect(find(tokens, 'renders', 1).scopes).toContain(RENDERS);
+	});
+
+	it('allows a comment after `component`, `renders` and a prop', () => {
+		const tokens = tokenize(
+			[
+				'const a = 1',
+				'component /* c */ Card(range /* c */ as /* c */ { min }: R) renders /* c */ B {}',
+				'export default /* c */ component Panel() {}',
+				'component /* c */ Chart',
+				'(id: string) {}',
+				'type T = renders? /* c */ A;',
+			].join('\n'),
+		);
+
+		for (const occurrence of [0, 1, 2]) {
+			expect(find(tokens, 'component', occurrence).scopes).toContain(COMPONENT);
+		}
+		for (const name of ['Card', 'Panel', 'Chart']) {
+			expect(find(tokens, name).scopes).toContain('entity.name.function.js');
+		}
+		expect(find(tokens, 'range').scopes).toContain('variable.object.property.js');
+		expect(find(tokens, 'as').scopes).toContain('keyword.control.as.js');
+		for (const operator of ['renders', 'renders?']) {
+			expect(find(tokens, operator).scopes).toContain(RENDERS);
+		}
+	});
+
+	// As the parser reads it: in parentheses, `renders?` is the operator. After
+	// `extends`, also in a union, the `?` is the condition's, and before `:` it's
+	// a parameter's.
+	it('tells `renders?` from a name before a `?`', () => {
+		const tokens = tokenize(
+			[
+				'type A = X extends (renders? B) ? 1 : 2;',
+				'type C = X extends renders? D : E;',
+				'type F = (renders?: G) => void;',
+				'type H = X extends I | renders? J : K;',
+			].join('\n'),
+		);
+
+		expect(find(tokens, 'renders?').scopes).toContain(RENDERS);
+		expect(find(tokens, 'renders').scopes).toContain('entity.name.type.js');
+		expect(find(tokens, 'renders', 1).scopes).toContain('variable.parameter.js');
+		expect(find(tokens, 'renders', 2).scopes).toContain('entity.name.type.js');
+	});
+
+	it('keeps `component` and `renders` names elsewhere', () => {
+		const tokens = tokenize(
+			[
+				'const component = 1;',
+				'component(x);',
+				'component as T;',
+				'component',
+				'renders;',
+				'renders ? a : b;',
+				'type A = renders | renders[];',
+				'interface B { renders(a: A): void }',
+			].join('\n'),
+		);
+
+		const highlighted = tokens.filter(
+			(token) => token.scopes.includes(COMPONENT) || token.scopes.includes(RENDERS),
+		);
+		expect(highlighted).toEqual([]);
+	});
+
+	it('does not take a reserved word for a component name', () => {
+		const tokens = tokenize(
+			[
+				'component if (ready) {}',
+				'component /* c */ return',
+				'export component class {}',
+				'const a = 1',
+				'component function b() {}',
+			].join('\n'),
+		);
+
+		expect(find(tokens, 'if').scopes).toContain('keyword.control.conditional.js');
+		expect(find(tokens, 'return').scopes).toContain('keyword.control.flow.js');
+		for (const occurrence of [0, 1, 2, 3]) {
+			expect(find(tokens, 'component', occurrence).scopes).not.toContain(COMPONENT);
+		}
+	});
+
+	it('starts a component on the line after a statement with no semicolon', () => {
+		const tokens = tokenize(['const a = 1', 'component A() {}'].join('\n'));
+
+		expect(find(tokens, 'component').scopes).toContain(COMPONENT);
+		expect(find(tokens, 'component').scopes).not.toContain('meta.var.expr.js');
+	});
+});
+
 describe('TSRX TextMate grammar: JSX expression boundaries', () => {
 	it('highlights the issue #100 JSX structure and embedded expressions independently', () => {
 		const tokens = tokenize(

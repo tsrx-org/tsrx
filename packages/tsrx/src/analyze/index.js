@@ -20,6 +20,8 @@ import {
 	validate_strict_form_button,
 	validate_strict_logical_jsx,
 } from './validation.js';
+import { TSRX_ERRORS } from '../diagnostics.js';
+import { error } from '../errors.js';
 import { create_scopes, ScopeRoot } from '../scope.js';
 import { analyze_styles } from './style-analyze.js';
 
@@ -200,7 +202,33 @@ function visit_class(_node, { next, state }) {
 	});
 }
 
+/**
+ * No target compiles a `component` or a render type yet, so neither has an
+ * output to carry on with: throw, when collecting too. A mistake the parser
+ * recorded comes first.
+ *
+ * @param {AST.ComponentDeclaration | AST.TSTypeOperator} node
+ * @param {{ state: TSRXAnalysisState }} context
+ */
+function visit_unsupported_component(node, { state }) {
+	const recorded = state.errors.find((recorded) => recorded.severity !== 'warning');
+	if (recorded) throw recorded;
+	error(TSRX_ERRORS.COMPONENT_UNSUPPORTED, state.filename, /** @type {AST.Node} */ (node));
+}
+
+/**
+ * @param {AST.TSTypeOperator} node
+ * @param {{ next: () => unknown, state: TSRXAnalysisState }} context
+ */
+function visit_type_operator(node, context) {
+	if (node.operator.startsWith('renders')) visit_unsupported_component(node, context);
+	context.next();
+}
+
 const visitors = {
+	ComponentDeclaration: visit_unsupported_component,
+	TSTypeOperator: visit_type_operator,
+
 	FunctionDeclaration: visit_function,
 	FunctionExpression: visit_function,
 	ArrowFunctionExpression: visit_function,

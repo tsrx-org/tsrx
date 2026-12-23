@@ -8,6 +8,10 @@
         "named": true
       },
       {
+        "type": "component_declaration",
+        "named": true
+      },
+      {
         "type": "fragment_declaration",
         "named": true
       },
@@ -1116,6 +1120,66 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "component_declaration",
+    "named": true,
+    "fields": {
+      "body": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "jsx_statement_container",
+            "named": true
+          },
+          {
+            "type": "statement_block",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "parameters": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "formal_parameters",
+            "named": true
+          }
+        ]
+      },
+      "renders": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "renders_type",
+            "named": true
+          }
+        ]
+      },
+      "type_parameters": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "type_parameters",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -4506,9 +4570,57 @@
     }
   },
   {
+    "type": "renders_type",
+    "named": true,
+    "fields": {
+      "operator": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "renders",
+            "named": false
+          },
+          {
+            "type": "renders*",
+            "named": false
+          },
+          {
+            "type": "renders?",
+            "named": false
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "type",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "required_parameter",
     "named": true,
     "fields": {
+      "name": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      },
       "pattern": {
         "multiple": false,
         "required": true,
@@ -4552,7 +4664,15 @@
       "required": true,
       "types": [
         {
+          "type": "array_pattern",
+          "named": true
+        },
+        {
           "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "object_pattern",
           "named": true
         },
         {
@@ -5086,6 +5206,10 @@
         },
         {
           "type": "readonly_type",
+          "named": true
+        },
+        {
+          "type": "renders_type",
           "named": true
         },
         {
@@ -5748,6 +5872,10 @@
     "extra": true
   },
   {
+    "type": "component",
+    "named": false
+  },
+  {
     "type": "const",
     "named": false
   },
@@ -5930,6 +6058,18 @@
   {
     "type": "regex_pattern",
     "named": true
+  },
+  {
+    "type": "renders",
+    "named": false
+  },
+  {
+    "type": "renders*",
+    "named": false
+  },
+  {
+    "type": "renders?",
+    "named": false
   },
   {
     "type": "return",
