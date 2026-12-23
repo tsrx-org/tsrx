@@ -13,6 +13,7 @@ import {
 	runSharedHookBodyTests,
 	runSharedTsxExpressionTsrxTests,
 } from '@tsrx/core/test-harness/compile';
+import { runSharedComponentDeclarationTests } from '@tsrx/core/test-harness/component-declarations';
 import { runSharedSourceMappingTests } from '@tsrx/core/test-harness/source-mappings';
 import { compile, compile_to_volar_mappings } from '../src/index.js';
 
@@ -28,6 +29,70 @@ function flat(code) {
 		.replace(/([({[<>]) /g, '$1')
 		.replace(/ ([)}\]])/g, '$1');
 }
+
+runSharedComponentDeclarationTests({
+	compile,
+	compile_to_volar_mappings,
+	name: 'vue',
+	renamesComponents: false,
+	written: {
+		// Vue declares the prop by its camel-case name.
+		'a quoted name':
+			"function A({ ariaLabel: label }: { 'aria-label': string }) { return <b title={label} />; }",
+	},
+});
+
+describe('@tsrx/vue component declarations', () => {
+	it.each([
+		[
+			'a default inside a pattern',
+			'component A(point as { x = 1 }: Point) { return x; }',
+			'{ point: __point }',
+			'const __bindings = __computed(() => { const { x = 1 } = __point; return { x }; }); return __bindings.value.x;',
+		],
+		[
+			'the rest of a pattern',
+			'component A(range as [first, ...others]: number[]) { return [first, others]; }',
+			'{ range: __range }',
+			'const __bindings = __computed(() => { const [first, ...others] = __range; return { first, others }; }); return [__bindings.value.first, __bindings.value.others];',
+		],
+		[
+			'a default that reads another prop',
+			'component A(title: string, label: string = title) { return label; }',
+			'{ title, label: __label }',
+			'const label = __computed(() => __label === undefined ? title : __label); return label.value;',
+		],
+	])('derives %s, which vue-jsx-vapor does not keep live', (_, source, params, body) => {
+		const code = flat(compile(source, 'App.tsrx').code);
+		expect(code).toContain("import {computed as __computed} from 'vue'");
+		expect(code).toContain(flat(params));
+		expect(code).toContain(flat(body));
+	});
+
+	it('reports an assignment to a prop in the default of `children`', () => {
+		const source =
+			"component A(title: string, children: Node = (title = 'x')) @{ <b>{children}</b> }";
+		expect(() => compile(source, 'App.tsrx')).toThrow(
+			expect.objectContaining({ code: 'TSRX4005', pos: source.indexOf('title =') }),
+		);
+	});
+
+	it('makes a component that returns no template a Vapor component', () => {
+		expect(
+			flat(compile('component A(children?: Node) { return children; }', 'App.tsrx').code),
+		).toContain('const A = defineVaporComponent(function A(');
+	});
+
+	it.each([
+		["'xlink:href' as href: string", "'xlink:href'"],
+		['...{ [key]: value }: Props', 'key'],
+	])('reports a prop that no pattern reads: `%s`', (param, at) => {
+		const source = `component A(${param}) @{ <b /> }`;
+		const error = { code: 'TSRX2031', pos: source.indexOf(at) };
+		expect(() => compile(source, 'App.tsrx')).toThrow(expect.objectContaining(error));
+		expect(compile_to_volar_mappings(source, 'App.tsrx').errors).toMatchObject([error]);
+	});
+});
 
 runSharedSourceMappingTests({
 	compile,

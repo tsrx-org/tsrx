@@ -603,6 +603,12 @@ export function convert_source_map_to_mappings(
 	const token_counts = new Map();
 
 	/**
+	 * How often the literal that starts at a source offset has been mapped.
+	 * @type {Map<number, number>}
+	 */
+	const literal_counts = new Map();
+
+	/**
 	 * @param {MappingToken} token
 	 * @returns {string}
 	 */
@@ -677,14 +683,21 @@ export function convert_source_map_to_mappings(
 	 * of treating the first source-map entry as an unambiguous boundary.
 	 * @param {AST.Position} position
 	 * @param {string} text
+	 * @param {number} [skip] how many positions that print the text to pass over,
+	 *   as long as another follows
 	 * @returns {number | undefined}
 	 */
-	function generated_offset_for_text(position, text) {
+	function generated_offset_for_text(position, text, skip = 0) {
 		const positions = src_to_gen_map.get(`${position.line}:${position.column}`);
+		/** @type {number | undefined} */
+		let found;
 		for (const generated of positions ?? []) {
 			const offset = loc_to_offset(generated.line, generated.column, gen_line_offsets);
-			if (generated_code.startsWith(text, offset)) return offset;
+			if (!generated_code.startsWith(text, offset)) continue;
+			found = offset;
+			if (skip-- === 0) break;
 		}
+		return found;
 	}
 
 	/**
@@ -1604,14 +1617,18 @@ export function convert_source_map_to_mappings(
 	/**
 	 * A literal that starts a sequence expression shares its source start with
 	 * the generated `(` before it, as `0` does in `(0, plain)`, so map from where
-	 * the literal's own text is printed when the printer kept it as written.
+	 * the literal's own text is printed when the printer kept it as written. One
+	 * printed more than once, as the name of a `component`'s prop is in its
+	 * pattern and in its type, takes the positions in order.
 	 * @param {AST.Literal} node
 	 */
 	function handle_literal(node) {
 		if (has_location(node)) {
 			const mapping = get_mapping_from_node(node, src_to_gen_map, gen_line_offsets);
 			const raw = source.slice(node.start, node.end);
-			const start = generated_offset_for_text(node.loc.start, raw);
+			const printed = literal_counts.get(node.start) ?? 0;
+			literal_counts.set(node.start, printed + 1);
+			const start = generated_offset_for_text(node.loc.start, raw, printed);
 			if (start !== undefined && start !== mapping.generatedOffsets[0]) {
 				mapping.generatedOffsets = [start];
 				mapping.generatedLengths = [raw.length];

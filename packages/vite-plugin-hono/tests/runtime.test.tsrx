@@ -82,6 +82,7 @@ import {
 	ForOfSourceEmptyApp,
 	for_of_source_cases,
 } from '@tsrx/core/test-harness/runtime/for-of-sources-components.tsrx';
+import { runComponentPropsRuntimeTests } from '@tsrx/core/test-harness/runtime/component-props';
 import { for_of_head_scope_cases } from '@tsrx/core/test-harness/runtime/for-of-head-scope-components.tsrx';
 
 let container: HTMLDivElement;
@@ -1270,4 +1271,16 @@ describe('@tsrx/vite-plugin-hono DOM runtime', () => {
 			expect(class_list(probe)).toEqual([...class_list(`native-${probe}`), SCOPE_HASH]);
 		}
 	});
+});
+
+runComponentPropsRuntimeTests({
+	container: () => container,
+	async mount(Component, props) {
+		const show = async (current: Record<string, unknown>) => {
+			render(<Component {...current} />, container);
+			await Promise.resolve();
+		};
+		await show(props);
+		return show;
+	},
 });

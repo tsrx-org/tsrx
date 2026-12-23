@@ -545,6 +545,33 @@ export function ts_intersection_type(types, loc_info) {
 }
 
 /**
+ * @param {AST.TypeNode} type
+ * @returns {AST.TSParenthesizedType}
+ */
+export function ts_parenthesized_type(type) {
+	return /** @type {AST.TSParenthesizedType} */ ({
+		type: 'TSParenthesizedType',
+		typeAnnotation: /** @type {AST.Node} */ (type),
+		metadata: { path: [] },
+	});
+}
+
+/**
+ * @param {AST.Node[]} types
+ * @param {AST.NodeWithLocation} [loc_info]
+ * @returns {AST.TSUnionType}
+ */
+export function ts_union_type(types, loc_info) {
+	const node = /** @type {AST.TSUnionType} */ ({
+		type: 'TSUnionType',
+		types,
+		metadata: { path: [] },
+	});
+
+	return set_location(node, loc_info);
+}
+
+/**
  * @param {'string' | 'number' | 'boolean' | 'any' | 'void' | 'null' | 'undefined' | 'never' | 'unknown' | 'bigint' | 'symbol' | 'object'} keyword
  * @param {AST.NodeWithLocation} [loc_info]
  * @returns {AST.TypeNode}

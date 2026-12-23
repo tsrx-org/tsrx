@@ -165,6 +165,7 @@ export {
 	validate_platform as validatePlatform,
 	with_platform_types as withPlatformTypes,
 } from './transform/platform.js';
+export { lower_components as lowerComponents } from './transform/component.js';
 export { with_deferred_imports as withDeferredImports } from './transform/imports.js';
 export { is_reference as isReference } from './utils/is-reference.js';
 export {

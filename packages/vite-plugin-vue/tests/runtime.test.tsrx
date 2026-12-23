@@ -30,6 +30,7 @@ import { mergeRefs } from '@tsrx/vue/ref';
 import { for_items } from '@tsrx/vue/runtime/iterable';
 import { runSwitchFallthroughRuntimeTests } from '@tsrx/core/test-harness/runtime/switch-fallthrough';
 import { runTsxExpressionTsrxRuntimeTests } from '@tsrx/core/test-harness/runtime/tsx-expression-tsrx';
+import { runComponentPropsRuntimeTests } from '@tsrx/core/test-harness/runtime/component-props';
 import { runForOfHeadScopeRuntimeTests } from '@tsrx/core/test-harness/runtime/for-of-head-scope';
 import { runJsxTextWhitespaceRuntimeTests } from '@tsrx/core/test-harness/runtime/jsx-text-whitespace';
 import { runScriptBodyRuntimeTests } from '@tsrx/core/test-harness/runtime/script-body';
@@ -8078,6 +8079,19 @@ describe("tsrx-vue a @try body's inline code", () => {
 runForOfSourcesRuntimeTests();
 runSwitchFallthroughRuntimeTests();
 runTsxExpressionTsrxRuntimeTests();
+runComponentPropsRuntimeTests({
+	async mount(Component, props) {
+		const current = shallowRef(props);
+		function Host() @{
+			<Component {...current.value} />
+		}
+		await render(Host);
+		return async (next) => {
+			current.value = next;
+			await flush();
+		};
+	},
+});
 runForOfHeadScopeRuntimeTests();
 // Vapor leaves an empty comment where a constant `@if` with a following sibling
 // was inserted.

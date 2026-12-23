@@ -203,9 +203,9 @@ function visit_class(_node, { next, state }) {
 }
 
 /**
- * No target compiles a `component` or a render type yet, so neither has an
- * output to carry on with: throw, when collecting too. A mistake the parser
- * recorded comes first.
+ * What `lowerComponents` leaves has no output to carry on with: a render type,
+ * which no target compiles yet, and a `component` of a target that doesn't call
+ * it. Throw, when collecting too. A mistake the parser recorded comes first.
  *
  * @param {AST.ComponentDeclaration | AST.TSTypeOperator} node
  * @param {{ state: TSRXAnalysisState }} context
@@ -213,7 +213,9 @@ function visit_class(_node, { next, state }) {
 function visit_unsupported_component(node, { state }) {
 	const recorded = state.errors.find((recorded) => recorded.severity !== 'warning');
 	if (recorded) throw recorded;
-	error(TSRX_ERRORS.COMPONENT_UNSUPPORTED, state.filename, /** @type {AST.Node} */ (node));
+	const syntax =
+		node.type === 'ComponentDeclaration' ? "'component' declarations" : "'renders' types";
+	error(TSRX_ERRORS.COMPONENT_UNSUPPORTED(syntax), state.filename, /** @type {AST.Node} */ (node));
 }
 
 /**

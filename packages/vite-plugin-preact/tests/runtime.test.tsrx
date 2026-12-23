@@ -5,6 +5,7 @@ import { useContext, useState } from 'preact/hooks';
 import { mergeRefs } from '@tsrx/preact/ref';
 import { runSwitchFallthroughRuntimeTests } from '@tsrx/core/test-harness/runtime/switch-fallthrough';
 import { runForOfSourcesRuntimeTests } from '@tsrx/core/test-harness/runtime/for-of-sources';
+import { runComponentPropsRuntimeTests } from '@tsrx/core/test-harness/runtime/component-props';
 import { runForOfHeadScopeRuntimeTests } from '@tsrx/core/test-harness/runtime/for-of-head-scope';
 import { runTsxExpressionTsrxRuntimeTests } from '@tsrx/core/test-harness/runtime/tsx-expression-tsrx';
 import { runJsxTextWhitespaceRuntimeTests } from '@tsrx/core/test-harness/runtime/jsx-text-whitespace';
@@ -1182,6 +1183,18 @@ describe('@tsrx/vite-plugin-preact runtime', () => {
 
 runSwitchFallthroughRuntimeTests();
 runForOfSourcesRuntimeTests();
+runComponentPropsRuntimeTests({
+	async mount(Component, props) {
+		let set_props: (props: Record<string, unknown>) => void;
+		function Host() {
+			const [current, set_current] = useState(props);
+			set_props = set_current;
+			return <Component {...current} />;
+		}
+		await render(Host);
+		return (next) => act(async () => set_props(next));
+	},
+});
 runForOfHeadScopeRuntimeTests();
 runTsxExpressionTsrxRuntimeTests();
 runJsxTextWhitespaceRuntimeTests({ nbsp: 'trimmed' });

@@ -115,6 +115,23 @@ const COMPONENT_EXAMPLE = [
 	'}',
 ].join('\n');
 
+const COMPONENT_OUTPUT_EXAMPLE = [
+	"component Field(label: string, size: number = 20, 'aria-label' as name?: string) {",
+	'  return <input title={label} aria-label={name} {size} />;',
+	'}',
+	'',
+	'// React, Preact and Hono',
+	"function Field({ label, size = 20, 'aria-label': name }) {",
+	'  return <input title={label} aria-label={name} size={size} />;',
+	'}',
+	'',
+	'// Solid',
+	'function Field(props) {',
+	'  const size = () => props.size === undefined ? 20 : props.size;',
+	"  return <input title={props.label} aria-label={props['aria-label']} size={size()} />;",
+	'}',
+].join('\n');
+
 const RENDER_TYPE_GRAMMAR = [
 	'TypeOperator :                  (TypeScript)',
 	'  RenderType',
@@ -826,12 +843,12 @@ const TSRX_ERROR_CODES = [
 	"          import a from 'a' with { type: 'json', type: 'json' };",
 	"TSRX4004  A component's name starts with a capital letter, and 'header' doesn't. (also a modifier before `component`, or a return type)",
 	'          component header() @{ <h1 /> }',
-	'TSRX4005  A component parameter needs a type. (also a pattern or a name that needs `as`, or a second prop of the same name)',
+	'TSRX4005  A component parameter needs a type. (also a pattern or a name that needs `as`, a second prop of the same name, an array for the other props, or on Solid and Vue an assignment to a prop)',
 	'          component Header(title) @{ <h1>{title}</h1> }',
 	"TSRX4006  'renders' takes a component's name, a type parameter, 'svg', or a union of these in parentheses.",
 	"          component Header() renders 'div' @{ <div /> }",
-	"TSRX4007  This target doesn't compile 'component' declarations and 'renders' types yet.",
-	'          component Header() @{ <h1 /> }',
+	"TSRX4007  This target doesn't compile 'renders' types yet. (or `component` declarations)",
+	'          component Header() renders Title @{ <Title /> }',
 ].join('\n');
 
 const TYPESCRIPT_ERROR_CODES = [
@@ -1312,10 +1329,19 @@ export function SpecificationPage() @{
 									are identifiers.
 								</li>
 							</ul>
+							<p class="section-body">
+								A component declaration compiles to the function component a developer would write
+								by hand, which takes the props as its one parameter. Where a host runs a component
+								once, as Solid and Vue do, what the body reads stays live: each use of a prop, its
+								default, its pattern, or the rest parameter gives the current value.
+							</p>
+							<pre class="code-block">
+								<code>{COMPONENT_OUTPUT_EXAMPLE}</code>
+							</pre>
 							<p class="section-body muted">
-								This draft defines the syntax and its early errors (5.3). It does not yet define
-								what a component declaration compiles to, the rules for declaring and using one, or
-								how a render type is checked.{' '}
+								This draft defines the syntax, its early errors (5.3), and what a component
+								declaration compiles to. It does not yet define the rules for declaring and using
+								one, or how a render type is checked.{' '}
 								<a
 									class="inline-link"
 									href="https://github.com/tsrx-org/tsrx/issues/1648"
@@ -2120,10 +2146,11 @@ export function SpecificationPage() @{
 								<li>
 									Every parameter needs a type, and must name its prop: a pattern, a string, or a
 									reserved word needs an <code class="inline-code">as</code>. Two parameters can't
-									take the same prop. Breaking any of these rules is{' '}
-									<code class="inline-code">TSRX4005</code>, except that two parameters written
-									alike, as in <code class="inline-code">(a: T, a: T)</code>, are TypeScript's{' '}
-									<code class="inline-code">TS2300</code>, as in a function.
+									take the same prop, and the pattern of a rest parameter can't be an array. Where a
+									host runs a component once, the body can't assign to a prop. Breaking any of these
+									rules is <code class="inline-code">TSRX4005</code>, except that two parameters
+									written alike, as in <code class="inline-code">(a: T, a: T)</code>, are
+									TypeScript's <code class="inline-code">TS2300</code>, as in a function.
 								</li>
 								<li>
 									An operand of <code class="inline-code">renders</code> other than those in 4.2.2
@@ -2131,9 +2158,10 @@ export function SpecificationPage() @{
 									parentheses after a component's parameters.
 								</li>
 								<li>
-									An implementation that parses component declarations and render types but doesn't
+									An implementation that parses component declarations or render types but doesn't
 									compile them reports <code class="inline-code">TSRX4007</code>. The reference
-									implementation's targets do this for now.
+									implementation's targets compile component declarations, and report every render
+									type for now, so that no promise it makes goes unchecked.
 								</li>
 							</ul>
 						</section>
