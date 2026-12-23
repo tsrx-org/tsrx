@@ -112,19 +112,15 @@ export function BlogBringingBackComponentPage() @{
 							</p>
 						</header>
 						<p>
-							We removed the <code>component</code> keyword{' '}
-							<a href="/blog/simplifying-tsrx-after-feedback">back in May</a>. The new one is quite
-							different though. Its props are just parameters and it can say what it renders, so
-							it's now how we recommend writing components in TSRX.
+							The team has adapted to changes in the language scene when it comes to models and how
+							agents write code. Whilst we did{' '}
+							<a href="/blog/simplifying-tsrx-after-feedback">remove the component syntax</a> in the
+							past, something important emerged over time as models got better – the importance of
+							static analysis and the willingness of models to embrace new syntax without burning
+							tokens meant we had to revisit this syntax.
 						</p>
 						<p>
-							So why now? Models are far better with syntax than they were back then, so we don't
-							need to hold back on it like we used to. And now that agents are writing so much of
-							the code, hard constraints are more important than ever. The more the compiler can
-							catch for them, the better.
-						</p>
-						<p>
-							It's also not a new idea. Flow has had{' '}
+							It's not a new idea. Flow has had{' '}
 							<a
 								href="https://flow.org/en/docs/react/component-syntax/"
 								target="_blank"
