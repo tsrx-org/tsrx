@@ -56,6 +56,104 @@ const FUNCTION_ENTRY_GRAMMAR = [
 	'  return Expression ;',
 ].join('\n');
 
+const COMPONENT_GRAMMAR = [
+	'Declaration :',
+	'  ComponentDeclaration',
+	'',
+	'ExportDeclaration :',
+	'  export ComponentDeclaration',
+	'  export default ComponentDeclaration',
+	'',
+	'ComponentDeclaration :',
+	'  component [no LineTerminator here] BindingIdentifier ComponentSignature ComponentBody',
+	'',
+	'ComponentSignature :',
+	'  TypeParametersopt ( ComponentParametersopt ) RenderTypeopt',
+	'',
+	'ComponentParameters :',
+	'  ComponentRestParameter',
+	'  ComponentParameterList ,opt',
+	'  ComponentParameterList , ComponentRestParameter',
+	'',
+	'ComponentParameterList :',
+	'  ComponentParameter',
+	'  ComponentParameterList , ComponentParameter',
+	'',
+	'ComponentParameter :',
+	'  BindingIdentifier ?opt TypeAnnotation Initializeropt',
+	'  PropName as BindingIdentifier ?opt TypeAnnotation Initializeropt',
+	'  PropName as BindingPattern TypeAnnotation Initializeropt',
+	'',
+	'PropName :',
+	'  IdentifierName',
+	'  StringLiteral',
+	'',
+	'ComponentRestParameter :',
+	'  ... BindingIdentifier TypeAnnotation',
+	'  ... BindingPattern TypeAnnotation',
+	'',
+	'ComponentBody :',
+	'  { FunctionBody }',
+	'  JSXCodeBlock',
+].join('\n');
+
+const COMPONENT_EXAMPLE = [
+	'export component Header(title: string) @{',
+	'  <h1>{title}</h1>',
+	'}',
+	'',
+	'component Field(',
+	'  label: string,',
+	'  hint?: string,',
+	'  size: number = 20,',
+	"  'aria-label' as ariaLabel?: string,",
+	'  range as { min, max }: Range,',
+	'  ...rest: InputProps',
+	') {',
+	'  if (min > max) return null;',
+	'  return <input title={hint ?? label} aria-label={ariaLabel} {size} {...rest} />;',
+	'}',
+].join('\n');
+
+const RENDER_TYPE_GRAMMAR = [
+	'TypeOperator :                  (TypeScript)',
+	'  RenderType',
+	'',
+	'RenderType :',
+	'  RendersOperator RendersOperand',
+	'',
+	'RendersOperator : one of',
+	'  renders  renders?  renders*',
+	'',
+	'RendersOperand :',
+	'  TypeName',
+	"  'svg'",
+	'  ( |opt RendersOperandList )',
+	'',
+	'RendersOperandList :',
+	'  RendersOperand',
+	'  RendersOperandList | RendersOperand',
+].join('\n');
+
+const RENDER_TYPE_EXAMPLE = [
+	'component AccountHeader(name: string) renders Header @{',
+	'  <Header title={name} />',
+	'}',
+	'',
+	'component Page(header: renders Header, children: renders* (Section | ui.Panel)) @{',
+	'  <main>',
+	'    {header}',
+	'    {children}',
+	'  </main>',
+	'}',
+	'',
+	"component CloseIcon() renders 'svg' @{",
+	'  <svg viewBox="0 0 16 16" />',
+	'}',
+	'',
+	'type Banner = renders? (Notice | Alert);',
+].join('\n');
+
 const EXPRESSION_VALUE_GRAMMAR = [
 	'PrimaryExpression :',
 	'  JSXElement',
@@ -356,6 +454,8 @@ const AST_NODE_MAPPING = [
 	'',
 	'FunctionDeclaration, FunctionExpression, ArrowFunctionExpression -> ESTree function nodes',
 	'function ... @{ ... } -> ESTree function node with body: JSXCodeBlock',
+	'component Identifier ( ComponentParametersopt ) -> ComponentDeclaration, with a ComponentParameter for each prop and a RestElement for the rest',
+	'RendersOperator RendersOperand -> TSTypeOperator with operator: renders, renders? or renders*',
 	'return JSXElement -> ReturnStatement(argument: JSXElement)',
 	'return JSXFragment -> ReturnStatement(argument: JSXFragment)',
 	'return JSXCodeBlock -> ReturnStatement(argument: JSXCodeBlock)',
@@ -458,6 +558,28 @@ const EXPRESSION_AST_SHAPE = [
 ].join('\n');
 
 const TSRX_EXTENSION_AST_SHAPE = [
+	'interface ComponentDeclaration {',
+	"  type: 'ComponentDeclaration';",
+	'  id: Identifier;',
+	'  typeParameters: TSTypeParameterDeclaration | null;',
+	'  params: Array<ComponentParameter | RestElement>;',
+	'  rendersType: TSTypeOperator | null;',
+	'  body: BlockStatement | JSXCodeBlock;',
+	'}',
+	'',
+	'interface ComponentParameter {',
+	"  type: 'ComponentParameter';",
+	'  name: Identifier | Literal;',
+	'  local: Pattern;',
+	'  shorthand: boolean;',
+	'}',
+	'',
+	'interface TSTypeOperator {',
+	"  type: 'TSTypeOperator';",
+	"  operator: 'keyof' | 'unique' | 'readonly' | 'renders' | 'renders?' | 'renders*';",
+	'  typeAnnotation: TypeNode;',
+	'}',
+	'',
 	'interface JSXCodeBlock {',
 	"  type: 'JSXCodeBlock';",
 	'  body: StatementListItem[];',
@@ -919,7 +1041,7 @@ const NAV_ITEMS = [
 	{ id: 'notation', label: 'Notational Conventions' },
 	{ id: 'lexical', label: 'Lexical Conventions' },
 	{ id: 'productions', label: 'Modified Productions' },
-	{ id: 'components', label: 'Function Bodies' },
+	{ id: 'components', label: 'Functions and Components' },
 	{ id: 'templates', label: 'Template Elements' },
 	{ id: 'expression-values', label: 'Expression Values' },
 	{ id: 'style', label: 'Style Elements' },
@@ -1008,8 +1130,9 @@ export function SpecificationPage() @{
 								<p class="status-chip">First-edition scope</p>
 								<p class="section-body compact">
 									The current draft fixes the syntax and early-error surface for JSX-shaped TSRX
-									values, JSX statement containers, template control flow, sibling-scoped style
-									blocks with themes and apply, and proposal-aligned submodule declarations.
+									values, component declarations with render types, JSX statement containers,
+									template control flow, sibling-scoped style blocks with themes and apply, and
+									proposal-aligned submodule declarations.
 								</p>
 							</div>
 						</section>
@@ -1019,8 +1142,9 @@ export function SpecificationPage() @{
 							<p class="section-body">
 								TSRX is a TypeScript-compatible syntax extension to ECMAScript for authoring
 								component-oriented user interface programs. It extends the TypeScript source
-								language with JSX-shaped template values, JSX statement containers, template
-								control-flow directives, sibling-scoped style elements, and style identifiers.
+								language with JSX-shaped template values, component declarations, JSX statement
+								containers, template control-flow directives, sibling-scoped style elements, and
+								style identifiers.
 							</p>
 							<p class="section-body">
 								This specification defines the syntax of TSRX and the static constraints that a
@@ -1042,8 +1166,8 @@ export function SpecificationPage() @{
 								TSRX exists to define a predictable syntax for component-oriented source code while
 								preserving the familiar JSX AST shape. Elements, fragments, text, expression
 								containers, attributes, and spread attributes use the standard JSX node family; TSRX
-								adds only the nodes needed for statement containers, style blocks, and template
-								control flow.
+								adds only the nodes needed for component declarations, statement containers, style
+								blocks, and template control flow.
 							</p>
 							<ul class="spec-list">
 								<li>
@@ -1089,9 +1213,11 @@ export function SpecificationPage() @{
 						<section class="doc-section" id="lexical">
 							<h2 class="section-heading">3 Modified Lexical Conventions</h2>
 							<p class="section-body">
-								TSRX introduces module declarations that can be imported by identifier source. It
-								adds no other lexical forms; every other TSRX construct is built from tokens that
-								the TypeScript-compatible baseline grammar already defines.
+								TSRX introduces module declarations that can be imported by identifier source, and
+								two contextual words: <code class="inline-code">component</code>, which begins a
+								declaration (4.2.1), and <code class="inline-code">renders</code>, a type operator
+								(4.2.2). It adds no other lexical forms; every other TSRX construct is built from
+								tokens that the TypeScript-compatible baseline grammar already defines.
 							</p>
 						</section>
 
@@ -1108,12 +1234,12 @@ export function SpecificationPage() @{
 						</section>
 
 						<section class="doc-section" id="components">
-							<h2 class="section-heading">4.2 Function Bodies and Returns</h2>
+							<h2 class="section-heading">4.2 Functions and Components</h2>
 							<p class="section-body">
-								TSRX does not define a component declaration form. Components are ordinary
-								functions. A function can return a TSRX expression from a normal return statement,
-								or use the statement-container body shorthand when the whole body is TypeScript
-								setup followed by one rendered output.
+								A component is an ordinary function, or a component declaration (4.2.1). A function
+								can return a TSRX expression from a normal return statement, or use the
+								statement-container body shorthand when the whole body is TypeScript setup followed
+								by one rendered output.
 							</p>
 							<pre class="code-block plain">
 								<code>{FUNCTION_ENTRY_GRAMMAR}</code>
@@ -1132,6 +1258,131 @@ export function SpecificationPage() @{
 								<code class="inline-code">{'<T extends U>'}</code>). Anything else, including{' '}
 								<code class="inline-code">{'<T>(x) => x'}</code>, begins an element.
 							</p>
+							<h3 class="appendix-heading">4.2.1 Component declarations</h3>
+							<p class="section-body">
+								A component declaration gives a component a name and its props. Each parameter is
+								one prop. A render type after the parameters says what the component renders
+								(4.2.2).
+							</p>
+							<pre class="code-block plain">
+								<code>{COMPONENT_GRAMMAR}</code>
+							</pre>
+							<pre class="code-block">
+								<code>{COMPONENT_EXAMPLE}</code>
+							</pre>
+							<ul class="spec-list">
+								<li>
+									<code class="inline-code">component</code> is a contextual word. It begins a
+									declaration only where a name follows it on the same line, with nothing but
+									comments between them. A reserved word isn't such a name, and neither is{' '}
+									<code class="inline-code">as</code>, <code class="inline-code">extends</code>,{' '}
+									<code class="inline-code">in</code>, <code class="inline-code">instanceof</code>,{' '}
+									<code class="inline-code">is</code>, <code class="inline-code">of</code>, or{' '}
+									<code class="inline-code">satisfies</code>. Anywhere else{' '}
+									<code class="inline-code">component</code> is an identifier, so{' '}
+									<code class="inline-code">component(x)</code>,{' '}
+									<code class="inline-code">component as T</code>, and{' '}
+									<code class="inline-code">const component = 1</code> keep their meaning.
+								</li>
+								<li>
+									A component declaration can appear where a class declaration can: in a module, a
+									namespace, a block, or the setup of a JSXCodeBlock, and after{' '}
+									<code class="inline-code">export</code> or{' '}
+									<code class="inline-code">export default</code>. It always has a name, and there
+									is no expression form.
+								</li>
+								<li>
+									It declares a value, as a function declaration does. A type in the same scope can
+									have the same name.
+								</li>
+								<li>
+									A PropName is the name an element passes the prop by. What follows its{' '}
+									<code class="inline-code">as</code> is what the body reads, a name or a pattern.
+									Without <code class="inline-code">as</code>, one name is both.
+								</li>
+								<li>A rest parameter holds the props that no other parameter names.</li>
+								<li>
+									In every other way, the parameters and the body are those of a function that is
+									neither async nor a generator.
+								</li>
+								<li>
+									<code class="inline-code">component</code> and{' '}
+									<code class="inline-code">renders</code> are syntax only in TSRX source. In a
+									TypeScript or JavaScript file, such as <code class="inline-code">.tsx</code>, they
+									are identifiers.
+								</li>
+							</ul>
+							<p class="section-body muted">
+								This draft defines the syntax and its early errors (5.3). It does not yet define
+								what a component declaration compiles to, the rules for declaring and using one, or
+								how a render type is checked.{' '}
+								<a
+									class="inline-link"
+									href="https://github.com/tsrx-org/tsrx/issues/1648"
+									target="_blank"
+									rel="noopener noreferrer"
+								>
+									RFC #1648
+								</a>{' '}
+								proposes them.
+							</p>
+							<h3 class="appendix-heading">4.2.2 Render types</h3>
+							<p class="section-body">
+								<code class="inline-code">renders C</code> is the type of one element of the
+								component <code class="inline-code">C</code>, or of a component declared to render{' '}
+								<code class="inline-code">C</code>. <code class="inline-code">renders? C</code> also
+								allows nothing, and <code class="inline-code">renders* C</code> allows any number of
+								them, or none. After a component's parameters, a render type says what the component
+								renders. Elsewhere, such as in a prop's type, it says what a value holds.
+							</p>
+							<pre class="code-block plain">
+								<code>{RENDER_TYPE_GRAMMAR}</code>
+							</pre>
+							<pre class="code-block">
+								<code>{RENDER_TYPE_EXAMPLE}</code>
+							</pre>
+							<ul class="spec-list">
+								<li>
+									<code class="inline-code">renders</code> is a contextual word. Where a type can
+									start, it is an operator if <code class="inline-code">(</code>, a string, or a
+									name follows it on the same line, except the seven words that 4.2.1 lists.
+									Anywhere else it is a name, as in <code class="inline-code">renders | null</code>,{' '}
+									<code class="inline-code">renders[]</code>, and{' '}
+									<code class="inline-code">{'(renders?: T) => U'}</code>. After a component's
+									parameters, what it takes can also start on a later line.
+								</li>
+								<li>
+									The <code class="inline-code">?</code> or <code class="inline-code">*</code>{' '}
+									directly follows the word. A type named <code class="inline-code">renders</code>{' '}
+									needs a space before a sign that isn't part of a render type:{' '}
+									<code class="inline-code">x as renders ? a : b</code>,{' '}
+									<code class="inline-code">x as renders * b</code>.
+								</li>
+								<li>
+									It binds as <code class="inline-code">keyof</code> does.{' '}
+									<code class="inline-code">renders A | B</code> is{' '}
+									<code class="inline-code">(renders A) | B</code>, and an array of them is{' '}
+									<code class="inline-code">(renders A)[]</code>.
+								</li>
+								<li>
+									It takes the name of a component or a type parameter, without type arguments, or{' '}
+									<code class="inline-code">'svg'</code> for an{' '}
+									<code class="inline-code">{'<svg>'}</code> element, or a union of these in
+									parentheses.
+								</li>
+								<li>
+									After the <code class="inline-code">extends</code> of a conditional type, a{' '}
+									<code class="inline-code">?</code> belongs to the condition:{' '}
+									<code class="inline-code">X extends renders? A : B</code> tests for a type named{' '}
+									<code class="inline-code">renders</code>. A render type there needs parentheses,
+									as in <code class="inline-code">X extends (renders? A) ? B : C</code>.
+								</li>
+								<li>
+									<code class="inline-code">{'a < renders (b) > (c)'}</code> calls{' '}
+									<code class="inline-code">a</code> with a type argument, as{' '}
+									<code class="inline-code">{'a < keyof (b) > (c)'}</code> does.
+								</li>
+							</ul>
 						</section>
 
 						<section class="doc-section" id="templates">
@@ -1857,6 +2108,34 @@ export function SpecificationPage() @{
 									<code class="inline-code">TSRX1004</code>: a browser would end the script there.
 								</li>
 							</ul>
+							<h3 class="appendix-heading">5.3 Component declarations and render types</h3>
+							<ul class="spec-list">
+								<li>
+									A component's name must start with an uppercase letter.{' '}
+									<code class="inline-code">async</code> or <code class="inline-code">declare</code>{' '}
+									can't come before <code class="inline-code">component</code>, and a return type
+									can't follow the parameters. Breaking any of these rules is{' '}
+									<code class="inline-code">TSRX4004</code>.
+								</li>
+								<li>
+									Every parameter needs a type, and must name its prop: a pattern, a string, or a
+									reserved word needs an <code class="inline-code">as</code>. Two parameters can't
+									take the same prop. Breaking any of these rules is{' '}
+									<code class="inline-code">TSRX4005</code>, except that two parameters written
+									alike, as in <code class="inline-code">(a: T, a: T)</code>, are TypeScript's{' '}
+									<code class="inline-code">TS2300</code>, as in a function.
+								</li>
+								<li>
+									An operand of <code class="inline-code">renders</code> other than those in 4.2.2
+									is <code class="inline-code">TSRX4006</code>, and so is a union without
+									parentheses after a component's parameters.
+								</li>
+								<li>
+									An implementation that parses component declarations and render types but doesn't
+									compile them reports <code class="inline-code">TSRX4007</code>. The reference
+									implementation's targets do this for now.
+								</li>
+							</ul>
 						</section>
 
 						<section class="doc-section" id="host-defined">
@@ -1868,7 +2147,10 @@ export function SpecificationPage() @{
 								runtime facilities.
 							</p>
 							<ul class="spec-list">
-								<li>How functions returning TSRX lower into executable host code.</li>
+								<li>
+									How functions returning TSRX, and component declarations, lower into executable
+									host code.
+								</li>
 								<li>
 									The text of generated scope hashes, the name of the stamped class attribute, and
 									how hashed selectors are rewritten.
@@ -1905,10 +2187,11 @@ export function SpecificationPage() @{
 								The TSRX AST contract exposes ESTree-compatible function nodes and standard
 								JSX-shaped nodes such as JSXElement, JSXFragment, JSXExpressionContainer, JSXText,
 								JSXAttribute, and JSXSpreadAttribute. TSRX-specific additions are limited to
-								JSXCodeBlock, JSXStyleElement, JSXIfExpression, JSXForExpression,
-								JSXSwitchExpression, JSXTryExpression, TSModuleDeclaration, and TSModuleBlock. The
-								grammar in sections 4.1 through 4.7 is normative; the node shapes in this appendix
-								are informative and describe the parser contract exposed to tooling.
+								ComponentDeclaration, ComponentParameter, JSXCodeBlock, JSXStyleElement,
+								JSXIfExpression, JSXForExpression, JSXSwitchExpression, JSXTryExpression,
+								TSModuleDeclaration, and TSModuleBlock. The grammar in sections 4.1 through 4.7 is
+								normative; the node shapes in this appendix are informative and describe the parser
+								contract exposed to tooling.
 							</p>
 							<h3 class="appendix-heading">A.1 Grammar-to-node correspondence</h3>
 							<p class="section-body">
@@ -1926,8 +2209,8 @@ export function SpecificationPage() @{
 								JSXElement, JSXFragment, JSXStyleElement, JSXCodeBlock, or JSX control-flow
 								expression appears as an expression value, most commonly as a ReturnStatement
 								argument. The statement-container function body shorthand stores a JSXCodeBlock
-								directly in the function node's body field without introducing a separate component
-								node kind.
+								directly in the function node's body field. A component declaration has a node of
+								its own (A.5).
 							</p>
 							<pre class="code-block plain">
 								<code>{FUNCTION_AST_SHAPE}</code>
@@ -2058,10 +2341,12 @@ export function SpecificationPage() @{
 							</ul>
 							<h3 class="appendix-heading">A.5 TSRX extension nodes</h3>
 							<p class="section-body">
-								The following nodes are the TSRX-specific additions. Statement containers are
-								represented by JSXCodeBlock nodes in expression, child, and function-body positions.
-								Style blocks are represented as JSXStyleElement nodes. Control-flow directives are
-								represented directly by JSXIfExpression, JSXForExpression, JSXSwitchExpression, and
+								The following nodes are the TSRX-specific additions. Component declarations are
+								represented by ComponentDeclaration nodes, and render types by TypeScript's
+								TSTypeOperator with three more operators. Statement containers are represented by
+								JSXCodeBlock nodes in expression, child, and function-body positions. Style blocks
+								are represented as JSXStyleElement nodes. Control-flow directives are represented
+								directly by JSXIfExpression, JSXForExpression, JSXSwitchExpression, and
 								JSXTryExpression nodes.
 							</p>
 							<pre class="code-block plain">
@@ -2074,6 +2359,14 @@ export function SpecificationPage() @{
 									<code class="inline-code">JSXSwitchExpression</code>, and{' '}
 									<code class="inline-code">JSXTryExpression</code> for template control flow.
 								</li>
+								<li>
+									A <code class="inline-code">ComponentParameter</code> has the prop's name in name,
+									and what the body reads in local, with its type,{' '}
+									<code class="inline-code">?</code>, and default, as in a function's parameter.
+									shorthand is true when there is no <code class="inline-code">as</code>. The names
+									are those of Flow's AST.
+								</li>
+								<li>A component's rendersType is the render type after its parameters, or null.</li>
 								<li>
 									<code class="inline-code">JSXCodeBlock</code> is a template child and expression
 									value, not a general ECMAScript statement node. Its render field is the one node
@@ -2257,6 +2550,16 @@ export function SpecificationPage() @{
 				margin-top: 0.5rem;
 				font-size: 1rem;
 				line-height: 1.7;
+			}
+
+			.inline-link {
+				color: #5e2cff;
+				text-decoration: underline;
+				text-underline-offset: 0.15em;
+			}
+
+			.inline-link:hover {
+				color: #4a1ad4;
 			}
 
 			.code-block {
