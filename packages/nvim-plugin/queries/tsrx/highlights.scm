@@ -27,9 +27,13 @@
     (nested_identifier (identifier) @namespace)
   ])
 
-; The first parts of a name with three or more: `A` and `B` in `A.B.C`
+; What comes before a dot is a namespace: `A` and `B` in `A.B.C`. In
+; `import x = A.B.C`, `C` can be anything.
 (nested_identifier
-  object: (nested_identifier (identifier) @namespace))
+  object: [
+    (identifier) @namespace
+    (nested_identifier (identifier) @namespace)
+  ])
 
 (ambient_declaration "global" @namespace)
 

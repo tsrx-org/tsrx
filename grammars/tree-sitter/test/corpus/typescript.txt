@@ -3166,6 +3166,8 @@ type A = T extends [infer U extends string ? 1 : 2] ? 3 : 4;
 type B = T extends infer U extends string ? U : never;
 type C = T extends [infer U extends A | B] ? U : never;
 type D = T extends infer U extends renders? A : B;
+type E = T extends A | infer U extends B ? C : D;
+type F = T extends keyof infer U extends A ? B : C;
 
 ---
 
@@ -3252,6 +3254,46 @@ type D = T extends infer U extends renders? A : B;
               (type_identifier))
             (type
               (identifier))))
+        consequence: (type
+          (identifier))
+        alternative: (type
+          (identifier)))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (union_type
+            (type
+              (identifier))
+            (type
+              (infer_type
+                (type_identifier
+                  (type_identifier))
+                (type
+                  (identifier))))))
+        consequence: (type
+          (identifier))
+        alternative: (type
+          (identifier)))))
+  (type_alias_declaration
+    name: (type_identifier
+      (type_identifier))
+    value: (type
+      (conditional_type
+        left: (type
+          (identifier))
+        right: (type
+          (index_type_query
+            (type
+              (infer_type
+                (type_identifier
+                  (type_identifier))
+                (type
+                  (identifier))))))
         consequence: (type
           (identifier))
         alternative: (type
