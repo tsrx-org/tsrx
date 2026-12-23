@@ -24,7 +24,13 @@
 (function_declaration
   name: (identifier) @local.definition.function)
 
+(function_signature
+  name: (identifier) @local.definition.function)
+
 (class_declaration
+  name: (identifier) @local.definition.type)
+
+(enum_declaration
   name: (identifier) @local.definition.type)
 
 (method_definition

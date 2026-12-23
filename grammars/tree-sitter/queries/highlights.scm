@@ -1,9 +1,41 @@
+; Neovim and Zed use the last pattern that matches a node, so general patterns
+; come first and specific ones after them. A node inside another of the same width
+; always comes after it, so names are captured where the `identifier` is.
+
+; Variables and properties
+(identifier) @variable
+
+(member_expression
+  property: (identifier) @property)
+
 ; Keywords
 (component_declaration "component" @keyword)
 (fragment_declaration "fragment" @keyword)
+
+; Modules and namespaces
 (module_declaration
   "module" @keyword
-  name: (identifier) @namespace)
+  name: [
+    (identifier) @namespace
+    (nested_identifier (identifier) @namespace)
+  ]?)
+
+(internal_module
+  "namespace" @keyword
+  name: [
+    (identifier) @namespace
+    (nested_identifier (identifier) @namespace)
+  ])
+
+; What comes before a dot is a namespace: `A` and `B` in `A.B.C`. In
+; `import x = A.B.C`, `C` can be anything.
+(nested_identifier
+  object: [
+    (identifier) @namespace
+    (nested_identifier (identifier) @namespace)
+  ])
+
+(ambient_declaration "global" @namespace)
 
 ; Reserved identifiers
 [
@@ -12,20 +44,38 @@
 ] @function.builtin
 
 ; Functions
+(component_declaration
+  name: (identifier) @function)
+
 (fragment_declaration
   name: (identifier) @function)
 
 (function_declaration
   name: (identifier) @function)
 
+(function_signature
+  name: (identifier) @function)
+
 (class_declaration
   name: (identifier) @type)
 
+(enum_declaration
+  name: (identifier) @type)
+
+(enum_body
+  name: (property_name (identifier) @constant))
+
+(enum_assignment
+  name: (property_name (identifier) @constant))
+
 (method_definition
-  name: (property_name) @function.method)
+  name: (property_name (identifier) @function.method))
+
+(abstract_method_signature
+  name: (property_name (identifier) @function.method))
 
 (field_definition
-  property: (property_name) @property)
+  property: (property_name (identifier) @property))
 
 (call_expression
   function: (identifier) @function.call)
@@ -33,13 +83,6 @@
 (call_expression
   function: (member_expression
     property: (identifier) @function.method.call))
-
-; Variables
-(identifier) @variable
-
-; After the general pattern above, so that this one has priority
-(component_declaration
-  name: (identifier) @function)
 
 ; Parameters
 (required_parameter
@@ -51,6 +94,11 @@
 ; The prop in a component's `class as cls: string`
 (required_parameter
   name: (identifier) @property)
+
+; A tuple member's label: `[first: string, rest?: number]`
+(tuple_type
+  (_
+    name: (identifier) @variable.parameter))
 
 ; JSX/Components
 (jsx_opening_element
@@ -77,7 +125,6 @@
   "/>" @tag.delimiter)
 
 ; Override identifier coloring for JSX element names
-; These must come after the general (identifier) @variable pattern to have higher priority
 
 ; Regular element names (plain identifiers)
 (jsx_opening_element
@@ -89,8 +136,24 @@
 (jsx_self_closing_element
   name: (jsx_non_namespaced_element_name (identifier) @tag))
 
+; Names in parts (`<my-element>`, `<Menu.Item>`)
+(jsx_element_name
+  [
+    (jsx_hyphenated_name (identifier) @tag)
+    (jsx_member_name (identifier) @tag)
+  ])
+
+(jsx_non_namespaced_element_name
+  [
+    (jsx_hyphenated_name (identifier) @tag)
+    (jsx_member_name (identifier) @tag)
+  ])
+
 (jsx_attribute
   name: [(identifier) (jsx_namespace_name) (jsx_hyphenated_name)] @attribute)
+
+(jsx_attribute
+  name: (jsx_hyphenated_name (identifier) @attribute))
 
 (jsx_expression
   "{" @punctuation.bracket
@@ -278,7 +341,18 @@
 (satisfies_expression "satisfies" @keyword)
 (required_parameter "as" @keyword)
 (renders_type operator: _ @keyword)
+(mapped_type_clause "as" @keyword)
 (non_null_expression "!" @operator)
+
+; Words that are keywords only here
+(enum_declaration "enum" @keyword)
+(infer_type "infer" @keyword)
+(type_predicate "is" @keyword)
+(asserts "asserts" @keyword)
+(type_parameter "out" @keyword)
+(import_attribute ["with" "assert"] @keyword.control.import)
+(import_statement "defer" @keyword.control.import)
+(import_require_clause "require" @function.builtin)
 
 ; Other keywords
 [
@@ -304,6 +378,9 @@
   "readonly"
   "declare"
   "override"
+  "public"
+  "private"
+  "protected"
 ] @keyword
 
 [
@@ -321,16 +398,13 @@
 
 ; Properties
 (property_signature
-  name: (property_name) @property)
+  name: (property_name (identifier) @property))
 
 (method_signature
-  name: (property_name) @function.method)
+  name: (property_name (identifier) @function.method))
 
 (pair
-  key: (property_name) @property)
-
-(member_expression
-  property: (identifier) @property)
+  key: (property_name (identifier) @property))
 
 (shorthand_property_identifier) @property
 (shorthand_property_identifier_pattern) @property
