@@ -603,21 +603,65 @@ describe('TSRX TextMate grammar: components and render types (#1648)', () => {
 		}
 	});
 
-	// As the parser reads it: in parentheses, `renders?` is the operator. Right
-	// after `extends`, the `?` is the condition's, and before `:` it's a
-	// parameter's.
+	it('needs no space after `renders` in the type arguments of a call', () => {
+		const tokens = tokenize(
+			[
+				'f<renders(A)>(x);',
+				'f<renders?A>(x);',
+				'f<renders*(A | B)>(x);',
+				"f<renders'svg'>(x);",
+			].join('\n'),
+		);
+
+		for (const occurrence of [0, 1, 2, 3]) {
+			expect(find(tokens, 'f', occurrence).scopes).toContain('entity.name.function.js');
+		}
+		for (const operator of ['renders', 'renders?', 'renders*']) {
+			expect(find(tokens, operator).scopes).toContain(RENDERS);
+		}
+		expect(find(tokens, 'renders', 1).scopes).toContain(RENDERS);
+	});
+
+	it('allows a comment after `component`, `renders` and a prop', () => {
+		const tokens = tokenize(
+			[
+				'const a = 1',
+				'component /* c */ Card(range /* c */ as /* c */ { min }: R) renders /* c */ B {}',
+				'export default /* c */ component Panel() {}',
+				'type T = renders? /* c */ A;',
+			].join('\n'),
+		);
+
+		for (const occurrence of [0, 1]) {
+			expect(find(tokens, 'component', occurrence).scopes).toContain(COMPONENT);
+		}
+		for (const name of ['Card', 'Panel']) {
+			expect(find(tokens, name).scopes).toContain('entity.name.function.js');
+		}
+		expect(find(tokens, 'range').scopes).toContain('variable.object.property.js');
+		expect(find(tokens, 'as').scopes).toContain('keyword.control.as.js');
+		for (const operator of ['renders', 'renders?']) {
+			expect(find(tokens, operator).scopes).toContain(RENDERS);
+		}
+	});
+
+	// As the parser reads it: in parentheses, `renders?` is the operator. After
+	// `extends`, also in a union, the `?` is the condition's, and before `:` it's
+	// a parameter's.
 	it('tells `renders?` from a name before a `?`', () => {
 		const tokens = tokenize(
 			[
 				'type A = X extends (renders? B) ? 1 : 2;',
 				'type C = X extends renders? D : E;',
 				'type F = (renders?: G) => void;',
+				'type H = X extends I | renders? J : K;',
 			].join('\n'),
 		);
 
 		expect(find(tokens, 'renders?').scopes).toContain(RENDERS);
 		expect(find(tokens, 'renders').scopes).toContain('entity.name.type.js');
 		expect(find(tokens, 'renders', 1).scopes).toContain('variable.parameter.js');
+		expect(find(tokens, 'renders', 2).scopes).toContain('entity.name.type.js');
 	});
 
 	it('keeps `component` and `renders` names elsewhere', () => {
