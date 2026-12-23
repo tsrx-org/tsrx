@@ -3,6 +3,7 @@
 /** @import { BaseNodeMetaData, FunctionMetaData, JsxHelperComponent, JsxHelperState, JsxPlatform, JsxTextReading, JsxTransformContext as TransformContext, JsxTransformOptions, JsxTransformResult, JsxVisitorContext } from '@tsrx/core/types' */
 
 import { walk } from 'zimmerframe';
+import { add_component_types } from '../component-types.js';
 import { print } from 'esrap';
 import { error, is_error_suppress_comment } from '../../errors.js';
 import { DIAGNOSTIC_CODES, TS_ERRORS, TSRX_ERRORS } from '../../diagnostics.js';
@@ -649,6 +650,14 @@ export function createJsxTransform(platform) {
 		// generated `class` back to the authored `className`.
 		if (platform.jsx.rewriteClassNameAttr) {
 			ast = rewrite_class_name_attributes(ast, transform_context.typeOnly);
+		}
+
+		if (transform_context.typeOnly && platform.componentTypes) {
+			ast = add_component_types(
+				ast,
+				platform.componentTypes,
+				options?.moduleId ?? (filename ?? '').replace(/^.*[\\/]/, ''),
+			);
 		}
 
 		// Style scopes: which `<style>` blocks scope which template, CSS emission

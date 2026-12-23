@@ -843,12 +843,16 @@ const TSRX_ERROR_CODES = [
 	"          import a from 'a' with { type: 'json', type: 'json' };",
 	"TSRX4004  A component's name starts with a capital letter, and 'header' doesn't. (also a modifier before `component`, or a return type)",
 	'          component header() @{ <h1 /> }',
-	'TSRX4005  A component parameter needs a type. (also a pattern or a name that needs `as`, a second prop of the same name, an array for the other props, or on Solid and Vue an assignment to a prop)',
+	'TSRX4005  A component parameter needs a type. (also a pattern or a name that needs `as`, a second prop of the same name, an array for the other props, or an assignment to a prop)',
 	'          component Header(title) @{ <h1>{title}</h1> }',
-	"TSRX4006  'renders' takes a component's name, a type parameter, 'svg', or a union of these in parentheses.",
+	"TSRX4006  'renders' takes a component's name, a type parameter, 'svg', or a union of these in parentheses. (also a type parameter that isn't the type of `children`, or a function's return type)",
 	"          component Header() renders 'div' @{ <div /> }",
-	"TSRX4007  This target doesn't compile 'renders' types yet. (or `component` declarations)",
-	'          component Header() renders Title @{ <Title /> }',
+	"TSRX4007  This target doesn't compile `component` declarations yet. (or 'renders' types)",
+	'          component Header() @{ <h1 /> }  (on a target that has no support for them)',
+	"TSRX4008  'Row' is declared in another component, so each render would make a new component, and its state would be lost. Declare it outside. (or in a hook)",
+	'          component Table() @{ component Row() @{ <tr /> } <Row /> }',
+	"TSRX4009  A component has no 'this'.",
+	'          component Header() @{ <h1>{this.title}</h1> }',
 ].join('\n');
 
 const TYPESCRIPT_ERROR_CODES = [
@@ -1338,20 +1342,32 @@ export function SpecificationPage() @{
 							<pre class="code-block">
 								<code>{COMPONENT_OUTPUT_EXAMPLE}</code>
 							</pre>
-							<p class="section-body muted">
-								This draft defines the syntax, its early errors (5.3), and what a component
-								declaration compiles to. It does not yet define the rules for declaring and using
-								one, or how a render type is checked.{' '}
-								<a
-									class="inline-link"
-									href="https://github.com/tsrx-org/tsrx/issues/1648"
-									target="_blank"
-									rel="noopener noreferrer"
-								>
-									RFC #1648
-								</a>{' '}
-								proposes them.
+							<p class="section-body">
+								A component declaration has rules that a function component doesn't. Section 5.3
+								gives the error for each.
 							</p>
+							<ul class="spec-list">
+								<li>
+									A component is rendered as an element,{' '}
+									<code class="inline-code">{'<Header />'}</code>. It can't be called.
+								</li>
+								<li>
+									It can't be declared directly in another component, or in a hook, where each
+									render would make a new one. A function in between, such as one that makes
+									components, can declare one.
+								</li>
+								<li>
+									Every path through its body gives a value to render. A component that renders
+									nothing returns <code class="inline-code">null</code>.
+								</li>
+								<li>
+									Its body can't assign to a prop, and has no <code class="inline-code">this</code>.
+								</li>
+								<li>
+									It can take a <code class="inline-code">ref</code> prop only where the host passes
+									one to a component. React does since version 19, and Preact since version 11.
+								</li>
+							</ul>
 							<h3 class="appendix-heading">4.2.2 Render types</h3>
 							<p class="section-body">
 								<code class="inline-code">renders C</code> is the type of one element of the
@@ -1360,6 +1376,11 @@ export function SpecificationPage() @{
 								allows nothing, and <code class="inline-code">renders* C</code> allows any number of
 								them, or none. After a component's parameters, a render type says what the component
 								renders. Elsewhere, such as in a prop's type, it says what a value holds.
+							</p>
+							<p class="section-body">
+								A compiler checks both sides of a render type: what a component declares against
+								what it returns, and what a place asks for against what is passed. It leaves nothing
+								of the type in a build.
 							</p>
 							<pre class="code-block plain">
 								<code>{RENDER_TYPE_GRAMMAR}</code>
@@ -1407,6 +1428,48 @@ export function SpecificationPage() @{
 									<code class="inline-code">{'a < renders (b) > (c)'}</code> calls{' '}
 									<code class="inline-code">a</code> with a type argument, as{' '}
 									<code class="inline-code">{'a < keyof (b) > (c)'}</code> does.
+								</li>
+							</ul>
+							<p class="section-body">What an element renders follows from its component:</p>
+							<ul class="spec-list">
+								<li>
+									An element of a component declaration is a render type of that component, of the
+									one its clause names, and of each one after it in the chain. With{' '}
+									<code class="inline-code">component Header() renders Title</code>, a{' '}
+									<code class="inline-code">{'<Header />'}</code> is both a{' '}
+									<code class="inline-code">renders Header</code> and a{' '}
+									<code class="inline-code">renders Title</code>. A chain can't lead back to its own
+									component.
+								</li>
+								<li>
+									An element of a function component is no render type, whatever it returns. A
+									function can't declare what it renders.
+								</li>
+								<li>
+									A fragment, a block (<code class="inline-code">@if</code>,{' '}
+									<code class="inline-code">@switch</code>, <code class="inline-code">@for</code>,{' '}
+									<code class="inline-code">@try</code>), and an array render what their elements
+									do. Each element is checked on its own. One that a condition can leave out is{' '}
+									<code class="inline-code">renders?</code>, and any number of them is{' '}
+									<code class="inline-code">renders*</code>.
+								</li>
+								<li>
+									A clause <code class="inline-code">renders T</code>, where{' '}
+									<code class="inline-code">T</code> is the type of the{' '}
+									<code class="inline-code">children</code> parameter, says that the component
+									renders its children: an element of it renders whatever its children do.
+								</li>
+								<li>
+									A host lists its own components that render their children, such as{' '}
+									<code class="inline-code">Fragment</code>, a context's provider, and{' '}
+									<code class="inline-code">Suspense</code>, which can render its{' '}
+									<code class="inline-code">fallback</code> instead. What React's{' '}
+									<code class="inline-code">memo</code> and <code class="inline-code">lazy</code>{' '}
+									return stands for the component they are given.
+								</li>
+								<li>
+									A value of type <code class="inline-code">any</code> is every render type, as it
+									is every other type.
 								</li>
 							</ul>
 						</section>
@@ -2146,22 +2209,40 @@ export function SpecificationPage() @{
 								<li>
 									Every parameter needs a type, and must name its prop: a pattern, a string, or a
 									reserved word needs an <code class="inline-code">as</code>. Two parameters can't
-									take the same prop, and the pattern of a rest parameter can't be an array. Where a
-									host runs a component once, the body can't assign to a prop. Breaking any of these
-									rules is <code class="inline-code">TSRX4005</code>, except that two parameters
-									written alike, as in <code class="inline-code">(a: T, a: T)</code>, are
-									TypeScript's <code class="inline-code">TS2300</code>, as in a function.
+									take the same prop, and the pattern of a rest parameter can't be an array. The
+									body can't assign to a prop. Breaking any of these rules is{' '}
+									<code class="inline-code">TSRX4005</code>, except that two parameters written
+									alike, as in <code class="inline-code">(a: T, a: T)</code>, are TypeScript's{' '}
+									<code class="inline-code">TS2300</code>, as in a function.
 								</li>
 								<li>
 									An operand of <code class="inline-code">renders</code> other than those in 4.2.2
 									is <code class="inline-code">TSRX4006</code>, and so is a union without
-									parentheses after a component's parameters.
+									parentheses after a component's parameters, a clause that takes a type parameter
+									other than the type of <code class="inline-code">children</code>, and a render
+									type as the return type of a function.
 								</li>
 								<li>
 									An implementation that parses component declarations or render types but doesn't
-									compile them reports <code class="inline-code">TSRX4007</code>. The reference
-									implementation's targets compile component declarations, and report every render
-									type for now, so that no promise it makes goes unchecked.
+									compile them reports <code class="inline-code">TSRX4007</code>.
+								</li>
+								<li>
+									A component declared directly in another component or in a hook is{' '}
+									<code class="inline-code">TSRX4008</code>, and a component's{' '}
+									<code class="inline-code">this</code> is <code class="inline-code">TSRX4009</code>
+									.
+								</li>
+								<li>
+									TypeScript reports the rest: a value that doesn't fit a render type (
+									<code class="inline-code">TS2322</code>), a call of a component (
+									<code class="inline-code">TS2684</code>), a path that returns nothing (
+									<code class="inline-code">TS2355</code>, <code class="inline-code">TS2366</code>
+									), a chain that leads back to its own component (
+									<code class="inline-code">TS2344</code>), and a{' '}
+									<code class="inline-code">ref</code> prop the host doesn't pass (
+									<code class="inline-code">TS2344</code>). On Vue, where a component is a value and
+									not a function, a call is <code class="inline-code">TS2348</code>, and such a
+									chain is <code class="inline-code">TS2502</code>.
 								</li>
 							</ul>
 						</section>

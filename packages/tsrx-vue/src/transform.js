@@ -130,6 +130,13 @@ const ELEMENT_TAG_INTERNAL_NAME = IDENTIFIER_OBFUSCATION_PREFIX + 'element_tag';
  */
 const vue_platform = {
 	name: 'Vue',
+	componentTypes: {
+		element: "import('vue').VNode",
+		node: "Exclude<import('vue-jsx-vapor').NodeChild, undefined | void>",
+		binding: "import('vue-jsx-vapor').DefineVaporSetupFnComponent",
+		list: 'Array',
+		wrappers: { vue: { Fragment: {}, KeepAlive: {}, VaporKeepAlive: {} } },
+	},
 	imports: {
 		suspense: 'vue',
 		dynamic: '@tsrx/vue/dynamic',
@@ -1601,7 +1608,9 @@ function wrap_native_function_component(fn, source, ctx, path) {
 		return null;
 	}
 
-	ctx.needs_define_vapor_component = true;
+	/** @type {AST.TypeNode | undefined} */
+	const type = /** @type {any} */ (fn.metadata)?.component_type;
+	ctx.needs_define_vapor_component ||= !type;
 	if (is_component && ctx.typeOnly) {
 		validate_component_prop_names(fn, ctx);
 	} else {
@@ -1612,15 +1621,18 @@ function wrap_native_function_component(fn, source, ctx, path) {
 		fn = read_children_from_default_slot(fn, name, ctx);
 	}
 
-	const call = setLocation(
-		create_define_vapor_component_call(
-			function_declaration_to_expression(fn),
-			fn.metadata?.generated_helpers || [],
-			fn.metadata?.generated_statics || [],
-		),
-		has_location(fn) ? fn : undefined,
-		true,
+	const call = /** @type {any} */ (
+		setLocation(
+			create_define_vapor_component_call(
+				function_declaration_to_expression(type ? /** @type {any} */ ({ ...fn, id: null }) : fn),
+				fn.metadata?.generated_helpers || [],
+				fn.metadata?.generated_statics || [],
+			),
+			has_location(fn) ? fn : undefined,
+			true,
+		)
 	);
+	if (type) call.callee = b.id('__tsrx_component');
 
 	if (fn.type !== 'FunctionDeclaration') {
 		return call;
@@ -1631,7 +1643,14 @@ function wrap_native_function_component(fn, source, ctx, path) {
 	}
 
 	const declaration = setLocation(
-		b.declaration('const', [b.declarator(create_generated_identifier(fn.id.name), call)]),
+		b.declaration('const', [
+			b.declarator(
+				type
+					? { ...fn.id, typeAnnotation: b.ts_type_annotation(type) }
+					: create_generated_identifier(fn.id.name),
+				call,
+			),
+		]),
 		has_location(fn) ? fn : undefined,
 		true,
 	);
@@ -8424,6 +8443,7 @@ function function_declaration_to_expression(fn) {
 		has_location(fn) ? fn : undefined,
 	);
 	expression.generator = fn.generator;
+	if (fn.metadata?.component && fn.returnType) expression.returnType = fn.returnType;
 	expression.metadata = { ...(fn.metadata || {}), path: fn.metadata?.path || [] };
 	return expression;
 }

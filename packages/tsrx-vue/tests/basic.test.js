@@ -34,7 +34,7 @@ runSharedComponentDeclarationTests({
 	compile,
 	compile_to_volar_mappings,
 	name: 'vue',
-	renamesComponents: false,
+	functions: false,
 	written: {
 		// Vue declares the prop by its camel-case name.
 		'a quoted name':

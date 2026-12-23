@@ -22,6 +22,16 @@ export const DEFAULT_SUSPENSE_SOURCE = 'preact/compat';
  */
 const preact_platform = {
 	name: 'Preact',
+	componentTypes: {
+		element: "import('preact').JSX.Element",
+		node: "Exclude<import('preact').ComponentChildren, undefined>",
+		context: "import('preact').Context<any>",
+		ref: "(typeof import('preact') extends { createPortal: unknown } ? unknown : 'A ref prop needs Preact 11')",
+		wrappers: {
+			preact: { Fragment: {} },
+			'preact/compat': { Fragment: {}, Suspense: { fallback: 'fallback' } },
+		},
+	},
 	imports: {
 		fragment: 'preact',
 		suspense: DEFAULT_SUSPENSE_SOURCE,

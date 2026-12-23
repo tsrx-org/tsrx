@@ -191,6 +191,24 @@ export interface BaseNodeMetaData {
 	 */
 	prettierIgnore?: boolean;
 	/**
+	 * On type-only code the compiler adds for a component's types: errors aren't
+	 * reported in it, because each would repeat one in the code it stands for.
+	 */
+	unchecked?: boolean;
+	/** On a name in `unchecked` code that errors can land on. */
+	checked?: boolean;
+	/** On a copy of a clause's operand: errors on it land on the authored one. */
+	maps_errors?: boolean;
+	/**
+	 * On a type whose start and end map to the source, as errors on all of it
+	 * need: the name of the helper it's written with, or `''` for none.
+	 */
+	maps_ends?: string;
+	/** On the container of a child that a type-only helper wraps. */
+	wraps_child?: boolean;
+	/** On a program, the types its components use, printed after its last statement. */
+	declarations?: string;
+	/**
 	 * On a declaration after modifiers that a collecting parse reads, for each
 	 * modifier the tree leaves out, the error TypeScript reports for it once the
 	 * declaration's first modifier error is fixed. TypeScript reports only the
@@ -1820,7 +1838,7 @@ export interface LivePropsPlatform {
 }
 
 export interface ComponentLoweringOptions {
-	/** For type-only output, which checks the props of a component with `...rest`. */
+	/** For type-only output, which checks the props of a component with `...rest`, and render types. */
 	typeOnly?: boolean;
 	/** For a target that runs a component once. */
 	liveProps?: LivePropsPlatform;
@@ -2530,6 +2548,11 @@ export interface VolarMappingsResult {
 	 */
 	errors: CompileError[];
 	sourceAst: AST.Program;
+	/**
+	 * Ranges of `code` that TypeScript's errors aren't reported in. Each error in
+	 * one would repeat an error in the code it was made from.
+	 */
+	uncheckedRanges?: Array<[start: number, end: number]>;
 }
 
 /**
@@ -2725,12 +2748,8 @@ export interface ComponentDeclarationHarness {
 	 * doesn't destructure the props in the parameter.
 	 */
 	written?: Record<string, string>;
-	/**
-	 * Does renaming a component at its declaration rename its uses? Not on Vue,
-	 * where a component of either form prints its name twice, and only the inner
-	 * one maps to the source. Default: `true`.
-	 */
-	renamesComponents?: boolean;
+	/** Does a component compile to a function, and not to a `const`? Default: `true`. */
+	functions?: boolean;
 }
 
 /** The per-target entry points the shared source-mapping tests run against. */

@@ -10,6 +10,7 @@ import {
 	should_preserve_comment,
 	should_preserve_jsx_tooling_comment,
 } from '../../comment-utils.js';
+import { build_source_line_offsets } from '../../source-map-utils.js';
 import { has_location, is_organized_import } from '../../utils/ast.js';
 import { with_deferred_imports } from '../imports.js';
 import { get_directive_line, print_on_directive_line } from './directive-line.js';
@@ -348,6 +349,8 @@ export function tsx_with_ts_locations(
 		write_source_text(source.slice(offset, node.end), context);
 	};
 
+	const marker_line = type_only && source !== undefined ? unchecked_marker_line(source) : 0;
+
 	/** @type {ESRap.Visitors<AST.Node>} */
 	const wrappers = {
 		// esrap prints `import { a as a }` and `export { a as a }` as `{ a }`,
@@ -419,6 +422,14 @@ export function tsx_with_ts_locations(
 			}
 			const program = type_only && source !== undefined ? with_import_blocks(node, source) : node;
 			/** @type {NonNullable<typeof base.Program>} */ (base.Program)(program, context);
+			// The declarations `add_component_types` gives the module.
+			const { declarations } = node.metadata ?? {};
+			if (!type_only || !declarations) return;
+			context.newline();
+			context.location(marker_line, UNCHECKED_RANGE.start);
+			context.newline();
+			context.write(declarations);
+			context.location(marker_line, UNCHECKED_RANGE.end);
 		},
 		// The editor output writes an import or a re-export as it is in the
 		// source: TypeScript 7 applies an Organize Imports edit only to text that
@@ -833,6 +844,8 @@ export function tsx_with_ts_locations(
 			}
 		},
 		_(node, context, visit) {
+			const range = type_only && source !== undefined ? get_unchecked_range(node) : null;
+			if (range) context.location(marker_line, range.start);
 			mark_semicolon_free(node);
 			const covered = preserve_owner_comments && write_leading_comments(node, context);
 			// esrap's `_` maps the start and end of every located node. A program's
@@ -846,6 +859,7 @@ export function tsx_with_ts_locations(
 				visit(node);
 			}
 			if (preserve_owner_comments) write_rest_of_line(node, context);
+			if (range) context.location(marker_line, range.end);
 		},
 	};
 
@@ -880,6 +894,25 @@ export function tsx_with_ts_locations(
 		},
 	});
 	return visitors;
+}
+
+/**
+ * The generated code of a node an error can't be reported in, or of a name in
+ * such code that one can, marked in the source map on a line after the
+ * source's last.
+ *
+ * @param {AST.Node} node
+ */
+function get_unchecked_range(node) {
+	const { unchecked, checked } = node.metadata ?? {};
+	return checked ? { start: 2, end: 3 } : unchecked ? UNCHECKED_RANGE : null;
+}
+
+const UNCHECKED_RANGE = { start: 0, end: 1 };
+
+/** @param {string} source */
+export function unchecked_marker_line(source) {
+	return build_source_line_offsets(source).length + 1;
 }
 
 /**

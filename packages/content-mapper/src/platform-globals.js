@@ -39,16 +39,18 @@ const files = new Map();
  * hashbang, comes back unchanged.
  * @param {string} text
  * @param {readonly CodeMapping[]} mappings
- * @returns {{ text: string, mappings: readonly CodeMapping[] }}
+ * @returns {{ text: string, mappings: readonly CodeMapping[], shift: number }}
+ *   `shift` is how far the generated offsets moved
  */
 export function share_platform_globals(text, mappings) {
 	const match = PLATFORM_GLOBALS.exec(text);
 	const name = match && PLATFORM_FILES.get(match.slice(1).join(','));
 	const file = name && !text.startsWith('#!') ? platform_globals_file(name) : null;
-	if (!match || !file) return { text, mappings };
+	if (!match || !file) return { text, mappings, shift: 0 };
 	const directive = `/// <reference path="${file}" />\n`;
 	const end = match.index + match[0].length;
 	return {
+		shift: directive.length,
 		text: `${directive}${text.slice(0, match.index)}${match[0].replace(/[^\n]/g, ' ')}${text.slice(end)}`,
 		mappings: mappings.map((mapping) => ({
 			...mapping,

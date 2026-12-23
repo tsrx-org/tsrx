@@ -959,16 +959,30 @@ export {};
 	},
 	{
 		error: TSRX_ERRORS.COMPONENT_PROP_ASSIGNMENT,
-		compiler: '@tsrx/solid',
 		source: `export component Header(title: string) {
 	title = title.trim();
 	return <h1>{title}</h1>;
 }`,
 	},
 	{
-		error: TSRX_ERRORS.COMPONENT_UNSUPPORTED,
+		error: TSRX_ERRORS.RENDERS_TYPE_PARAMETER,
+		source: `export component Box<T>(item: T) renders T { return item; }`,
+	},
+	{
+		error: TSRX_ERRORS.RENDERS_FUNCTION_RETURN,
 		source: `export component Title() @{ <h1 /> }
-export component Header() renders Title @{ <Title /> }`,
+export function header(): renders Title { return <Title />; }`,
+	},
+	{
+		error: TSRX_ERRORS.COMPONENT_NESTED,
+		source: `export component Table() @{
+	component Row() @{ <tr /> }
+	<Row />
+}`,
+	},
+	{
+		error: TSRX_ERRORS.COMPONENT_THIS,
+		source: `export component Header() @{ <h1>{this.title}</h1> }`,
 	},
 	{
 		error: TSRX_ERRORS.DUPLICATED_ATTRIBUTE_KEY,
@@ -1365,6 +1379,10 @@ export default 2;`,
  */
 export const WITHOUT_EXAMPLE = new Map(
 	/** @type {Array<[ErrorEntry, string]>} */ ([
+		[
+			TSRX_ERRORS.COMPONENT_UNSUPPORTED,
+			"Raised only for a target that parses components without compiling them; all of this repository's targets compile them.",
+		],
 		[
 			TSRX_ERRORS.FOR_STATEMENT,
 			"Raised only through core helpers that targets outside this repository call (Ripple, Octane); none of this repository's targets reaches it.",
