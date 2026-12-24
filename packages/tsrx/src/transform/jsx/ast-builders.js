@@ -30,9 +30,9 @@ export function set_loc(node, source_node) {
 }
 
 /**
- * What the compiler made of a template node, with the node's leading comments
- * if one is a directive (`// @ts-expect-error`), which the type-only print puts
- * before it (see `get_directive_owner` in `helpers.js`).
+ * What the compiler made of a template node, or of what it made before, with the
+ * node's leading comments if one is a directive (`// @ts-expect-error`), which
+ * the type-only print puts before it (see `get_directive_owner` in `helpers.js`).
  *
  * @template {AST.Node} T
  * @param {T} result
@@ -41,12 +41,23 @@ export function set_loc(node, source_node) {
  */
 export function keep_directives(result, node) {
 	if (result === /** @type {AST.Node} */ (node)) return result;
-	if (!node.leadingComments?.filter(has_location).some(is_ts_suppression_directive)) return result;
+	const owner = node.metadata?.comments_from ?? node;
+	if (!has_leading_directive(owner)) return result;
 	if (result.type === 'JSXExpressionContainer') {
 		return { ...result, expression: keep_directives(result.expression, node) };
 	}
 	const path = result.metadata?.path ?? [];
-	return { ...result, metadata: { ...result.metadata, path, comments_from: node } };
+	return { ...result, metadata: { ...result.metadata, path, comments_from: owner } };
+}
+
+/**
+ * Whether a directive (`// @ts-expect-error`) is among a node's leading comments.
+ *
+ * @param {AST.Node} node
+ * @returns {boolean}
+ */
+export function has_leading_directive(node) {
+	return !!node.leadingComments?.filter(has_location).some(is_ts_suppression_directive);
 }
 
 /**

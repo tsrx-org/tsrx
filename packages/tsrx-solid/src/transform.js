@@ -60,6 +60,7 @@ import {
 	create_null_literal,
 	destructure_for_of_item,
 	get_for_of_iteration_params,
+	has_leading_directive,
 	has_location,
 	is_component_like_element,
 	is_bare_render_expression,
@@ -484,7 +485,7 @@ function tsrx_node_to_jsx_expression(node, transform_context, in_jsx_child = fal
  * @returns {AST.Expression}
  */
 function body_to_jsx_child(body_nodes, transform_context) {
-	body_nodes = expand_code_block_body(body_nodes);
+	body_nodes = expand_code_block_body(body_nodes, transform_context);
 	// When non-JSX statements are interleaved with JSX children, preserve
 	// source order by capturing each JSX child into a const at its textual
 	// position. Otherwise all statements would run before any JSX is
@@ -548,25 +549,33 @@ function body_to_jsx_child(body_nodes, transform_context) {
  * other branch body, as a function child that Solid runs untracked. As an
  * expression child, the block's IIFE would run inside the `<Show>` or
  * `<Switch>` memo and re-run whenever a signal its setup reads changes. A
- * block beside other nodes keeps its own scope as an expression child.
+ * block beside other nodes keeps its own scope as an expression child, and so
+ * does one under a directive (`// @ts-expect-error`) in the type view, where it
+ * is one node for the directive to cover.
  *
  * @param {AST.Node[]} body_nodes
+ * @param {TransformContext} transform_context
  * @returns {AST.Node[]}
  */
-function expand_code_block_body(body_nodes) {
-	// A `@case` body holds its block as an expression statement.
-	const nodes = body_nodes.map((node) =>
-		node?.type === 'ExpressionStatement' &&
-		/** @type {AST.Node} */ (node.expression).type === 'JSXCodeBlock'
-			? /** @type {AST.JSXCodeBlock} */ (/** @type {unknown} */ (node.expression))
-			: node,
-	);
+function expand_code_block_body(body_nodes, transform_context) {
+	// A `@case` body holds its block as an expression statement, which has the
+	// block's leading comments.
+	const nodes = body_nodes.map((node) => {
+		if (node?.type !== 'ExpressionStatement') return node;
+		const block = /** @type {AST.Node} */ (node.expression);
+		if (block.type !== 'JSXCodeBlock') return node;
+		return node.leadingComments ? { ...block, leadingComments: node.leadingComments } : block;
+	});
 	const meaningful = nodes.filter((node) => node && node.type !== 'EmptyStatement');
 	if (meaningful.length !== 1 || meaningful[0].type !== 'JSXCodeBlock') {
 		return nodes;
 	}
 	const block = /** @type {AST.JSXCodeBlock} */ (meaningful[0]);
-	return expand_code_block_body([...(block.body || []), ...(block.render ? [block.render] : [])]);
+	if (transform_context.typeOnly && has_leading_directive(block)) return nodes;
+	return expand_code_block_body(
+		[...(block.body || []), ...(block.render ? [block.render] : [])],
+		transform_context,
+	);
 }
 
 /**
@@ -901,7 +910,7 @@ function validate_if_body_control_flow(node, transform_context, targets = []) {
  * @returns {AST.Node[]}
  */
 function loop_body_to_callback_statements(body_nodes, transform_context) {
-	body_nodes = expand_code_block_body(body_nodes);
+	body_nodes = expand_code_block_body(body_nodes, transform_context);
 	/** @type {AST.Node[]} */
 	const statements = [];
 	/** @type {ESTreeJSX.JSXRenderChild[]} */
@@ -1121,7 +1130,11 @@ function to_function_child(node) {
  */
 function merge_branch_body_into_arrow(outer_arrow, branch_body) {
 	if (!is_branch_arrow(branch_body)) {
-		return { ...outer_arrow, body: branch_body, expression: true };
+		// A `@{ … }` right after the `=>` would be the arrow's own body, not a
+		// value that a directive can lead (see `expand_code_block_body`).
+		const is_block = /** @type {AST.Node} */ (branch_body).type === 'JSXCodeBlock';
+		const body = is_block ? b.parenthesized(branch_body) : branch_body;
+		return { ...outer_arrow, body, expression: true };
 	}
 	return {
 		...outer_arrow,

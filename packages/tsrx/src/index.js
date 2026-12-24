@@ -236,6 +236,7 @@ export {
 	destructure_for_of_item,
 	flatten_switch_consequent,
 	get_for_of_iteration_params,
+	has_leading_directive,
 	identifier_to_jsx_name,
 	is_bare_render_expression,
 	is_component_jsx_name,

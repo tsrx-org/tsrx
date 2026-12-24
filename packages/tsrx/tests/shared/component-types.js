@@ -140,6 +140,16 @@ export const e4: renders* (Foo | Bar) = <><Foo /><Bar /></>;
 export const e5: renders* Foo = <><Foo /><Bar /></>; // ERROR TS2322 e5
 export const e6: renders Foo = <><Foo /><Foo /></>; // ERROR TS2322 e6
 export const e7: renders? Foo = <>{on ? <Foo /> : null}</>;
+// Lists with lists of their own type in them, or of another that has them.
+type Nested = renders MenuItem | (renders Bar)[] | Nested[];
+type Even = renders MenuItem | Odd[];
+type Odd = renders Bar | Even[];
+declare const nested: Nested[];
+declare const even: Even;
+export const e8: renders* MenuItem = <>{nested}</>; // ERROR TS2322 e8
+export const e9: renders* (MenuItem | Bar) = <>{nested}</>;
+export const e10: renders* MenuItem = <>{even}</>; // ERROR TS2322 e10
+export const e11: renders* (MenuItem | Bar) = <>{even}</>;
 
 // render_types/svg.js
 export const f1: renders 'svg' = <svg />;
@@ -313,6 +323,7 @@ export function Blocks({ on }: { on: boolean }) @{
  * the line after it, and no other. One with nothing to cover is an error itself.
  */
 export const SUPPRESSED_CASES = `import { Bar, MenuItem } from 'library';
+import type { Node } from './node.ts';
 
 component Item(label: string) @{ <li>{label}</li> }
 component One(children: renders MenuItem) @{ <ul>{children}</ul> }
@@ -424,6 +435,37 @@ export component Body() renders MenuItem @{
 	// @ts-expect-error
 	<Bar />
 }
+
+export component Code(on: boolean) @{
+	<Menu>
+		@if (on) {
+			// @ts-expect-error
+			@{ const id = 'a'; <Bar /> }
+		} @else {
+			// @ts-expect-error
+			@{ <Bar /> }
+		}
+	</Menu>
+}
+
+// Each returns something other than its children.
+export component Returned<T extends Node>(children: T, on: boolean) renders T {
+	if (on) return <Bar />; // ERROR TS2322 <Bar
+	return on ? children : (
+		// @ts-expect-error
+		<Bar />
+	);
+}
+export component ReturnedElement<T extends Node>(children: T) renders T {
+	return (
+		// @ts-expect-error
+		<Bar />
+	);
+}
+export component ReturnedBody<T extends Node>(children: T) renders T @{
+	// @ts-expect-error
+	<Bar />
+}
 `;
 
 /** The same in a module that declares no component. */
@@ -488,6 +530,58 @@ export function Blocks(props: { on: boolean; id: number }) @{
 			}
 		}
 	</ul>
+}
+
+export function Code(props: { on: boolean; id: number }) @{
+	<ul>
+		{/* @ts-expect-error */}
+		@{ const label = 1; <Item {label} /> }
+		@if (props.on) {
+			// @ts-expect-error
+			@{ const label = 1; <Item {label} /> }
+		} @else {
+			{/* @ts-expect-error */}
+			@{ <Item label={1} /> }
+		}
+		@for (const id of [1, 2]) {
+			// @ts-expect-error
+			@{ const label = id; <Item {label} /> }
+		} @empty {
+			// @ts-expect-error
+			@if (props.nope) { <li /> }
+		}
+		@for (const id of [1, 2]) {
+			// @ts-expect-error
+			@if (props.nope) { <Item label="a" /> }
+		}
+		@switch (props.id) {
+			@case 1: {
+				// @ts-expect-error
+				@{ const label = 1; <Item {label} /> }
+			}
+			@default: {
+				// @ts-expect-error
+				@{ @{ <Item label={1} /> } }
+			}
+		}
+		@if (props.on) {
+			// @ts-expect-error
+			@{ const id: number = 'a';
+				<Item label={id} /> // ERROR TS2322 label
+			}
+		}
+	</ul>
+}
+
+export function CodeValues(props: { on: boolean }) {
+	const item = (
+		// @ts-expect-error
+		@{ const label = 1; <Item {label} /> }
+	);
+	return props.on ? item : (
+		// @ts-expect-error
+		@{ const label = 1; <Item {label} /> }
+	);
 }
 
 export function Returned(props: { on: boolean }) {

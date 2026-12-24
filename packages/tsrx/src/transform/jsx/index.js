@@ -1291,7 +1291,7 @@ function lower_code_block_stream_node(block, transform_context) {
 		return [b.block(statements, block_loc)];
 	}
 
-	const iife = b.call(b.arrow([], b.block(statements, block_loc)));
+	const iife = keep_directives(b.call(b.arrow([], b.block(statements, block_loc))), block);
 	return [to_jsx_expression_container(iife, block)];
 }
 
@@ -1773,16 +1773,19 @@ function transform_jsx_code_block(node, { state, path, visit }) {
 		return block;
 	}
 
-	const expression = b.call(
-		b.arrow(
-			[],
-			b.block(
-				mark_native_pretransformed_jsx(
-					build_render_statements(body_nodes, true, state, render_authored_fragment),
+	const expression = keep_directives(
+		b.call(
+			b.arrow(
+				[],
+				b.block(
+					mark_native_pretransformed_jsx(
+						build_render_statements(body_nodes, true, state, render_authored_fragment),
+					),
+					node_loc,
 				),
-				node_loc,
 			),
 		),
+		node,
 	);
 
 	// Setup statements were carried over verbatim, so re-visit the lowered

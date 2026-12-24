@@ -27,6 +27,7 @@ import {
 	is_component_like_element,
 	isFunctionNode,
 	JOIN_SCOPE_CLASS_INTERNAL_NAME,
+	keep_directives,
 	MAP_ITERABLE_ASYNC_INTERNAL_NAME,
 	MAP_ITERABLE_INTERNAL_NAME,
 	MERGE_REFS_INTERNAL_NAME,
@@ -7669,10 +7670,13 @@ function to_array_render_expression(node) {
 	}
 
 	if (node?.type === 'ConditionalExpression') {
-		return b.conditional(
-			node.test,
-			to_array_render_expression(node.consequent),
-			to_array_render_expression(node.alternate),
+		return keep_directives(
+			b.conditional(
+				node.test,
+				to_array_render_expression(node.consequent),
+				to_array_render_expression(node.alternate),
+			),
+			node,
 		);
 	}
 

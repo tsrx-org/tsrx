@@ -364,7 +364,9 @@ function is_text(command) {
 /**
  * Before a statement or a block's output, a directive in braces, as between
  * JSX children (`{/* @ts-expect-error *\/}`), is an empty block. It becomes a
- * leading comment of what comes after it, so that it prints as one does.
+ * leading comment of what comes after it, so that it prints as one does. And a
+ * `@{ … }` block without setup is lowered to its output, which takes the
+ * block's comments with it.
  *
  * Copy-on-write: a module without one is returned as it is.
  *
@@ -381,7 +383,9 @@ export function unwrap_directive_blocks(ast) {
 		const key = node.type === 'SwitchCase' ? 'consequent' : 'body';
 		/** @type {AST.Node[]} */
 		const list = visited.render ? [...visited[key], visited.render] : visited[key];
-		if (!list.some(is_directive_block)) return visited;
+		if (!list.some((item) => is_directive_block(item) || item.type === 'JSXCodeBlock')) {
+			return visited;
+		}
 		/** @type {AST.Node[]} */
 		const result = [];
 		/** @type {AST.Comment[]} */
@@ -390,11 +394,7 @@ export function unwrap_directive_blocks(ast) {
 			if (is_directive_block(item) && i < list.length - 1) {
 				comments.push(...(item.innerComments ?? []));
 			} else {
-				result.push(
-					comments.length
-						? { ...item, leadingComments: [...comments, ...(item.leadingComments ?? [])] }
-						: item,
-				);
+				result.push(lead_with(item, comments));
 				comments = [];
 			}
 		}
@@ -410,6 +410,29 @@ export function unwrap_directive_blocks(ast) {
 			JSXCodeBlock: visit_list,
 		})
 	);
+}
+
+/**
+ * A node with `comments` before its own. A block without setup hands them all to
+ * its output, but only when that starts on the block's line: a directive before
+ * the block doesn't cover the lines after it.
+ *
+ * @param {AST.Node} node
+ * @param {AST.Comment[]} comments
+ * @returns {AST.Node}
+ */
+function lead_with(node, comments) {
+	const all = [...comments, ...(node.leadingComments ?? [])];
+	if (
+		all.length > 0 &&
+		node.type === 'JSXCodeBlock' &&
+		node.render &&
+		node.body.length === 0 &&
+		node.render.loc?.start.line === node.loc?.start.line
+	) {
+		return { ...node, render: /** @type {typeof node.render} */ (lead_with(node.render, all)) };
+	}
+	return comments.length > 0 ? { ...node, leadingComments: all } : node;
 }
 
 /** @param {AST.Node} node */
