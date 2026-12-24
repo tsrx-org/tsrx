@@ -2,6 +2,9 @@
 /** @import * as ESRap from 'esrap' */
 
 import { Context } from 'esrap';
+import { walk } from 'zimmerframe';
+import { is_ts_suppression_directive } from '../../comment-utils.js';
+import { has_location } from '../../utils/ast.js';
 
 /**
  * A command as an esrap `Context` stores it: text, a source location, a
@@ -10,6 +13,7 @@ import { Context } from 'esrap';
  * @typedef {{ type: 'Location', line: number, column: number }} Location
  * @typedef {string | Location | number} Command
  * @typedef {Command | null | Recorded[]} Recorded
+ * @typedef {{ start: number, end: number }} Covered
  */
 
 const LAYOUT = /** @type {const} */ (['newline', 'margin', 'space', 'indent', 'dedent']);
@@ -18,6 +22,12 @@ const MARGIN = LAYOUT.indexOf('margin');
 const SPACE = LAYOUT.indexOf('space');
 const INDENT = LAYOUT.indexOf('indent');
 const DEDENT = LAYOUT.indexOf('dedent');
+
+/**
+ * The columns that mark the generated code no error can be reported in, on a
+ * line after the source's last (see `get_unchecked_range` in `helpers.js`).
+ */
+export const UNCHECKED_RANGE = { start: 0, end: 1 };
 
 /**
  * The commands of each recording context, in the order the output has them.
@@ -53,19 +63,19 @@ const regex_join_before = /^[)\]},;.?:]/;
 
 /**
  * Print `node` so that the line after the TypeScript directive that leads it
- * holds the code of the source line the directive covers and no other.
+ * holds the code of the source lines the directive covers and no other.
  * TypeScript applies a directive to the next line only, and the printer
  * joins and splits the lines of a statement as it likes (#1144). The node is
  * printed as usual into a context that records its commands, and its lines
  * are then laid out again (see `lay_out_directive_line`).
  * @param {AST.Node} node
  * @param {ESRap.Context} context
- * @param {number} line The source line the directive covers, where `node` starts.
+ * @param {Covered} covered The source lines the directive covers, from where `node` starts.
  * @param {string} source
  * @param {ESRap.Visitors<AST.Node>} visitors
  * @param {NonNullable<ESRap.Visitors<AST.Node>['_']>} base_visitor esrap's own `_`
  */
-export function print_on_directive_line(node, context, line, source, visitors, base_visitor) {
+export function print_on_directive_line(node, context, covered, source, visitors, base_visitor) {
 	const recorder = context.new();
 	const recorded = record(recorder);
 	const lookup = /** @type {Record<string, (node: AST.Node, context: ESRap.Context) => void>} */ (
@@ -80,7 +90,7 @@ export function print_on_directive_line(node, context, line, source, visitors, b
 	}
 	const output = new Context(/** @type {ESRap.Visitors} */ (visitors));
 	record(output);
-	for (const command of lay_out_directive_line(commands, line, source)) {
+	for (const command of lay_out_directive_line(commands, covered, source)) {
 		if (typeof command === 'number') {
 			output[LAYOUT[command]]();
 		} else if (typeof command === 'string') {
@@ -172,7 +182,7 @@ function flatten(recorded, commands = []) {
 }
 
 /**
- * Lay out the commands of a node so that its code from source line `line`
+ * Lay out the commands of a node so that its code from the covered source lines
  * makes up one output line. The printer's line breaks in that code become
  * spaces where a space reads the same, and the code from later lines starts
  * on a new line: at the printer's own line break when one comes right before
@@ -183,22 +193,33 @@ function flatten(recorded, commands = []) {
  * TSRX parser reads after a line break and TypeScript does not, the line
  * keeps that code too.
  * @param {Command[]} commands
- * @param {number} line
+ * @param {Covered} covered
  * @param {string} source
  * @returns {Command[]}
  */
-function lay_out_directive_line(commands, line, source) {
+function lay_out_directive_line(commands, { start, end }, source) {
 	const line_starts = get_line_starts(source);
 	/** @param {Location} location */
 	const offset_of = (location) =>
 		(line_starts[location.line - 1] ?? source.length) + location.column;
+	/** @param {Location} location */
+	const is_marker = (location) => location.line > line_starts.length;
 
 	// Code of the covered line can come after a location on a later line: a
 	// parenthesis that the printer adds maps to the next `(` of the source,
 	// as in `1` followed by `(foo)()` on the next line, printed `(1)(foo)()`.
+	// Unchecked code can hold a copy of any code, and a brace that the compiler
+	// adds maps to one before the node, so neither counts.
 	let last_covered = -1;
+	let unchecked = 0;
 	commands.forEach((command, i) => {
-		if (typeof command === 'object' && command.line <= line) last_covered = i;
+		if (typeof command !== 'object') return;
+		if (is_marker(command)) {
+			if (command.column === UNCHECKED_RANGE.start) unchecked++;
+			if (command.column === UNCHECKED_RANGE.end) unchecked--;
+		} else if (command.line >= start && command.line <= end && unchecked === 0) {
+			last_covered = i;
+		}
 	});
 
 	// The first code from a later line, and where the new line goes.
@@ -212,7 +233,7 @@ function lay_out_directive_line(commands, line, source) {
 		const command = commands[i];
 		if (typeof command === 'object') {
 			if (previous_end === null && previous_index !== -1) previous_end = command;
-			if (command.line <= line || i < last_covered) continue;
+			if (command.line <= end || is_marker(command) || i < last_covered) continue;
 			later = Math.min(later, i);
 			if (previous_index === -1) break;
 			const previous = /** @type {string} */ (commands[previous_index]).trim();
@@ -338,6 +359,91 @@ function text_after(commands, index) {
  */
 function is_text(command) {
 	return typeof command === 'string' && command.trim() !== '';
+}
+
+/**
+ * Before a statement or a block's output, a directive in braces, as between
+ * JSX children (`{/* @ts-expect-error *\/}`), is an empty block. It becomes a
+ * leading comment of what comes after it, so that it prints as one does. And a
+ * `@{ … }` block without setup is lowered to its output, which takes the
+ * block's comments with it.
+ *
+ * Copy-on-write: a module without one is returned as it is.
+ *
+ * @param {AST.Program} ast
+ * @returns {AST.Program}
+ */
+export function unwrap_directive_blocks(ast) {
+	/**
+	 * @param {AST.Node} node
+	 * @param {{ next: () => AST.Node | void }} context
+	 */
+	const visit_list = (node, { next }) => {
+		const visited = /** @type {any} */ (next() ?? node);
+		const key = node.type === 'SwitchCase' ? 'consequent' : 'body';
+		/** @type {AST.Node[]} */
+		const list = visited.render ? [...visited[key], visited.render] : visited[key];
+		if (!list.some((item) => is_directive_block(item) || item.type === 'JSXCodeBlock')) {
+			return visited;
+		}
+		/** @type {AST.Node[]} */
+		const result = [];
+		/** @type {AST.Comment[]} */
+		let comments = [];
+		for (const [i, item] of list.entries()) {
+			if (is_directive_block(item) && i < list.length - 1) {
+				comments.push(...(item.innerComments ?? []));
+			} else {
+				result.push(lead_with(item, comments));
+				comments = [];
+			}
+		}
+		const render = visited.render && result.pop();
+		return { ...visited, [key]: result, ...(render && { render }) };
+	};
+	return /** @type {AST.Program} */ (
+		walk(/** @type {AST.Node} */ (ast), null, {
+			Program: visit_list,
+			BlockStatement: visit_list,
+			StaticBlock: visit_list,
+			SwitchCase: visit_list,
+			JSXCodeBlock: visit_list,
+		})
+	);
+}
+
+/**
+ * A node with `comments` before its own. A block without setup hands them all to
+ * its output, but only when that starts on the block's line: a directive before
+ * the block doesn't cover the lines after it.
+ *
+ * @param {AST.Node} node
+ * @param {AST.Comment[]} comments
+ * @returns {AST.Node}
+ */
+function lead_with(node, comments) {
+	const all = [...comments, ...(node.leadingComments ?? [])];
+	if (
+		all.length > 0 &&
+		node.type === 'JSXCodeBlock' &&
+		node.render &&
+		node.body.length === 0 &&
+		node.render.loc?.start.line === node.loc?.start.line
+	) {
+		return { ...node, render: /** @type {typeof node.render} */ (lead_with(node.render, all)) };
+	}
+	return comments.length > 0 ? { ...node, leadingComments: all } : node;
+}
+
+/** @param {AST.Node} node */
+function is_directive_block(node) {
+	return (
+		node.type === 'BlockStatement' &&
+		node.body.length === 0 &&
+		!!node.innerComments?.some(
+			(comment) => has_location(comment) && is_ts_suppression_directive(comment),
+		)
+	);
 }
 
 /** @type {{ source: string, starts: number[] } | null} */

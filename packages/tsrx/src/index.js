@@ -60,6 +60,7 @@ export {
 // Comment utils
 export {
 	is_ts_pragma as isTsPragma,
+	is_ts_suppression_directive as isTsSuppressionDirective,
 	is_triple_slash_directive as isTripleSlashDirective,
 	is_jsdoc_ts_annotation as isJsdocTsAnnotation,
 	should_preserve_comment as shouldPreserveComment,
@@ -236,10 +237,12 @@ export {
 	destructure_for_of_item,
 	flatten_switch_consequent,
 	get_for_of_iteration_params,
+	has_leading_directive,
 	identifier_to_jsx_name,
 	is_bare_render_expression,
 	is_component_jsx_name,
 	is_jsx_child,
+	keep_directives,
 	set_loc,
 	summarize_switch_case,
 } from './transform/jsx/ast-builders.js';

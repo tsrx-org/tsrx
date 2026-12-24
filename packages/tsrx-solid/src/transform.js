@@ -60,13 +60,16 @@ import {
 	create_null_literal,
 	destructure_for_of_item,
 	get_for_of_iteration_params,
+	has_leading_directive,
 	has_location,
 	is_component_like_element,
 	is_bare_render_expression,
 	is_jsx_child,
+	keep_directives,
 	set_loc,
 	summarize_switch_case,
 	isTemplateIfNode as is_template_if_node,
+	isTsSuppressionDirective as is_ts_suppression_directive,
 	isTemplateForOfNode as is_template_for_of_node,
 	isTemplateSwitchNode as is_template_switch_node,
 	isTemplateTryNode as is_template_try_node,
@@ -318,6 +321,15 @@ const CONTROL_FLOW_LOCALS = {
  */
 function to_jsx_child(node, transform_context) {
 	if (!node) return node;
+	return keep_directives(lower_render_child(node, transform_context), node);
+}
+
+/**
+ * @param {AST.Node} node
+ * @param {TransformContext} transform_context
+ * @returns {AST.Node}
+ */
+function lower_render_child(node, transform_context) {
 	switch (node.type) {
 		case 'JSXCodeBlock':
 			// Rendered as an expression child: the walker later lowers the block
@@ -474,7 +486,7 @@ function tsrx_node_to_jsx_expression(node, transform_context, in_jsx_child = fal
  * @returns {AST.Expression}
  */
 function body_to_jsx_child(body_nodes, transform_context) {
-	body_nodes = expand_code_block_body(body_nodes);
+	body_nodes = expand_code_block_body(body_nodes, transform_context);
 	// When non-JSX statements are interleaved with JSX children, preserve
 	// source order by capturing each JSX child into a const at its textual
 	// position. Otherwise all statements would run before any JSX is
@@ -538,25 +550,33 @@ function body_to_jsx_child(body_nodes, transform_context) {
  * other branch body, as a function child that Solid runs untracked. As an
  * expression child, the block's IIFE would run inside the `<Show>` or
  * `<Switch>` memo and re-run whenever a signal its setup reads changes. A
- * block beside other nodes keeps its own scope as an expression child.
+ * block beside other nodes keeps its own scope as an expression child, and so
+ * does one under a directive (`// @ts-expect-error`) in the type view, where it
+ * is one node for the directive to cover.
  *
  * @param {AST.Node[]} body_nodes
+ * @param {TransformContext} transform_context
  * @returns {AST.Node[]}
  */
-function expand_code_block_body(body_nodes) {
-	// A `@case` body holds its block as an expression statement.
-	const nodes = body_nodes.map((node) =>
-		node?.type === 'ExpressionStatement' &&
-		/** @type {AST.Node} */ (node.expression).type === 'JSXCodeBlock'
-			? /** @type {AST.JSXCodeBlock} */ (/** @type {unknown} */ (node.expression))
-			: node,
-	);
+function expand_code_block_body(body_nodes, transform_context) {
+	// A `@case` body holds its block as an expression statement, which has the
+	// block's leading comments.
+	const nodes = body_nodes.map((node) => {
+		if (node?.type !== 'ExpressionStatement') return node;
+		const block = /** @type {AST.Node} */ (node.expression);
+		if (block.type !== 'JSXCodeBlock') return node;
+		return node.leadingComments ? { ...block, leadingComments: node.leadingComments } : block;
+	});
 	const meaningful = nodes.filter((node) => node && node.type !== 'EmptyStatement');
 	if (meaningful.length !== 1 || meaningful[0].type !== 'JSXCodeBlock') {
 		return nodes;
 	}
 	const block = /** @type {AST.JSXCodeBlock} */ (meaningful[0]);
-	return expand_code_block_body([...(block.body || []), ...(block.render ? [block.render] : [])]);
+	if (transform_context.typeOnly && has_leading_directive(block)) return nodes;
+	return expand_code_block_body(
+		[...(block.body || []), ...(block.render ? [block.render] : [])],
+		transform_context,
+	);
 }
 
 /**
@@ -891,7 +911,7 @@ function validate_if_body_control_flow(node, transform_context, targets = []) {
  * @returns {AST.Node[]}
  */
 function loop_body_to_callback_statements(body_nodes, transform_context) {
-	body_nodes = expand_code_block_body(body_nodes);
+	body_nodes = expand_code_block_body(body_nodes, transform_context);
 	/** @type {AST.Node[]} */
 	const statements = [];
 	/** @type {ESTreeJSX.JSXRenderChild[]} */
@@ -1111,7 +1131,11 @@ function to_function_child(node) {
  */
 function merge_branch_body_into_arrow(outer_arrow, branch_body) {
 	if (!is_branch_arrow(branch_body)) {
-		return { ...outer_arrow, body: branch_body, expression: true };
+		// A `@{ … }` right after the `=>` would be the arrow's own body, not a
+		// value that a directive can lead (see `expand_code_block_body`).
+		const is_block = /** @type {AST.Node} */ (branch_body).type === 'JSXCodeBlock';
+		const body = is_block ? b.parenthesized(branch_body) : branch_body;
+		return { ...outer_arrow, body, expression: true };
 	}
 	return {
 		...outer_arrow,
@@ -1934,6 +1958,9 @@ function switch_statement_to_jsx_child(node, transform_context) {
 			? null
 			: create_generated_identifier(SWITCH_VALUE_NAME);
 
+	const has_directives =
+		transform_context.typeOnly && transform_context.comments?.some(is_ts_suppression_directive);
+
 	/** @type {AST.Expression | null} */
 	let fallback = null;
 	/** @type {SolidMatchEntry[]} */
@@ -1957,9 +1984,15 @@ function switch_statement_to_jsx_child(node, transform_context) {
 		// one case would corrupt the others. The right operand (`caseN`) is the
 		// original source `test` node — unique per case, so we keep its real loc
 		// for editor IntelliSense and don't clone it.
+		// A directive over the `@switch` covers only the first copy, and an error in
+		// it would come back from the others, so none can be reported in those.
+		const is_repeated = has_directives && match_entries.length > 0;
 		const discriminant = switch_value
 			? b.member(b.call(clone_identifier(switch_value)), b.literal(0), true)
-			: clone_ast_node(node.discriminant);
+			: clone_ast_node(node.discriminant, !is_repeated);
+		if (is_repeated) {
+			discriminant.metadata = { ...discriminant.metadata, path: [], unchecked: true };
+		}
 		/** @type {AST.Expression} */
 		let left = discriminant;
 		if (transform_context.typeOnly && has_location(original_case)) {

@@ -35,6 +35,7 @@ import {
 	identifier_to_jsx_identifier,
 	is_bare_render_expression,
 	is_component_jsx_name,
+	keep_directives,
 	set_loc,
 	summarize_switch_case,
 } from './ast-builders.js';
@@ -67,7 +68,8 @@ import {
 } from '../jsx-interleave.js';
 import { is_hoist_safe_jsx_node, is_static_literal } from '../jsx-hoist.js';
 import { lower_server_modules_for_types } from './server-module.js';
-import { get_hashbang } from '../../comment-utils.js';
+import { get_hashbang, is_ts_suppression_directive } from '../../comment-utils.js';
+import { get_directive_line, unwrap_directive_blocks } from './directive-line.js';
 import { get_source_tokens } from '../../parse/source-tokens.js';
 import {
 	child_nodes,
@@ -375,7 +377,8 @@ function wrap_lowered_value_in_fragment(expression, source) {
 		expression.type === 'JSXElement' || expression.type === 'JSXExpressionContainer'
 			? expression
 			: to_jsx_expression_container(expression, source);
-	return set_loc(b.jsx_fragment([child]), has_location(source) ? source : undefined);
+	const fragment = set_loc(b.jsx_fragment([child]), has_location(source) ? source : undefined);
+	return keep_directives(fragment, source);
 }
 
 /**
@@ -652,11 +655,23 @@ export function createJsxTransform(platform) {
 			ast = rewrite_class_name_attributes(ast, transform_context.typeOnly);
 		}
 
+		/** @type {Set<number>} */
+		const covered_lines = new Set();
+		if (transform_context.typeOnly) {
+			for (const comment of transform_context.comments ?? []) {
+				if (is_ts_suppression_directive(comment)) {
+					covered_lines.add(get_directive_line(comment, source));
+				}
+			}
+			if (covered_lines.size > 0) ast = unwrap_directive_blocks(ast);
+		}
+
 		if (transform_context.typeOnly && platform.componentTypes) {
 			ast = add_component_types(
 				ast,
 				platform.componentTypes,
 				options?.moduleId ?? (filename ?? '').replace(/^.*[\\/]/, ''),
+				covered_lines,
 			);
 		}
 
@@ -722,6 +737,7 @@ export function createJsxTransform(platform) {
 				) {
 					expression = wrap_lowered_value_in_fragment(expression, node);
 				}
+				expression = keep_directives(expression, node);
 				for (const statement of take_style_ref_statements(target)) {
 					add_jsx_setup_declaration(expression, statement);
 				}
@@ -756,9 +772,12 @@ export function createJsxTransform(platform) {
 				const inner = /** @type {AST.TSRXJSXElement} */ (next() ?? node);
 				const in_jsx_child = in_jsx_child_context(path);
 				const hook = platform.hooks?.transformElement;
-				const produced = hook
-					? hook(inner, state, raw_children)
-					: to_jsx_element(inner, state, raw_children, in_jsx_child);
+				const produced = keep_directives(
+					hook
+						? hook(inner, state, raw_children)
+						: to_jsx_element(inner, state, raw_children, in_jsx_child),
+					node,
+				);
 				// A host element carrying `ref` plus a spread lowers to a generated
 				// `let X = __normalize_spread_props_for_ref_attr(…)` that rides on the
 				// element's metadata for a later pass to hoist. Only the render-block
@@ -1272,7 +1291,7 @@ function lower_code_block_stream_node(block, transform_context) {
 		return [b.block(statements, block_loc)];
 	}
 
-	const iife = b.call(b.arrow([], b.block(statements, block_loc)));
+	const iife = keep_directives(b.call(b.arrow([], b.block(statements, block_loc))), block);
 	return [to_jsx_expression_container(iife, block)];
 }
 
@@ -1401,6 +1420,8 @@ function build_render_statements(
 			);
 		} else if (return_arg.type !== 'JSXFragment') {
 			return_arg = wrap_lowered_value_in_fragment(return_arg, source_authored_fragment);
+		} else {
+			return_arg = keep_directives(return_arg, source_authored_fragment);
 		}
 	}
 	if (return_arg || (return_null_when_empty && !has_terminal_return)) {
@@ -1754,16 +1775,19 @@ function transform_jsx_code_block(node, { state, path, visit }) {
 		return block;
 	}
 
-	const expression = b.call(
-		b.arrow(
-			[],
-			b.block(
-				mark_native_pretransformed_jsx(
-					build_render_statements(body_nodes, true, state, render_authored_fragment),
+	const expression = keep_directives(
+		b.call(
+			b.arrow(
+				[],
+				b.block(
+					mark_native_pretransformed_jsx(
+						build_render_statements(body_nodes, true, state, render_authored_fragment),
+					),
+					node_loc,
 				),
-				node_loc,
 			),
 		),
+		node,
 	);
 
 	// Setup statements were carried over verbatim, so re-visit the lowered
@@ -6132,6 +6156,15 @@ function inner_text_location(node, lead, trail) {
  */
 function to_jsx_child(node, transform_context) {
 	if (!node) return node;
+	return keep_directives(lower_render_child(node, transform_context), node);
+}
+
+/**
+ * @param {AST.Node} node
+ * @param {TransformContext} transform_context
+ * @returns {AST.Node}
+ */
+function lower_render_child(node, transform_context) {
 	switch (node.type) {
 		case 'JSXElement':
 			if (is_native_tsrx_node(node)) {
