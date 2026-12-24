@@ -18,7 +18,7 @@ import {
 	render_children,
 } from '../utils/ast.js';
 import * as b from '../utils/builders.js';
-import { clone_ast_node } from './jsx/ast-builders.js';
+import { clone_ast_node, keep_directives } from './jsx/ast-builders.js';
 import { is_intrinsic_tag, jsx_tag_root } from './jsx/index.js';
 
 /** The name `renders`, `renders?` and `renders*` have as a type, by operator. */
@@ -93,7 +93,7 @@ type __RendersMaybe<C extends __TsrxRenderable, U = undefined> = (__TsrxElement 
 type __RendersMany<C extends __TsrxRenderable, U = undefined> = (__TsrxElement & ({ readonly __tsrx_rendered: __TsrxKeys<C, __TsrxCount> } | __RenderedNothing)) | null | U | false | ${list}<__RendersMany<C>>;
 type __TsrxOf<T, N> = T extends null | undefined | false | __RenderedNothing ? never
 	: T extends { readonly __tsrx_rendered: infer R } ? __TsrxCounted<R, N>
-	: T extends readonly (infer I)[] ? __TsrxOf<I, 'many'>
+	: T extends readonly (infer I)[] ? __TsrxOf<[T] extends [I] ? Exclude<I, readonly unknown[]> : I, 'many'>
 	: {};
 type __TsrxLeast<T> = Extract<T, null | undefined | false> extends never ? 'one' : 'maybe';
 type __TsrxThrough<T> = [__TsrxOf<T, 'one'>] extends [never] ? __RenderedNothing : { readonly __tsrx_rendered: __TsrxOf<T, __TsrxLeast<T>> };
@@ -130,6 +130,7 @@ declare function __tsrx_returned(element: unknown, rendered: unknown): any;
 declare function __tsrx_block<E, const K>(element: E, rendered: K): __TsrxTyped<K> extends true ? K : E;
 declare function __tsrx_slot<const C>(component: C): __TsrxSlot<C>;
 declare function __tsrx_leaf<S, const V extends S>(slot: S, value: { readonly [name: string]: V }): V;
+declare function __tsrx_checked<E>(check: unknown, element: E): E;
 declare function __tsrx_each<T, R>(items: Iterable<T> | ArrayLike<T> | null | undefined | false, render: (item: T, index: number) => R): readonly R[];
 ${
 	binding
@@ -301,15 +302,19 @@ function type_parameter_names(path) {
  * otherwise, so other modules check as they did.
  *
  * The added code has no mappings, except for the names an error should land on.
+ * An error in the outline is on another line than its element, where a
+ * `@ts-expect-error` comment over the element doesn't reach. So the outline
+ * leaves out the check of such an element, which then goes next to it.
  *
  * Copy-on-write: a module with nothing to add is returned as it is.
  *
  * @param {AST.Program} ast
  * @param {ComponentTypesPlatform} platform
  * @param {string} module_id what tells the module's components from another's
+ * @param {Set<number>} [covered_lines] the source lines a directive covers
  * @returns {AST.Program}
  */
-export function add_component_types(ast, platform, module_id) {
+export function add_component_types(ast, platform, module_id, covered_lines = new Set()) {
 	if (platform.binding) ast = name_operands(ast);
 	const { scopes } = create_scopes(
 		ast,
@@ -317,7 +322,7 @@ export function add_component_types(ast, platform, module_id) {
 		null,
 		/** @type {any} */ ({ collect: true, errors: [], comments: [] }),
 	);
-	const types = new ComponentTypes(scopes, platform, module_id);
+	const types = new ComponentTypes(scopes, platform, module_id, covered_lines);
 	const result = /** @type {AST.Program} */ (types.add(ast));
 	let declarations = helper_declarations(platform, helper_names(result));
 	if (!declarations) return result;
@@ -415,9 +420,16 @@ class ComponentTypes {
 	 * @param {Map<AST.Node, ScopeInterface>} scopes
 	 * @param {ComponentTypesPlatform} platform
 	 * @param {string} module_id
+	 * @param {Set<number>} covered_lines
 	 */
-	constructor(scopes, platform, module_id) {
+	constructor(scopes, platform, module_id, covered_lines) {
 		this.module_id = module_id;
+		this.covered_lines = covered_lines;
+		/**
+		 * The checks an outline leaves out, by where their nodes start.
+		 * @type {Map<number, AST.Expression>}
+		 */
+		this.checks = new Map();
 		this.scopes = scopes;
 		this.platform = platform;
 	}
@@ -478,9 +490,9 @@ class ComponentTypes {
 							);
 						}
 						if (allows_undefined(fn)) render = self.defined(render);
-						return render === visited.render
-							? visited
-							: { ...visited, render: b.jsx_expression_container(render) };
+						if (render === visited.render) return visited;
+						render = keep_directives(render, node.render);
+						return { ...visited, render: b.jsx_expression_container(render) };
 					},
 					ReturnStatement(node, { next, path }) {
 						const visited = /** @type {AST.ReturnStatement} */ (next() ?? node);
@@ -745,8 +757,12 @@ class ComponentTypes {
 		if (!is_value_position(node, path)) return visited;
 		if (!wants_type(node, path, state.scope)) return visited;
 		const fn = returning_function(path);
-		if (passes_children(fn)) return this.children_returned(node, visited, state.scope, fn);
-		return this.wrap(node, visited, state.scope, clause_slot(returning_function(path)));
+		return keep_directives(
+			passes_children(fn)
+				? this.children_returned(node, visited, state.scope, fn)
+				: this.wrap(node, visited, state.scope, clause_slot(fn)),
+			node,
+		);
 	}
 
 	/**
@@ -789,7 +805,7 @@ class ComponentTypes {
 	 * @param {any} element
 	 */
 	move_comments(element) {
-		let { openingElement, metadata } = element;
+		let { openingElement } = element;
 		/** @type {any[]} */
 		const children = [];
 		/** The place in `children` of the child before, or -1 for the opening tag. */
@@ -814,9 +830,8 @@ class ComponentTypes {
 			if (before < 0) openingElement = moved;
 			else children[before] = moved;
 			children.length = before + 1;
-			metadata = { ...metadata, keeps_lines: true };
 		}
-		return { ...element, openingElement, children, metadata };
+		return { ...element, openingElement, children };
 	}
 
 	/**
@@ -852,15 +867,42 @@ class ComponentTypes {
 			const kids = this.kids(node, scope, slot);
 			return b.call(
 				this.callee('__tsrx_fragment', node),
-				visited,
+				this.place_checks(visited),
 				unchecked(kids?.expression ?? b.id('undefined')),
 			);
 		}
+		const { expression } = this.outline(node, scope, slot);
 		return b.call(
 			this.callee('__tsrx_block', node),
-			visited,
-			unchecked(this.outline(node, scope, slot).expression),
+			this.place_checks(visited),
+			unchecked(expression),
 		);
+	}
+
+	/**
+	 * Puts each check the last outline left out next to its node.
+	 *
+	 * @param {any} visited what the outline is of, in the output
+	 */
+	place_checks(visited) {
+		const { checks } = this;
+		if (checks.size === 0) return visited;
+		this.checks = new Map();
+		/** @param {any} node @param {any} context */
+		const place = (node, { next, path }) => {
+			const check = checks.get(node.start);
+			const inner = next() ?? node;
+			if (!check) return inner;
+			const container = node.type === 'JSXExpressionContainer';
+			const checked = keep_directives(
+				b.call('__tsrx_checked', check, container ? inner.expression : inner),
+				node,
+			);
+			return !container && path.at(-1)?.type === 'JSXExpressionContainer'
+				? checked
+				: b.jsx_expression_container(checked);
+		};
+		return walk(visited, null, { JSXElement: place, JSXExpressionContainer: place });
 	}
 
 	/**
@@ -884,7 +926,11 @@ class ComponentTypes {
 					b.arrow([b.id(name)], expression),
 				)
 			: expression;
-		return b.call(this.callee('__tsrx_returned', node), visited, unchecked(outline));
+		return b.call(
+			this.callee('__tsrx_returned', node),
+			this.place_checks(visited),
+			unchecked(outline),
+		);
 	}
 
 	/**
@@ -999,8 +1045,15 @@ class ComponentTypes {
 	outline(node, scope, slot) {
 		scope = this.scopes.get(node) ?? scope;
 		/** @param {Outline} outline @returns {Outline} */
-		const checked = (outline) =>
-			slot ? { ...outline, expression: leaf(slot, node, outline.expression) } : outline;
+		const checked = (outline) => {
+			if (!slot) return outline;
+			const check = leaf(slot, node, outline.expression);
+			if (node.type === 'JSXText' || !this.covered_lines.has(node.loc?.start.line)) {
+				return { ...outline, expression: check };
+			}
+			this.checks.set(node.start, check);
+			return { ...plain(), expression: clone_ast_node(slot, false) };
+		};
 		switch (node.type) {
 			case 'JSXElement': {
 				const { name } = node.openingElement;

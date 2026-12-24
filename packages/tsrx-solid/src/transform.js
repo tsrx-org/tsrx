@@ -64,6 +64,7 @@ import {
 	is_component_like_element,
 	is_bare_render_expression,
 	is_jsx_child,
+	keep_directives,
 	set_loc,
 	summarize_switch_case,
 	isTemplateIfNode as is_template_if_node,
@@ -318,6 +319,15 @@ const CONTROL_FLOW_LOCALS = {
  */
 function to_jsx_child(node, transform_context) {
 	if (!node) return node;
+	return keep_directives(lower_render_child(node, transform_context), node);
+}
+
+/**
+ * @param {AST.Node} node
+ * @param {TransformContext} transform_context
+ * @returns {AST.Node}
+ */
+function lower_render_child(node, transform_context) {
 	switch (node.type) {
 		case 'JSXCodeBlock':
 			// Rendered as an expression child: the walker later lowers the block

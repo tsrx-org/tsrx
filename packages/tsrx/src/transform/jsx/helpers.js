@@ -11,9 +11,14 @@ import {
 	should_preserve_jsx_tooling_comment,
 } from '../../comment-utils.js';
 import { build_source_line_offsets } from '../../source-map-utils.js';
-import { has_location, is_organized_import } from '../../utils/ast.js';
+import {
+	child_nodes,
+	has_location,
+	is_layout_whitespace,
+	is_organized_import,
+} from '../../utils/ast.js';
 import { with_deferred_imports } from '../imports.js';
-import { get_directive_line, print_on_directive_line } from './directive-line.js';
+import { get_directive_line, print_on_directive_line, UNCHECKED_RANGE } from './directive-line.js';
 
 /**
  * Zimmerframe provides `path` as the ancestor chain. A native template node in
@@ -171,7 +176,7 @@ export function tsx_with_ts_locations(
 		) {
 			return;
 		}
-		const key = `${comment.start}:${comment.end}:${comment.type}:${comment.value}`;
+		const key = comment_key(comment);
 		if (emitted_comments.has(key)) return;
 		emitted_comments.add(key);
 		if (comment.loc) context.location(comment.loc.start.line, comment.loc.start.column);
@@ -193,7 +198,7 @@ export function tsx_with_ts_locations(
 		if (!emitted_comments || !preserve_owner_comments) return;
 		for (const comment of /** @type {AST.CommentWithLocation[]} */ (node.innerComments ?? [])) {
 			if (!should_preserve_jsx_tooling_comment(comment) || comment.value.includes('*/')) continue;
-			const key = `${comment.start}:${comment.end}:${comment.type}:${comment.value}`;
+			const key = comment_key(comment);
 			if (emitted_comments.has(key)) continue;
 			emitted_comments.add(key);
 			if (comment.loc) context.location(comment.loc.start.line, comment.loc.start.column);
@@ -217,7 +222,7 @@ export function tsx_with_ts_locations(
 		if (!emitted_comments || source === undefined || !is_organized_import(node)) return;
 		let end = /** @type {number} */ (node.end);
 		for (const comment of get_line_comments_after(node, source)) {
-			emitted_comments.add(`${comment.start}:${comment.end}:${comment.type}:${comment.value}`);
+			emitted_comments.add(comment_key(comment));
 			context.write(source.slice(end, comment.start));
 			context.location(comment.loc.start.line, comment.loc.start.column);
 			context.write(source.slice(comment.start, comment.end));
@@ -249,7 +254,7 @@ export function tsx_with_ts_locations(
 	 * the node starts.
 	 */
 	const write_leading_comments = (node, context) => {
-		if (!node.leadingComments || !is_comment_owner(node) || !node.loc) return false;
+		if (!node.leadingComments || !node.loc) return false;
 		const start_line = node.loc.start.line;
 		/** @type {Array<{ comment: AST.CommentWithLocation, kept: boolean }>} */
 		const written = [];
@@ -273,6 +278,115 @@ export function tsx_with_ts_locations(
 				get_directive_line(comment, source) === start_line;
 		}
 		return covers_node;
+	};
+
+	/** Whether the type view has a directive, so that its lines matter. */
+	const has_directives =
+		preserve_owner_comments &&
+		source !== undefined &&
+		/** @type {AST.CommentWithLocation[]} */ (comments).some(is_ts_suppression_directive);
+
+	/**
+	 * The template node whose leading directive `node` prints: an element, a
+	 * fragment, what the compiler made of one or of a block
+	 * (`metadata.comments_from`), or a `return` the compiler added to one.
+	 * @param {AST.Node} node
+	 * @returns {AST.NodeWithLocation & AST.Node | null}
+	 */
+	const get_directive_owner = (node) => {
+		if (node.type === 'ReturnStatement') {
+			if (!node.argument || keyword_node(node, 'return', source).loc) return null;
+			node = node.argument;
+		}
+		const owner =
+			node.metadata?.comments_from ??
+			(node.type === 'JSXElement' || node.type === 'JSXFragment' ? node : null);
+		if (!owner?.leadingComments || !has_location(owner)) return null;
+		const leads = owner.leadingComments.some(
+			(comment) =>
+				has_location(comment) &&
+				is_ts_suppression_directive(comment) &&
+				comment.loc.end.line !== owner.loc.start.line &&
+				!emitted_comments?.has(comment_key(comment)),
+		);
+		return leads ? owner : null;
+	};
+
+	/**
+	 * Print a node after the directive that leads `owner`, which the node stands
+	 * for, with nothing after it on the line the directive covers.
+	 * @param {AST.Node} node
+	 * @param {AST.Node & AST.NodeWithLocation} owner
+	 * @param {ESRap.Context} context
+	 */
+	const print_after_directive = (node, owner, context) => {
+		// A line break can go before a statement, but not before any expression.
+		const wrap = node.type !== 'ReturnStatement';
+		if (wrap) {
+			context.write('(');
+			context.newline();
+		}
+		write_leading_comments(owner, context);
+		print_on_line(node, owner, owner.loc.start.line, context);
+		if (wrap) {
+			context.newline();
+			context.write(')');
+		}
+	};
+
+	/**
+	 * @param {AST.Node} node
+	 * @param {AST.Node} owner the authored node on the line that `node` stands for
+	 * @param {number} start
+	 * @param {ESRap.Context} context
+	 */
+	const print_on_line = (node, owner, start, context) => {
+		if (!base_visitor || source === undefined) return;
+		const covered = { start, end: get_last_covered_line(owner, start) };
+		print_on_directive_line(node, context, covered, source, visitors, base_visitor);
+	};
+
+	/**
+	 * Print an element or a fragment with each child that starts a line in the
+	 * source at the start of a line, since TypeScript applies a directive to all
+	 * of the next line. The compilers drop the line breaks between children,
+	 * which render nothing.
+	 * @param {AST.TSRXJSXElement | AST.TSRXJSXFragment} node
+	 * @param {ESRap.Context} context
+	 */
+	const print_children_on_lines = (node, context) => {
+		const [opening, closing] =
+			node.type === 'JSXElement'
+				? [node.openingElement, node.closingElement]
+				: [node.openingFragment, node.closingFragment];
+		context.visit(opening);
+		context.indent();
+		/** @type {AST.Node} */
+		let previous = opening;
+		for (const child of /** @type {AST.Node[]} */ (node.children)) {
+			if (is_layout_whitespace(child)) continue;
+			const start = get_line(child, 'start');
+			if (start !== get_line(previous, 'end')) context.newline();
+			const directive = get_inner_directive(previous);
+			if (
+				directive &&
+				child.type === 'JSXExpressionContainer' &&
+				start === get_directive_line(directive, /** @type {string} */ (source))
+			) {
+				print_on_line(child, child, start, context);
+			} else if (get_directive_owner(child)) {
+				context.write('{');
+				context.visit(child);
+				context.write('}');
+			} else {
+				context.visit(child);
+			}
+			previous = child;
+		}
+		context.dedent();
+		if (!closing) return;
+		if (get_line(closing, 'start') !== get_line(previous, 'end')) context.newline();
+		context.visit(closing);
 	};
 
 	/**
@@ -783,8 +897,10 @@ export function tsx_with_ts_locations(
 			}
 			context.write('>');
 		},
-		JSXElement: (node, context) => print_element(base.JSXElement, node, context),
-		JSXFragment: (node, context) => print_element(base.JSXFragment, node, context),
+		JSXElement: (node, context) =>
+			print_element(has_directives ? print_children_on_lines : base.JSXElement, node, context),
+		JSXFragment: (node, context) =>
+			print_element(has_directives ? print_children_on_lines : base.JSXFragment, node, context),
 		MemberExpression: (node, context) =>
 			print_with_element_operand(base.MemberExpression, node, node.object, context),
 		CallExpression: (node, context) =>
@@ -869,12 +985,21 @@ export function tsx_with_ts_locations(
 			const range = type_only && source !== undefined ? get_unchecked_range(node) : null;
 			if (range) context.location(marker_line, range.start);
 			mark_semicolon_free(node);
-			const covered = preserve_owner_comments && write_leading_comments(node, context);
+			const owner = has_directives ? get_directive_owner(node) : null;
+			const covered =
+				!owner &&
+				preserve_owner_comments &&
+				is_comment_owner(node) &&
+				write_leading_comments(node, context);
 			// esrap's `_` maps the start and end of every located node. A program's
 			// start would map the source's first character to an import a target
 			// adds before the first statement.
-			if (covered && base_visitor && source !== undefined && node.loc) {
-				print_on_directive_line(node, context, node.loc.start.line, source, visitors, base_visitor);
+			if (owner) {
+				print_after_directive(node, owner, context);
+			} else if (covered && base_visitor && source !== undefined && node.loc) {
+				const { line } = node.loc.start;
+				const lines = { start: line, end: line };
+				print_on_directive_line(node, context, lines, source, visitors, base_visitor);
 			} else if (base_visitor && node.type !== 'Program') {
 				base_visitor(node, context, visit);
 			} else {
@@ -918,6 +1043,56 @@ export function tsx_with_ts_locations(
 	return visitors;
 }
 
+/** @param {AST.CommentWithLocation} comment */
+function comment_key(comment) {
+	return `${comment.start}:${comment.end}:${comment.type}:${comment.value}`;
+}
+
+/**
+ * The source line where a node starts or ends. A container the compiler made
+ * has no location, so the code in it gives the line.
+ * @param {AST.Node} node
+ * @param {'start' | 'end'} side
+ * @returns {number | undefined}
+ */
+function get_line(node, side) {
+	if (node.loc) return node.loc[side].line;
+	const lines = child_nodes(node)
+		.map((child) => get_line(child, side))
+		.filter((line) => line !== undefined);
+	if (lines.length === 0) return undefined;
+	return side === 'start' ? Math.min(...lines) : Math.max(...lines);
+}
+
+/**
+ * The directive between two JSX children, or at the end of what comes before
+ * one (see `move_comments` in `component-types.js`).
+ * @param {AST.Node} node
+ * @returns {AST.CommentWithLocation | undefined}
+ */
+function get_inner_directive(node) {
+	const { innerComments } =
+		node.type === 'JSXExpressionContainer' && node.expression.type === 'JSXEmptyExpression'
+			? node.expression
+			: node;
+	return innerComments?.filter(has_location).findLast(is_ts_suppression_directive);
+}
+
+/**
+ * The last source line of what a directive over `line` covers: an opening tag
+ * prints on one line, so a directive before an element covers all of its tag.
+ * @param {AST.Node} node an element, or code that holds the one on that line
+ * @param {number} line
+ * @returns {number}
+ */
+function get_last_covered_line(node, line) {
+	if (node.type === 'JSXElement') {
+		const { loc } = node.openingElement;
+		return loc && node.loc?.start.line === line ? loc.end.line : line;
+	}
+	return Math.max(line, ...child_nodes(node).map((child) => get_last_covered_line(child, line)));
+}
+
 /**
  * The generated code of a node an error can't be reported in, or of a name in
  * such code that one can, marked in the source map on a line after the
@@ -929,8 +1104,6 @@ function get_unchecked_range(node) {
 	const { unchecked, checked } = node.metadata ?? {};
 	return checked ? { start: 2, end: 3 } : unchecked ? UNCHECKED_RANGE : null;
 }
-
-const UNCHECKED_RANGE = { start: 0, end: 1 };
 
 /** @param {string} source */
 export function unchecked_marker_line(source) {

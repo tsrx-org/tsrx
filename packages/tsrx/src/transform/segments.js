@@ -1942,6 +1942,7 @@ export function convert_source_map_to_mappings(
 		_(node, { visit, path }) {
 			add_line_comments_mapping(node);
 			add_preserved_comment_mappings(node);
+			add_preserved_comment_mappings(node.metadata?.comments_from);
 			if (node.metadata?.wraps_child) push_wrapped_child_mapping(node);
 			if (node.metadata?.maps_errors) push_type_query_mapping(node);
 			if (node.metadata?.maps_ends !== undefined) {

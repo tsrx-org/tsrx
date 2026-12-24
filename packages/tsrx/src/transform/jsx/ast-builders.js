@@ -1,6 +1,7 @@
 /** @import * as AST from 'estree' */
 /** @import * as ESTreeJSX from 'estree-jsx' */
 
+import { is_ts_suppression_directive } from '../../comment-utils.js';
 import * as b from '../../utils/builders.js';
 import { has_location, is_ast_node } from '../../utils/ast.js';
 import { IDENTIFIER_OBFUSCATION_PREFIX } from '../../identifier-utils.js';
@@ -26,6 +27,26 @@ export function set_loc(node, source_node) {
 		return b.set_location(node, source_node, true);
 	}
 	return node;
+}
+
+/**
+ * What the compiler made of a template node, with the node's leading comments
+ * if one is a directive (`// @ts-expect-error`), which the type-only print puts
+ * before it (see `get_directive_owner` in `helpers.js`).
+ *
+ * @template {AST.Node} T
+ * @param {T} result
+ * @param {AST.Node} node
+ * @returns {T}
+ */
+export function keep_directives(result, node) {
+	if (result === /** @type {AST.Node} */ (node)) return result;
+	if (!node.leadingComments?.filter(has_location).some(is_ts_suppression_directive)) return result;
+	if (result.type === 'JSXExpressionContainer') {
+		return { ...result, expression: keep_directives(result.expression, node) };
+	}
+	const path = result.metadata?.path ?? [];
+	return { ...result, metadata: { ...result.metadata, path, comments_from: node } };
 }
 
 /**

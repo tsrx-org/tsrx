@@ -97,8 +97,7 @@ function is_tooling_comment_container(node) {
  * without an empty `{}` that separates nothing. An empty `{}` between two texts
  * stays, since it keeps them apart as in TSX (a comment between children), and
  * so does one holding a tooling comment, with the line breaks around it, which
- * keep the comment on the line before the child it's about. An element that had
- * one moved (`move_comments` in `component-types.js`) keeps all its line breaks.
+ * keep the comment on the line before the child it's about.
  * @param {AST.Node} node
  * @returns {AST.Node[]}
  */
@@ -107,7 +106,6 @@ export function render_children(node) {
 	const kept = children.filter(
 		(child, index) =>
 			!is_layout_whitespace(child) ||
-			node.metadata?.keeps_lines ||
 			is_tooling_comment_container(children[index - 1]) ||
 			is_tooling_comment_container(children[index + 1]),
 	);

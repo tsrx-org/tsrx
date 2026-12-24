@@ -309,8 +309,8 @@ export function Blocks({ on }: { on: boolean }) @{
 `;
 
 /**
- * A `@ts-expect-error` between children covers the line after it, and no other.
- * One with nothing to cover is an error itself.
+ * A `@ts-expect-error` between children, or before what a block renders, covers
+ * the line after it, and no other. One with nothing to cover is an error itself.
  */
 export const SUPPRESSED_CASES = `import { Bar, MenuItem } from 'library';
 
@@ -378,7 +378,127 @@ export component Suppressed(on: boolean) @{
 			{/* @ts-expect-error */}
 			<Bar />
 		</Menu>
+		<Menu>
+			@if (on) {
+				// @ts-expect-error
+				<Bar />
+			} @else {
+				<Bar /> // ERROR TS2322 <Bar
+			}
+			<Bar />{/* ERROR TS2322 <Bar */}
+		</Menu>
+		<Menu>
+			{/* @ts-expect-error */}{/* ERROR TS2578 /* @ts-expect-error */}
+			@if (on) {
+				<Bar /> // ERROR TS2322 <Bar
+			}
+		</Menu>
+		<Menu>
+			<>
+				{/* @ts-expect-error */}
+				<Bar />
+				<Bar />{/* ERROR TS2322 <Bar */}
+			</>
+			@for (const id of ['a']) {
+				const title = id;
+				// @ts-expect-error
+				<p
+					{title}
+				/>
+			}
+		</Menu>
 	</>
+}
+
+export component Clause(on: boolean) renders MenuItem @{
+	@if (on) {
+		// @ts-expect-error
+		<Bar />
+	} @else {
+		// @ts-expect-error // ERROR TS2578 // @ts-expect-error
+		<MenuItem />
+	}
+}
+
+export component Body() renders MenuItem @{
+	// @ts-expect-error
+	<Bar />
+}
+`;
+
+/** The same in a module that declares no component. */
+export const SUPPRESSED_FUNCTION_CASES = `function Item(props: { label: string }) @{ <li>{props.label}</li> }
+function Plain(props: { children?: any }) @{ <ul>{props.children}</ul> }
+
+export function Children() @{
+	<>
+		<Plain>
+			{/* @ts-expect-error */}
+			<Item label={1} />
+			<Item label={1} />{/* ERROR TS2322 label */}
+			{/* @ts-expect-error */}
+			{Math.random() > 1 ? <Item label={1} /> : <Item label="a" />}
+
+			<Item label={1} />{/* ERROR TS2322 label */}
+		</Plain>
+		<ul>
+			<li />
+			{/* @ts-expect-error */}{/* ERROR TS2578 /* @ts-expect-error */}
+			<Item label="a" />
+			<Item label={1} />{/* ERROR TS2322 label */}
+		</ul>
+	</>
+}
+
+export function Blocks(props: { on: boolean; id: number }) @{
+	<ul>
+		@if (props.on) {
+			// @ts-expect-error
+			<Item label={1} />
+		} @else {
+			{/* @ts-expect-error */}
+			<Item label={1} />
+		}
+		@for (const id of [1, 2]) {
+			const label = id;
+			/* @ts-ignore */
+			<Item {label} />
+		} @empty {
+			// @ts-expect-error // ERROR TS2578 // @ts-expect-error
+			<Item label="a" />
+		}
+		@switch (props.id) {
+			@case 1: {
+				// @ts-expect-error
+				<Item
+					label={1}
+				/>
+			}
+			@default: {
+				<Item label={1} /> // ERROR TS2322 label
+			}
+		}
+		@try {
+			// @ts-expect-error
+			<Item label={1} />
+		} @catch (e) {
+			// @ts-expect-error
+			@if (props.nope) {
+				<Item label={1} /> // ERROR TS2322 label
+			}
+		}
+	</ul>
+}
+
+export function Returned(props: { on: boolean }) {
+	const item = (
+		// @ts-expect-error
+		<Item label={1} />
+	);
+	return (
+		// @ts-expect-error
+		<Item label={item} />
+	);
 }
 `;
 

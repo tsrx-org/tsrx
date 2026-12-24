@@ -240,6 +240,7 @@ export {
 	is_bare_render_expression,
 	is_component_jsx_name,
 	is_jsx_child,
+	keep_directives,
 	set_loc,
 	summarize_switch_case,
 } from './transform/jsx/ast-builders.js';
