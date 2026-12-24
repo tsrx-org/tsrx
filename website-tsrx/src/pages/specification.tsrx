@@ -1266,6 +1266,11 @@ export function SpecificationPage() @{
 								<code>{FUNCTION_ENTRY_GRAMMAR}</code>
 							</pre>
 							<p class="section-body muted">
+								On a target that compiles component declarations, they are the recommended way to
+								write a component. Function components remain valid, for compatibility and
+								migration.
+							</p>
+							<p class="section-body muted">
 								Class methods, object methods, arrow functions, and function expressions all remain
 								ordinary TypeScript constructs. Hosts may choose which TSRX-producing functions are
 								considered components.

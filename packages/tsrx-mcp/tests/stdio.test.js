@@ -145,7 +145,7 @@ describe('@tsrx/mcp stdio server', () => {
 				uri: 'tsrx://docs/components.md',
 				mimeType: 'text/markdown',
 			});
-			expect(expect_text_content(docs.contents[0])).toContain('Function Components');
+			expect(expect_text_content(docs.contents[0])).toContain('# Components');
 
 			const target = await client.readResource({ uri: 'tsrx://targets/react.md' });
 			expect(expect_text_content(target.contents[0])).toContain('React target layer');

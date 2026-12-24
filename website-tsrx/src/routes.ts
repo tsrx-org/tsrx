@@ -241,6 +241,11 @@ export const routes = [
 		entry: '/src/pages/blog-removing-lazy-destructuring.tsrx',
 		layout,
 	}),
+	new RenderRoute({
+		path: '/blog/bringing-back-component',
+		entry: '/src/pages/blog-bringing-back-component.tsrx',
+		layout,
+	}),
 	new RenderRoute({ path: '/specification', entry: '/src/pages/specification.tsrx', layout }),
 	new RenderRoute({ path: '/playground', entry: '/src/pages/playground.tsrx', layout }),
 	new ServerRoute({

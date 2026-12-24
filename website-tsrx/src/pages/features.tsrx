@@ -3,12 +3,9 @@
 import { highlight_tsrx } from '../lib/code-highlight.ts';
 
 const COMPONENT_HTML = highlight_tsrx(
-	`export function Button({ label, onClick }: {
-  label: string;
-  onClick: () => void;
-}) @{
+	`export component Button(label: string, onClick: () => void) @{
   <>
-    // Ripple, Preact, Solid, and Vue host elements:
+    // Preact, Solid, Vue, and Hono host elements:
     <button class="btn" {onClick}>{label}</button>
 
     // React host elements:
@@ -24,8 +21,14 @@ const COMPONENT_HTML = highlight_tsrx(
 }`,
 );
 
+const FUNCTION_COMPONENT_HTML = highlight_tsrx(
+	`export function Button({ label }: { label: string }) @{
+  <button>{label}</button>
+}`,
+);
+
 const BAILOUT_HTML = highlight_tsrx(
-	`export function Counter() @{
+	`export component Counter() @{
   let count = 0;
 
   // Plain JS/TS control flow can live in nested functions.
@@ -41,8 +44,40 @@ const BAILOUT_HTML = highlight_tsrx(
 }`,
 );
 
+const PARAMETERS_HTML = highlight_tsrx(
+	`component Field(
+  label: string, // a required prop
+  hint?: string, // an optional prop
+  size: number = 20, // a default
+  'aria-label' as ariaLabel?: string, // a name that isn't an identifier
+  range as { min, max }: Range, // destructured
+  ...rest: InputProps // everything else
+) {
+  if (min > max) return null;
+
+  return <input title={hint ?? label} aria-label={ariaLabel} {size} {...rest} />;
+}`,
+);
+
+const RENDER_TYPES_HTML = highlight_tsrx(
+	`component Header(title: string) @{
+  <h1>{title}</h1>
+}
+
+component AccountHeader(name: string) renders Header @{
+  <Header title={name} />
+}
+
+component Page(header: renders Header, children: renders* Section) @{
+  <main>
+    {header}
+    {children}
+  </main>
+}`,
+);
+
 const TEMPLATE_STRUCTURE_HTML = highlight_tsrx(
-	`function ProductCard({ product }: { product: Product }) @{
+	`component ProductCard(product: Product) @{
   const name = product.name.trim();
   const price = money(product.price);
 
@@ -64,7 +99,7 @@ const TEMPLATE_STRUCTURE_HTML = highlight_tsrx(
 );
 
 const COMMENTS_HTML = highlight_tsrx(
-	`function Menu({ showAdmin }: { showAdmin: boolean }) @{
+	`component Menu(showAdmin: boolean) @{
   <nav>
     // Comments can sit between template children.
     <a href="/">Home</a>
@@ -81,7 +116,7 @@ const COMMENTS_HTML = highlight_tsrx(
 );
 
 const COMMENT_TEXT_HTML = highlight_tsrx(
-	`function Samples() @{
+	`component Samples() @{
   <main>
     <div>&#47;* something */</div> // renders /* something */
     <div>
@@ -94,7 +129,7 @@ const COMMENT_TEXT_HTML = highlight_tsrx(
 );
 
 const IF_HTML = highlight_tsrx(
-	`function StatusBadge({ status }: { status: 'active' | 'idle' | 'offline' }) @{
+	`component StatusBadge(status: 'active' | 'idle' | 'offline') @{
   @if (status === 'active') {
     <span class="badge active">Online</span>
   } @else if (status === 'idle') {
@@ -106,7 +141,7 @@ const IF_HTML = highlight_tsrx(
 );
 
 const FOR_HTML = highlight_tsrx(
-	`function TodoList({ items }: { items: Todo[] }) @{
+	`component TodoList(items: Todo[]) @{
   const visibleItems = items.filter((item) => !item.hidden);
 
   <ul>
@@ -120,7 +155,7 @@ const FOR_HTML = highlight_tsrx(
 );
 
 const TRY_HTML = highlight_tsrx(
-	`function SafeProfile({ userId }: { userId: string }) @{
+	`component SafeProfile(userId: string) @{
   @try {
     <UserProfile id={userId} />
   } @catch (error) {
@@ -132,7 +167,7 @@ const TRY_HTML = highlight_tsrx(
 );
 
 const TRY_RESET_HTML = highlight_tsrx(
-	`export function RetryBoundary() @{
+	`export component RetryBoundary() @{
   @try {
     <ComponentThatMightFail />
   } @catch (e, reset) {
@@ -145,7 +180,7 @@ const TRY_RESET_HTML = highlight_tsrx(
 );
 
 const SWITCH_HTML = highlight_tsrx(
-	`function StatusMessage({ status }: { status: string }) @{
+	`component StatusMessage(status: string) @{
   @switch (status) {
     @case 'loading': {
       <p>Loading...</p>
@@ -169,7 +204,7 @@ const SHORTHAND_HTML = highlight_tsrx(
 );
 
 const SCOPING_HTML = highlight_tsrx(
-	`function App() @{
+	`component App() @{
   const name = 'World';
 
   <div>@{
@@ -193,7 +228,7 @@ const CHILDREN_HTML = highlight_tsrx(
 );
 
 const RENDER_PROPS_HTML = highlight_tsrx(
-	`function App({ items }: { items: Item[] }) @{
+	`component App(items: Item[]) @{
   function renderItem(item: Item) {
     return <li>{item.label}</li>;
   }
@@ -205,7 +240,7 @@ const RENDER_PROPS_HTML = highlight_tsrx(
 const ASYNC_BOUNDARY_HTML = highlight_tsrx(
 	`const UserProfile = lazy(() => import('./UserProfile.tsrx'));
 
-export function App() @{
+export component App() @{
   @try {
     <UserProfile id={1} />
   } @pending {
@@ -217,21 +252,15 @@ export function App() @{
 );
 
 const DYNAMIC_HTML = highlight_tsrx(
-	`type PanelProps = {
-  as?: 'section' | 'article';
-  item: Item;
-  expanded: boolean;
-};
-
-function Summary({ item }: { item: Item }) @{
+	`component Summary(item: Item) @{
   <p>{item.summary}</p>
 }
 
-function Details({ item }: { item: Item }) @{
+component Details(item: Item) @{
   <article>{item.body}</article>
 }
 
-export function Panel({ as = 'section', item, expanded }: PanelProps) @{
+export component Panel(item: Item, expanded: boolean, as: 'section' | 'article' = 'section') @{
   const Body = expanded ? Details : Summary;
 
   <{as} className="panel">
@@ -241,7 +270,7 @@ export function Panel({ as = 'section', item, expanded }: PanelProps) @{
 );
 
 const SCOPED_STYLES_HTML = highlight_tsrx(
-	`function Panel() @{
+	`component Panel() @{
   <>
     <style>
       /* scope A: this fragment's children list */
@@ -268,7 +297,7 @@ const SCOPED_STYLES_HTML = highlight_tsrx(
 );
 
 const STYLE_FRAGMENT_HTML = highlight_tsrx(
-	`function Note({ open }: { open: boolean }) @{
+	`component Note(open: boolean) @{
   <div>
     @if (open) {
       // Error: two output nodes in one branch.
@@ -280,7 +309,7 @@ const STYLE_FRAGMENT_HTML = highlight_tsrx(
   </div>
 }
 
-function Note({ open }: { open: boolean }) @{
+component Note(open: boolean) @{
   <div>
     @if (open) {
       // Works: one output node, a fragment holding the block and the <p>.
@@ -296,7 +325,7 @@ function Note({ open }: { open: boolean }) @{
 );
 
 const CONTROL_FLOW_STYLES_HTML = highlight_tsrx(
-	`function Status({ ready }: { ready: boolean }) @{
+	`component Status(ready: boolean) @{
   <>
     <style>
       .status { padding: 0.5rem; }
@@ -331,13 +360,13 @@ const THEME_CLASS_HTML = highlight_tsrx(
 // theme.$class -> 'tsrx-1a2b3c4d'
 // theme.dark   -> 'tsrx-1a2b3c4d dark'
 
-function Badge({ class: className }: { class?: string }) @{
+component Badge(class as className?: string) @{
   <span class={'badge ' + (className ?? '')}>New</span>
 }
 
-function App() @{
+component App() @{
   <>
-    // Ripple, Preact, Solid, and Vue component props:
+    // Preact, Solid, Vue, and Hono component props:
     <Badge class={theme.dark} />
 
     // React component props:
@@ -349,7 +378,7 @@ function App() @{
 const STYLE_APPLY_HTML = highlight_tsrx(
 	`import { theme } from './theme.tsrx';
 
-export function Panel() @{
+export component Panel() @{
   <>
     <style apply={theme}>
       /* scope A; also stamps theme.$class on every element of A */
@@ -371,7 +400,7 @@ export function Panel() @{
   </>
 }
 
-export function Card() @{
+export component Card() @{
   <>
     // Self-closed: applies the theme, declares no rules of its own.
     <style apply={theme} />
@@ -401,16 +430,18 @@ const spacing = <style>
 // A self-closed assigned block bundles themes without CSS of its own.
 export const bundle = <style apply={[spacing, accent]} />;
 
-export function Composed() @{
-  <style apply={[spacing, accent]} />
-  <div>
-    <p>Blue system-ui, no margin</p>
-  </div>
+export component Composed() @{
+  <>
+    <style apply={[spacing, accent]} />
+    <div>
+      <p>Blue system-ui, no margin</p>
+    </div>
+  </>
 }`,
 );
 
 const THEME_OPT_IN_HTML = highlight_tsrx(
-	`function Card({ parentClass }: { parentClass: string }) @{
+	`component Card(parentClass: string) @{
   <>
     <style>
       .local { padding: 0; }
@@ -421,7 +452,7 @@ const THEME_OPT_IN_HTML = highlight_tsrx(
   </>
 }
 
-export function App() @{
+export component App() @{
   const theme = <style>
     div { color: blue; }
     .card { color: red; }
@@ -440,7 +471,7 @@ export function App() @{
 );
 
 const STYLE_LAYER_HTML = highlight_tsrx(
-	`function Card() @{
+	`component Card() @{
   <>
     <style>
       @layer components {
@@ -456,7 +487,7 @@ const STYLE_LAYER_HTML = highlight_tsrx(
 );
 
 const GLOBAL_STYLES_HTML = highlight_tsrx(
-	`function Card({ html }: { html: string }) @{
+	`component Card(html: string) @{
   <>
     <style>
       /* Bare: a page-wide rule. Matches anywhere on the page. */
@@ -505,11 +536,11 @@ const GLOBAL_STYLES_HTML = highlight_tsrx(
 
 const GLOBAL_VS_CLASS_HTML = highlight_tsrx(
 	`// Preferred for a child you own: the child takes a class through a prop.
-function Note({ class: className }: { class?: string }) @{
+component Note(class as className?: string) @{
   <p class={'note ' + (className ?? '')}>...</p>
 }
 
-function Card() @{
+component Card() @{
   const theme = <style>
     .note { color: gray; }
   </style>;
@@ -519,7 +550,7 @@ function Card() @{
 }
 
 // For a child you cannot change: a scoped prefix, then a :global block.
-function Article({ html }: { html: string }) @{
+component Article(html: string) @{
   <>
     <style>
       .body {
@@ -536,7 +567,7 @@ function Article({ html }: { html: string }) @{
 );
 
 const GLOBAL_KEYFRAMES_HTML = highlight_tsrx(
-	`function App() @{
+	`component App() @{
   <>
     <div class="parent"><Child /></div>
 
@@ -558,7 +589,7 @@ const GLOBAL_KEYFRAMES_HTML = highlight_tsrx(
   </>
 }
 
-function Child() @{
+component Child() @{
   <>
     <div class="child">Child content</div>
 
@@ -572,6 +603,8 @@ function Child() @{
 
 const NAV_ITEMS = [
 	{ id: 'components', label: 'Components' },
+	{ id: 'render-types', label: 'Render types' },
+	{ id: 'function-components', label: 'Function components' },
 	{ id: 'template-structure', label: 'Statement containers' },
 	{ id: 'comments', label: 'JS comments' },
 	{ id: 'prop-shorthands', label: 'Prop shorthands' },
@@ -592,7 +625,7 @@ export const FeaturesPage = () => @{
 			<title>TSRX | Features</title>
 			<meta
 				name="description"
-				content="TSRX language features: function components, statement containers, JSX control flow, dynamic rendering, error boundaries, and more."
+				content="TSRX language features: components, render types, statement containers, JSX control flow, dynamic rendering, error boundaries, and more."
 			/>
 		</head>
 		<div class="app-shell">
@@ -652,25 +685,39 @@ export const FeaturesPage = () => @{
 						<section class="doc-section" id="components">
 							<h2 class="section-heading">Components</h2>
 							<p class="section-body">
-								A TSRX component is just a TypeScript function that produces JSX. Use a
-								statement-container body for component-shaped templates, especially when local
-								setup, comments, scoped styles, or multiple rendered children belong with the
-								markup.
-							</p>
-							<p class="section-body">
-								In practice, components are ordinary TypeScript functions or{' '}
-								<code class="inline-code">const</code> values. A component can use{' '}
-								<code class="inline-code">{'@{...}'}</code> as the function body, giving you one
-								place for local state, derived values, template control flow, rendered elements, and
-								scoped styles.
+								Write components with the <code class="inline-code">component</code> keyword. Each
+								parameter is one prop, with its type beside it, and the body is a function's body:{' '}
+								<code class="inline-code">{'{ ... }'}</code> with a{' '}
+								<code class="inline-code">return</code>, or a statement container,{' '}
+								<code class="inline-code">{'@{ ... }'}</code>, which gives you one place for local
+								state, derived values, template control flow, rendered elements, and scoped styles.
 							</p>
 							<pre class="code-block">
 								<code innerHTML={COMPONENT_HTML} />
 							</pre>
 							<p class="section-body">
-								Export them like any other function:{' '}
-								<code class="inline-code">{'export function Name() @{ <div /> }'}</code>. The
+								Export them as you would a function:{' '}
+								<code class="inline-code">{'export component Name() @{ <div /> }'}</code>. The
 								compiler turns that into the right component shape for the target you're using.
+							</p>
+							<p class="section-body">
+								A prop can be optional, have a default, or go by another name in the body. It can
+								also be destructured, and a rest parameter collects the others:
+							</p>
+							<pre class="code-block">
+								<code innerHTML={PARAMETERS_HTML} />
+							</pre>
+							<p class="section-body">
+								The order of the parameters doesn't matter to the caller, who passes props by name
+								as usual. <code class="inline-code">ref</code> is an ordinary prop on React 19, and
+								on every target that passes it as one, so there is no{' '}
+								<code class="inline-code">forwardRef</code> to write.
+							</p>
+							<p class="section-body">
+								Some things that are fine in a function are errors in a component. You can't call a
+								component as a function, or declare one inside another component or a hook. Every
+								path has to return a value, <code class="inline-code">this</code> isn't allowed, and
+								props can't be reassigned.
 							</p>
 							<p class="section-body">
 								When a bit of logic should stay plain JavaScript rather than render into the
@@ -682,6 +729,80 @@ export const FeaturesPage = () => @{
 							<pre class="code-block">
 								<code innerHTML={BAILOUT_HTML} />
 							</pre>
+							<p class="section-body">
+								<code class="inline-code">component</code> works on React, Preact, Solid, Vue, and
+								Hono. Ripple and Octane don't compile it yet, so write{' '}
+								<a class="inline-link" href="#function-components">
+									function components
+								</a>{' '}
+								there.
+							</p>
+						</section>
+						<section class="doc-section" id="render-types">
+							<h2 class="section-heading">Render types</h2>
+							<p class="section-body">
+								A <code class="inline-code">component</code> can say what it renders, with{' '}
+								<code class="inline-code">renders</code> after its parameters. A prop can use{' '}
+								<code class="inline-code">renders</code> in its type, to say what it accepts.
+							</p>
+							<pre class="code-block">
+								<code innerHTML={RENDER_TYPES_HTML} />
+							</pre>
+							<p class="section-body">
+								<code class="inline-code">renders Header</code> is one{' '}
+								<code class="inline-code">Header</code>, or a component that declares it renders
+								one. <code class="inline-code">renders? Header</code> also allows nothing, and{' '}
+								<code class="inline-code">renders* Header</code> allows any number, or none. So the{' '}
+								<code class="inline-code">header</code> of a <code class="inline-code">Page</code>{' '}
+								can be an <code class="inline-code">AccountHeader</code>, and an{' '}
+								<code class="inline-code">{'<h1>'}</code> is a type error.
+							</p>
+							<p class="section-body">
+								Only a <code class="inline-code">component</code> can declare what it renders, and{' '}
+								<code class="inline-code">renders</code> can only name one, apart from{' '}
+								<code class="inline-code">'svg'</code> and type parameters. Both words are syntax
+								only in <code class="inline-code">.tsrx</code> files, never in{' '}
+								<code class="inline-code">.ts</code> or <code class="inline-code">.tsx</code>.
+							</p>
+							<p class="section-body">
+								The{' '}
+								<a class="inline-link" href="/blog/bringing-back-component">
+									announcement
+								</a>{' '}
+								explains why this syntax exists, and the{' '}
+								<a class="inline-link" href="/specification#components">
+									specification
+								</a>{' '}
+								has its grammar.
+							</p>
+						</section>
+						<section class="doc-section" id="function-components">
+							<h2 class="section-heading">Function components</h2>
+							<p class="section-body">
+								A component can also be written as a function, with the{' '}
+								<code class="inline-code">function</code> keyword or as an arrow function. We don't
+								recommend this for new code. It's there for compatibility and migration.
+							</p>
+							<pre class="code-block">
+								<code innerHTML={FUNCTION_COMPONENT_HTML} />
+							</pre>
+							<p class="section-body">
+								Existing <code class="inline-code">.tsrx</code> files and published libraries keep
+								working with no changes. Both forms can be used in the same file, and each can
+								render the other, so you can move a project over one component at a time.
+							</p>
+							<p class="section-body">
+								The errors that <code class="inline-code">component</code> gives you don't apply to
+								a function, and a function can't use <code class="inline-code">renders</code> to say
+								what it renders.
+							</p>
+							<p class="section-body">
+								There are two places where you still need a function. Ripple and Octane don't
+								compile <code class="inline-code">component</code> yet, and a component that uses{' '}
+								<code class="inline-code">await</code> has to be an{' '}
+								<code class="inline-code">async function</code>. Nothing changes in{' '}
+								<code class="inline-code">.tsx</code> files.
+							</p>
 						</section>
 						<section class="doc-section" id="template-structure">
 							<h2 class="section-heading">Statement containers</h2>
@@ -905,8 +1026,10 @@ export const FeaturesPage = () => @{
 								<code class="inline-code">trackAsync()</code> on Ripple. In Solid, Vue, and Ripple
 								targets, returned TSRX templates are synchronous and do not allow inline{' '}
 								<code class="inline-code">await</code>. On React and Preact, template-body{' '}
-								<code class="inline-code">await</code> is supported and TSRX emits an async
-								component function. An <code class="inline-code">await</code> inside an{' '}
+								<code class="inline-code">await</code> is supported in a component written as an{' '}
+								<code class="inline-code">async function</code>. A{' '}
+								<code class="inline-code">component</code> can't be async. An{' '}
+								<code class="inline-code">await</code> inside an{' '}
 								<code class="inline-code">@for</code>, <code class="inline-code">@switch</code>, or{' '}
 								<code class="inline-code">@if</code> body is awaited by that component, and a loop
 								body finishes one item before it starts the next.
@@ -1358,6 +1481,16 @@ export const FeaturesPage = () => @{
 				color: rgba(26, 22, 64, 0.55);
 				font-style: italic;
 			}
+			.inline-link {
+				color: #5e2cff;
+				text-decoration: underline;
+				text-underline-offset: 0.15em;
+			}
+
+			.inline-link:hover {
+				color: #4a1ad4;
+			}
+
 			.section-body a:not(.cta-link) {
 				display: inline-block;
 				margin: 0 0.18em;

@@ -36,6 +36,19 @@ export function BlogPage() @{
 					<h1>Blog</h1>
 					<section class="post-list" aria-label="Blog posts">
 						<article class="post-preview">
+							<p class="post-date">December 23, 2026</p>
+							<h2>
+								<a href="/blog/bringing-back-component">Bringing back component</a>
+							</h2>
+							<p>
+								The component keyword is back in TSRX. Its props are just parameters, it can say
+								what it renders, and it's now how we recommend writing components.
+							</p>
+							<a class="read-link" href="/blog/bringing-back-component">
+								Read the post
+							</a>
+						</article>
+						<article class="post-preview">
 							<p class="post-date">September 14, 2026</p>
 							<h2>
 								<a href="/blog/removing-lazy-destructuring">Removing lazy destructuring</a>

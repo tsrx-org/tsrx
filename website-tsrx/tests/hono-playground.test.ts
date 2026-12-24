@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEMO_SNIPPETS } from '../src/lib/demo-snippets.ts';
+import { DEMO_SNIPPETS, get_snippet_source } from '../src/lib/demo-snippets.ts';
 import { routes } from '../src/routes.ts';
 
 const route = routes.find((route) => route.type === 'server' && route.path === '/api/compile');
@@ -22,8 +22,8 @@ for (const target of ['hono', 'hono-dom']) {
 			(snippet) => !snippet.targets || snippet.targets.includes(target),
 		);
 
-		it.each(snippets)('compiles $label through the API', async ({ source }) => {
-			const response = await compile(source, target);
+		it.each(snippets)('compiles $label through the API', async (snippet) => {
+			const response = await compile(get_snippet_source(snippet, target), target);
 			const result = await response.json();
 
 			expect(result.error).toBeUndefined();
@@ -34,7 +34,8 @@ for (const target of ['hono', 'hono-dom']) {
 		});
 
 		it('selects the matching runtime for generated error boundaries', async () => {
-			const source = DEMO_SNIPPETS.find((snippet) => snippet.value === 'error-boundary')!.source;
+			const snippet = DEMO_SNIPPETS.find((snippet) => snippet.value === 'error-boundary')!;
+			const source = get_snippet_source(snippet, target);
 			const result = await (await compile(source, target)).json();
 			const runtime =
 				target === 'hono-dom' ? '@tsrx/hono/dom/error-boundary' : '@tsrx/hono/error-boundary';
@@ -44,7 +45,8 @@ for (const target of ['hono', 'hono-dom']) {
 		});
 
 		it('returns the scoped CSS alongside compiled code', async () => {
-			const source = DEMO_SNIPPETS.find((snippet) => snippet.value === 'scoped-styles')!.source;
+			const snippet = DEMO_SNIPPETS.find((snippet) => snippet.value === 'scoped-styles')!;
+			const source = get_snippet_source(snippet, target);
 			const result = await (await compile(source, target)).json();
 
 			expect(result.output.css).toContain('padding: 1.5rem');
@@ -57,7 +59,7 @@ it('keeps server async components out of the DOM examples and rejects them in DO
 	const snippet = DEMO_SNIPPETS.find((snippet) => snippet.value === 'hono-server-streaming')!;
 	expect(snippet.targets).not.toContain('hono-dom');
 
-	const response = await compile(snippet.source, 'hono-dom');
+	const response = await compile(get_snippet_source(snippet, 'hono-dom'), 'hono-dom');
 	expect(response.status).toBe(422);
 	expect((await response.json()).error).toMatch(/Hono JSX DOM does not support/);
 });
