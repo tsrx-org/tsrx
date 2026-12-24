@@ -17,6 +17,7 @@ import {
 	is_layout_whitespace,
 	is_organized_import,
 } from '../../utils/ast.js';
+import * as b from '../../utils/builders.js';
 import { with_deferred_imports } from '../imports.js';
 import { get_directive_line, print_on_directive_line, UNCHECKED_RANGE } from './directive-line.js';
 
@@ -335,6 +336,12 @@ export function tsx_with_ts_locations(
 	};
 
 	/**
+	 * The source line of the code printed last, for a tag without a location.
+	 * @type {number | undefined}
+	 */
+	let printed_line;
+
+	/**
 	 * @param {AST.Node} node
 	 * @param {AST.Node} owner the authored node on the line that `node` stands for
 	 * @param {number} start
@@ -342,8 +349,49 @@ export function tsx_with_ts_locations(
 	 */
 	const print_on_line = (node, owner, start, context) => {
 		if (!base_visitor || source === undefined) return;
+		printed_line = start;
 		const covered = { start, end: get_last_covered_line(owner, start) };
 		print_on_directive_line(node, context, covered, source, visitors, base_visitor);
+	};
+
+	/**
+	 * An element the compiler made, with its code in the order of the source: an
+	 * attribute such as `fallback` can hold a later branch than the children or
+	 * the next attribute, and a directive over the first covers only that one.
+	 * @param {AST.TSRXJSXElement} node
+	 * @returns {AST.TSRXJSXElement}
+	 */
+	const in_source_order = (node) => {
+		const { openingElement, children } = node;
+		let { attributes } = openingElement;
+		if (has_location(node) || attributes.some(has_location)) return node;
+
+		let line = 0;
+		const lines = new Map(attributes.map((item) => [item, (line = get_code_line(item) ?? line)]));
+		const fragment = b.jsx_fragment(children);
+		const first = get_code_line(fragment);
+		const is_moved = first !== undefined && Math.max(...lines.values()) > first;
+		if (is_moved) {
+			const [child] = children;
+			const is_value =
+				children.length === 1 &&
+				child.type === 'JSXExpressionContainer' &&
+				child.expression.type !== 'JSXEmptyExpression';
+			const value = is_value ? child : b.jsx_expression_container(fragment);
+			const attribute = b.jsx_attribute(b.jsx_id('children'), value);
+			lines.set(attribute, first);
+			attributes = [...attributes, attribute];
+		}
+		attributes = [...attributes].sort((x, y) => (lines.get(x) ?? 0) - (lines.get(y) ?? 0));
+		return {
+			...node,
+			openingElement: {
+				...openingElement,
+				attributes,
+				selfClosing: is_moved || openingElement.selfClosing,
+			},
+			...(is_moved ? { children: [], closingElement: null } : null),
+		};
 	};
 
 	/**
@@ -355,10 +403,12 @@ export function tsx_with_ts_locations(
 	 * @param {ESRap.Context} context
 	 */
 	const print_children_on_lines = (node, context) => {
+		if (node.type === 'JSXElement') node = in_source_order(node);
 		const [opening, closing] =
 			node.type === 'JSXElement'
 				? [node.openingElement, node.closingElement]
 				: [node.openingFragment, node.closingFragment];
+		let line = get_line(opening, 'end') ?? printed_line;
 		context.visit(opening);
 		context.indent();
 		/** @type {AST.Node} */
@@ -366,11 +416,14 @@ export function tsx_with_ts_locations(
 		for (const child of /** @type {AST.Node[]} */ (node.children)) {
 			if (is_layout_whitespace(child)) continue;
 			const start = get_line(child, 'start');
-			if (start !== get_line(previous, 'end')) context.newline();
+			if (start !== line) {
+				context.newline();
+				printed_line = start ?? printed_line;
+			}
 			const directive = get_inner_directive(previous);
 			if (
 				directive &&
-				child.type === 'JSXExpressionContainer' &&
+				start !== undefined &&
 				start === get_directive_line(directive, /** @type {string} */ (source))
 			) {
 				print_on_line(child, child, start, context);
@@ -382,10 +435,11 @@ export function tsx_with_ts_locations(
 				context.visit(child);
 			}
 			previous = child;
+			line = get_line(child, 'end');
 		}
 		context.dedent();
 		if (!closing) return;
-		if (get_line(closing, 'start') !== get_line(previous, 'end')) context.newline();
+		if ((get_line(closing, 'start') ?? node.loc?.end.line ?? line) !== line) context.newline();
 		context.visit(closing);
 	};
 
@@ -884,9 +938,16 @@ export function tsx_with_ts_locations(
 			if (node.typeArguments) {
 				context.visit(node.typeArguments);
 			}
+			/** @type {number | undefined} */
+			let line;
 			for (const attribute of node.attributes) {
-				context.write(' ');
+				// One the compiler made can hold a later branch (see `in_source_order`).
+				const start =
+					has_directives && !has_location(attribute) ? get_code_line(attribute) : undefined;
+				if (start && line && start !== line) context.newline();
+				else context.write(' ');
 				context.visit(attribute);
+				if (has_directives) line = get_line(attribute, 'end') ?? line;
 			}
 			if (node.innerComments?.length) {
 				context.write(' ');
@@ -985,6 +1046,14 @@ export function tsx_with_ts_locations(
 			const range = type_only && source !== undefined ? get_unchecked_range(node) : null;
 			if (range) context.location(marker_line, range.start);
 			mark_semicolon_free(node);
+			// A rebuilt fragment can have the location of its children.
+			if (
+				has_directives &&
+				node.loc &&
+				!(node.type === 'JSXFragment' && !node.openingFragment.loc)
+			) {
+				printed_line = node.loc.start.line;
+			}
 			const owner = has_directives ? get_directive_owner(node) : null;
 			const covered =
 				!owner &&
@@ -1005,6 +1074,7 @@ export function tsx_with_ts_locations(
 			} else {
 				visit(node);
 			}
+			if (node.loc) printed_line = node.loc.end.line;
 			if (preserve_owner_comments) write_rest_of_line(node, context);
 			if (range) context.location(marker_line, range.end);
 		},
@@ -1057,11 +1127,26 @@ function comment_key(comment) {
  */
 function get_line(node, side) {
 	if (node.loc) return node.loc[side].line;
+	if (side === 'start') return get_code_line(node);
 	const lines = child_nodes(node)
 		.map((child) => get_line(child, side))
 		.filter((line) => line !== undefined);
-	if (lines.length === 0) return undefined;
-	return side === 'start' ? Math.min(...lines) : Math.max(...lines);
+	return lines.length > 0 ? Math.max(...lines) : undefined;
+}
+
+/**
+ * The source line of the first token that prints for a node's code. A block or a
+ * container can start on an earlier one. An element the compiler made prints in
+ * the order of the source (see `in_source_order`), and other code as it is.
+ * @param {AST.Node} node
+ * @returns {number | undefined}
+ */
+function get_code_line(node) {
+	const lines = child_nodes(node)
+		.map(get_code_line)
+		.filter((line) => line !== undefined);
+	const is_sorted = !node.loc && (node.type === 'JSXElement' || node.type === 'JSXOpeningElement');
+	return is_sorted && lines.length > 0 ? Math.min(...lines) : (lines[0] ?? node.loc?.start.line);
 }
 
 /**

@@ -93,7 +93,7 @@ type __RendersMaybe<C extends __TsrxRenderable, U = undefined> = (__TsrxElement 
 type __RendersMany<C extends __TsrxRenderable, U = undefined> = (__TsrxElement & ({ readonly __tsrx_rendered: __TsrxKeys<C, __TsrxCount> } | __RenderedNothing)) | null | U | false | ${list}<__RendersMany<C>>;
 type __TsrxOf<T, N, S = never> = T extends null | undefined | false | __RenderedNothing ? never
 	: T extends { readonly __tsrx_rendered: infer R } ? __TsrxCounted<R, N>
-	: T extends readonly (infer I)[] ? [T] extends [S] ? never : __TsrxOf<I, 'many', S | T>
+	: T extends readonly (infer I)[] ? (<G>() => G extends T ? 1 : 2) extends S ? never : __TsrxOf<I, 'many', S | (<G>() => G extends T ? 1 : 2)>
 	: {};
 type __TsrxLeast<T> = Extract<T, null | undefined | false> extends never ? 'one' : 'maybe';
 type __TsrxThrough<T> = [__TsrxOf<T, 'one'>] extends [never] ? __RenderedNothing : { readonly __tsrx_rendered: __TsrxOf<T, __TsrxLeast<T>> };

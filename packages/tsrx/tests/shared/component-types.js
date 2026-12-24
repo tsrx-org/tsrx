@@ -150,6 +150,11 @@ export const e8: renders* MenuItem = <>{nested}</>; // ERROR TS2322 e8
 export const e9: renders* (MenuItem | Bar) = <>{nested}</>;
 export const e10: renders* MenuItem = <>{even}</>; // ERROR TS2322 e10
 export const e11: renders* (MenuItem | Bar) = <>{even}</>;
+// A list of anything fits each list around it.
+declare const loose: (renders MenuItem | any[])[];
+declare const looser: any[];
+export const e12: renders* MenuItem = <>{loose}</>; // ERROR TS2322 e12
+export const e13: renders* MenuItem = <>{looser}</>; // ERROR TS2322 e13
 
 // render_types/svg.js
 export const f1: renders 'svg' = <svg />;
@@ -418,6 +423,18 @@ export component Suppressed(on: boolean) @{
 				/>
 			}
 		</Menu>
+		<Any>
+			{/* @ts-expect-error */}
+			<><Item label={1} /><b /></>
+			{/* @ts-expect-error */}
+			@if (on) { <><Item label={1} /><b /></> } @else {
+				<Item label={1} /> // ERROR TS2322 label
+			}
+			{/* @ts-expect-error */}
+			<ul title={1}><b />
+				<Item label={1} />{/* ERROR TS2322 label */}
+			</ul>
+		</Any>
 	</>
 }
 
@@ -573,12 +590,68 @@ export function Code(props: { on: boolean; id: number }) @{
 	</ul>
 }
 
+export function Fragments() @{
+	// @ts-expect-error
+	<><Item label={1} /><b />
+		<Item label={1} />{/* ERROR TS2322 label */}
+	</>
+}
+
+/** A comment covers the first line of a block, and no later branch or line of it. */
+export function Lines(props: { on: boolean; id: number }) @{
+	<ul>
+		{/* @ts-expect-error */}
+		<><Item label={1} /><b /></>
+		{/* @ts-expect-error */}
+		<ul title={1}><b />
+			<Item label={1} />{/* ERROR TS2322 label */}
+		</ul>
+		{/* @ts-expect-error */}
+		@if (props.nope) { <b /> } @else {
+			<Item label={1} /> // ERROR TS2322 label
+		}
+		{/* @ts-expect-error */}
+		@if (props.nope) {
+			<Item label={1} /> // ERROR TS2322 label
+		} @else if (props.on) {
+			<Item label={1} /> // ERROR TS2322 label
+		}
+		{/* @ts-expect-error */}
+		@if (props.on) { <b /> } @else { <><Item label={1} /><b /></> }
+		{/* @ts-expect-error */}
+		@for (const id of props.nope) { <b /> } @empty {
+			<Item label={1} /> // ERROR TS2322 label
+		}
+		{/* @ts-expect-error */}
+		@for (const id of props.nope; index i; key id) { <b /> }
+		@empty { <Item label={1} /> } // ERROR TS2322 label
+		{/* @ts-expect-error */}
+		@switch (props.nope) {
+			@case 1: { <Item label={1} /> } // ERROR TS2322 label
+			@case 2: { <b /> }
+			@default: { <Item label={1} /> } // ERROR TS2322 label
+		}
+		{/* @ts-expect-error */}
+		@try { <Item label={1} /> }
+		@pending {
+			<Item label={1} /> // ERROR TS2322 label
+		} @catch (e) {
+			<Item label={1} /> // ERROR TS2322 label
+		}
+	</ul>
+}
+
 export function CodeValues(props: { on: boolean }) {
 	const item = (
 		// @ts-expect-error
 		@{ const label = 1; <Item {label} /> }
 	);
-	return props.on ? item : (
+	const items = {
+		// @ts-expect-error
+		first: @{ <Item label={1} /> },
+		second: @{ <Item label={1} /> }, // ERROR TS2322 label
+	};
+	return props.on ? [item, items.first, items.second] : (
 		// @ts-expect-error
 		@{ const label = 1; <Item {label} /> }
 	);

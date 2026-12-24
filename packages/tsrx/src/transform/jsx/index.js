@@ -1420,6 +1420,8 @@ function build_render_statements(
 			);
 		} else if (return_arg.type !== 'JSXFragment') {
 			return_arg = wrap_lowered_value_in_fragment(return_arg, source_authored_fragment);
+		} else {
+			return_arg = keep_directives(return_arg, source_authored_fragment);
 		}
 	}
 	if (return_arg || (return_null_when_empty && !has_terminal_return)) {

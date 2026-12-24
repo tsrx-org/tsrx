@@ -69,6 +69,7 @@ import {
 	set_loc,
 	summarize_switch_case,
 	isTemplateIfNode as is_template_if_node,
+	isTsSuppressionDirective as is_ts_suppression_directive,
 	isTemplateForOfNode as is_template_for_of_node,
 	isTemplateSwitchNode as is_template_switch_node,
 	isTemplateTryNode as is_template_try_node,
@@ -1957,6 +1958,9 @@ function switch_statement_to_jsx_child(node, transform_context) {
 			? null
 			: create_generated_identifier(SWITCH_VALUE_NAME);
 
+	const has_directives =
+		transform_context.typeOnly && transform_context.comments?.some(is_ts_suppression_directive);
+
 	/** @type {AST.Expression | null} */
 	let fallback = null;
 	/** @type {SolidMatchEntry[]} */
@@ -1980,9 +1984,15 @@ function switch_statement_to_jsx_child(node, transform_context) {
 		// one case would corrupt the others. The right operand (`caseN`) is the
 		// original source `test` node — unique per case, so we keep its real loc
 		// for editor IntelliSense and don't clone it.
+		// A directive over the `@switch` covers only the first copy, and an error in
+		// it would come back from the others, so none can be reported in those.
+		const is_repeated = has_directives && match_entries.length > 0;
 		const discriminant = switch_value
 			? b.member(b.call(clone_identifier(switch_value)), b.literal(0), true)
-			: clone_ast_node(node.discriminant);
+			: clone_ast_node(node.discriminant, !is_repeated);
+		if (is_repeated) {
+			discriminant.metadata = { ...discriminant.metadata, path: [], unchecked: true };
+		}
 		/** @type {AST.Expression} */
 		let left = discriminant;
 		if (transform_context.typeOnly && has_location(original_case)) {

@@ -60,6 +60,7 @@ export {
 // Comment utils
 export {
 	is_ts_pragma as isTsPragma,
+	is_ts_suppression_directive as isTsSuppressionDirective,
 	is_triple_slash_directive as isTripleSlashDirective,
 	is_jsdoc_ts_annotation as isJsdocTsAnnotation,
 	should_preserve_comment as shouldPreserveComment,
