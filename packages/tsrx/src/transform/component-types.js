@@ -5,6 +5,7 @@
 
 import { walk } from 'zimmerframe';
 import { operand_names } from '../analyze/component-rules.js';
+import { is_combined_expression_position } from '../analyze/validation.js';
 import { should_preserve_jsx_tooling_comment } from '../comment-utils.js';
 import { parse_ordinary_module } from '../parse/parse-module.js';
 import { create_scopes, ScopeRoot } from '../scope.js';
@@ -56,7 +57,8 @@ const RENDER_COUNTS = /** @type {Record<string, 'one' | 'maybe' | 'many'>} */ ({
  * A fragment or a block of such content keeps the target's type, since code can
  * put another element in its place: `let x = <>a</>; x = <p />`. Only where a
  * render type is expected (`R`), and takes both the content and an element that
- * renders it, is it of that type instead (`__TsrxFits`).
+ * renders it, is it of that type instead (`__TsrxFits`). Content of type `any` fits
+ * each render type, and no other type.
  *
  * What is in a fragment or a block among a component's children is checked one
  * by one. So where the children are an array, each can be an item of it
@@ -151,7 +153,9 @@ declare function __tsrx_through<const C, E, const K>(component: C, element: E, c
 	: C extends { readonly __tsrx: { readonly through: infer T extends __TsrxCount } } ? __TsrxElement & __TsrxThrough<T extends 'one' ? K : K | null> & __Rendered<${binding ? '__TsrxInfoOf<C>' : 'C'}>
 	: C extends __TsrxContext ? __TsrxTyped<K> extends true ? __TsrxElement & __TsrxThrough<K> : E
 	: [__TsrxKeys<C, 'one'>] extends [never] ? E : __TsrxElement & __Rendered<${binding ? '__TsrxInfoOf<C>' : 'C'}>;
-type __TsrxFits<E, K, R> = [E] extends [R] ? E : [(K extends readonly (infer I)[] ? I[] : K) | (__TsrxElement & __TsrxThrough<K>)] extends [R] ? R : E;
+type __TsrxFits<E, K, R> = [E] extends [R] ? E
+	: __TsrxIsAny<K> extends true ? __TsrxTyped<R> extends true ? R : E
+	: [(K extends readonly (infer I)[] ? I[] : K) | (__TsrxElement & __TsrxThrough<K>)] extends [R] ? R : E;
 declare function __tsrx_fragment<E, const K, R>(element: E, children: K): __TsrxUnlessWrong<K, R, __TsrxTyped<K> extends true ? __TsrxElement & __TsrxThrough<K> : __TsrxFits<E, K, R>>;
 declare function __tsrx_content<const K>(children: K): __TsrxUnlessWrong<K, __TsrxWrong, __TsrxTyped<K> extends true ? __TsrxElement & __TsrxThrough<K> : K>;
 declare function __tsrx_result<const T>(value: T): T extends (...args: never) => infer R ? R : T;
@@ -834,7 +838,7 @@ class ComponentTypes {
 		return keep_directives(
 			passes_children(fn)
 				? this.children_returned(node, visited, state.scope, fn)
-				: this.wrap(node, visited, state.scope, clause_slot(fn)),
+				: this.wrap(node, visited, state.scope, clause_slot(fn), path.at(-1)),
 			node,
 		);
 	}
@@ -913,8 +917,9 @@ class ComponentTypes {
 	 * @param {any} visited the same node in the output
 	 * @param {ScopeInterface} scope
 	 * @param {AST.Expression | null} slot the type its elements have to fit
+	 * @param {AST.Node} [parent] what holds the value, if it is one
 	 */
-	wrap(node, visited, scope, slot) {
+	wrap(node, visited, scope, slot, parent) {
 		if (node.type === 'ParenthesizedExpression') return visited;
 		if (node.type === 'JSXElement') {
 			if (
@@ -946,9 +951,12 @@ class ComponentTypes {
 			);
 		}
 		const { expression } = this.outline(node, scope, slot);
+		const block = this.place_checks(visited);
+		// In an array or an object, the output puts a block in a fragment.
+		const in_fragment = is_combined_expression_position(parent, node);
 		return b.call(
-			this.callee('__tsrx_block', node),
-			this.place_checks(visited),
+			this.callee(in_fragment ? '__tsrx_fragment' : '__tsrx_block', node),
+			in_fragment ? kept_fragment(block) : block,
 			unchecked(expression),
 		);
 	}
@@ -1386,6 +1394,17 @@ function leaf(callee, slot, node, value) {
 	key.metadata.checked = true;
 	const check = b.object([b.prop('init', key, value)]);
 	return b.call(callee, unchecked(clone_ast_node(slot, false)), check);
+}
+
+/**
+ * A fragment the output keeps, as it does an authored one.
+ *
+ * @param {any} child
+ */
+function kept_fragment(child) {
+	const fragment = b.jsx_fragment([child]);
+	fragment.metadata = { ...fragment.metadata, native_tsrx: true };
+	return fragment;
 }
 
 /**

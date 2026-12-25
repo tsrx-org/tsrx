@@ -6,6 +6,7 @@ import {
 	cleanup_fixture_workspaces,
 	create_fixture_workspace,
 } from './workspace-fixtures.js';
+import { SourceMap } from '@volar/language-core';
 import * as ts from 'typescript';
 import {
 	getTsrxLanguagePlugin,
@@ -982,6 +983,39 @@ describe('typescript-plugin language plugin integration', () => {
 		// With no token that reports them, it spans the others, as before.
 		virtual_code.mappings = [token_mapping(10, 50, 200, 80)];
 		expect(virtual_code.findGeneratedRangeBySourceRange(30, 36)).toEqual([220, 226]);
+	});
+
+	it('maps no error in the unchecked ranges, and looks up the mappings around them', () => {
+		// A callback ([10,30)) with a copy the compiler adds at [140,160).
+		const source = '0123456789(() => <>{a.b}</>)  ';
+		const compiler = /** @type {any} */ ({
+			compile_to_volar_mappings: () => ({
+				code: ' '.repeat(200),
+				mappings: [
+					{ ...token_mapping(10, 20, 100, 80), data: { verification: true, customData: {} } },
+					token_mapping(20, 3, 120, 3),
+				],
+				cssMappings: [],
+				scriptMappings: [],
+				errors: [],
+				sourceAst: null,
+				uncheckedRanges: [[140, 160]],
+			}),
+		});
+		const virtual_code = new TSRXVirtualCode('/App.tsrx', create_snapshot(source), compiler);
+		const map = new SourceMap(virtual_code.mappings);
+		/** @param {number} start @param {number} end */
+		const ranges = (start, end) =>
+			[...map.toSourceRange(start, end, true, (data) => !!data.verification)].map((range) =>
+				range.slice(0, 2),
+			);
+
+		expect(ranges(145, 150)).toEqual([]);
+		expect(ranges(100, 180)).toEqual([[10, 30]]);
+		expect(ranges(100, 105)).toEqual([[10, 15]]);
+		expect(ranges(170, 180)).toEqual([[30, 30]]);
+		expect(virtual_code.findMappingBySourceRange(10, 30)?.generatedLengths).toEqual([80]);
+		expect(virtual_code.findMappingByGeneratedRange(100, 180)?.lengths).toEqual([20]);
 	});
 
 	it('returns undefined for non-tsrx files before compiler resolution', () => {

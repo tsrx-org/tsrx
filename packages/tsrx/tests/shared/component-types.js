@@ -356,6 +356,15 @@ export function Blocks({ on }: { on: boolean }) @{
 		}
 	</Panel>
 }
+// A block in an object or an array is in a fragment.
+const held = { header: @if (true) { <MenuItem /> } };
+const fragment = <>a</>;
+export const c6: renders? MenuItem = held.header;
+export const c7: renders MenuItem = held.header; // ERROR TS2322 c7
+export const c8: typeof fragment = held.header;
+export const c9: renders* MenuItem = [@for (const x of ['a']) { <MenuItem /> }, @if (true) { <MenuItem /> }];
+// An error in the value of a \`@switch\` is reported once.
+export const c10 = ['a'].map((x) => @switch (x.nope) { @case 1: { <MenuItem /> } }); // ERROR TS2339 nope
 `;
 
 /**
@@ -738,6 +747,59 @@ export function create() {
 const { Inner, Other } = create();
 export const o1: renders MenuItem = <Inner />;
 export const o2: renders MenuItem = <Other />; // ERROR TS2322 o2
+`;
+
+/**
+ * A module without `component` or `renders`. It has an import, which can ask for
+ * a render type, so what its fragments and blocks render is worked out too. That
+ * can't change their type, or the errors in them.
+ */
+export const PLAIN_CASES = `import type { Node } from './node.ts';
+
+function Title(props: { text: string }) @{ <h1>{props.text}</h1> }
+declare const on: boolean;
+declare const kind: number;
+declare const xs: string[];
+declare const anything: any;
+
+// A fragment of an \`any\` is still an element.
+export const a1: number = <>{anything}</>; // ERROR TS2322 a1
+export const a2: number = @if (on) { <>{anything}</> }; // ERROR TS2322 a2
+export const a3 = <Title text={<>{anything.name}</>} />; // ERROR TS2322 text
+export const a4: Node = <>{anything}</>;
+
+// A block in an object, an array or a class is in a fragment, so it is never null or a list.
+const fragment = <>a</>;
+type Fragment = typeof fragment;
+const held = { a: @if (on) { <p /> }, b: @switch (kind) { @case 1: { <p /> } }, c: @for (const x of xs) { <p /> } };
+export const b1: { a: Fragment, b: Fragment, c: Fragment } = held;
+export const b2: Fragment[] = [@if (on) { <p /> }, @switch (kind) { @case 1: { <p /> } }, @for (const x of xs) { <p /> }];
+export const b3: Fragment = on ? @if (on) { <p /> } : <i />;
+export class Held { block = @if (on) { <p /> }; read(): Fragment { return this.block; } }
+
+// An error in a callback is reported once, where it is.
+export function List(props: { rows: { id: string }[] }) @{
+	<ul>
+		{props.rows.map((row) => (
+			<>{row.nope}</> // ERROR TS2339 nope
+		))}
+		{props.rows.map((row) => (
+			@switch (row.nope) { @case 1: { <li /> } } // ERROR TS2339 nope
+		))}
+		{props.rows.map((row) => (
+			// @ts-expect-error
+			@switch (row.nope) { @case 1: { <li /> } }
+		))}
+		{props.rows.map((row) => (
+			// @ts-expect-error
+			<>{row.nope}</>
+		))}
+		{props.rows.map((row) => {
+			const id: number = row.id; // ERROR TS2322 id
+			return @if (row.id) { <>{row.nope}</> } @else { <Title text="" /> }; // ERROR TS2339 nope
+		})}
+	</ul>
+}
 `;
 
 /**
