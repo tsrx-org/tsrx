@@ -874,6 +874,25 @@ export component Tree(depth: number) @{ <ul><Tree depth={depth - 1} /></ul> }
 
 // component_syntax/exhaust.js
 export component NoReturn() { } // ERROR TS2355 NoReturn
+export component ClauseNoReturn() renders Foo { } // ERROR TS2355 ClauseNoReturn
+export component ClauseHalf(on: boolean) renders (Foo | Bar) { // ERROR TS2366 ClauseHalf
+	if (on) return <Foo />;
+}
+export component MaybeNoReturn() renders? 'svg' { } // ERROR TS2355 MaybeNoReturn
+export component MaybeHalf(on: boolean) renders? Foo { // ERROR TS2366 MaybeHalf
+	if (on) return null;
+}
+export component ListNoReturn() renders* Foo { } // ERROR TS2355 ListNoReturn
+export component ListHalf(on: boolean) renders* Foo { // ERROR TS2366 ListHalf
+	if (on) return [<Foo />];
+}
+export component PassNoReturn<T extends renders? Foo>(children: T) renders T { } // ERROR TS2355 T
+export component PassMaybe<T extends renders? Foo>(children: T) renders? T { } // ERROR TS2355 T
+export component PassHalf<T extends renders? Foo>(children: T, on: boolean) renders? T { // ERROR TS2366 T
+	if (on) return children;
+}
+// @ts-expect-error
+export component Unreturned() renders Foo { }
 export component Throws() { throw new Error(); }
 export component HalfThrows(on: boolean) { // ERROR TS2355 HalfThrows
 	if (on) {

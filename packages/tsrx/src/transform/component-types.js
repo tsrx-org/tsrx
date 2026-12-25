@@ -432,6 +432,18 @@ function anchor(name, source, length) {
 }
 
 /**
+ * Give a new node the span of the authored code that an error on it lands on (see
+ * `covered_span` in `helpers.js`).
+ *
+ * @param {any} node
+ * @param {any} source
+ */
+function covering(node, { start, end }) {
+	node.metadata = { path: [], ...node.metadata, covers: { start, end } };
+	return node;
+}
+
+/**
  * The outline of what a node renders: an expression with its type, the names
  * the expression reads, and whether it reads a value and not only components.
  *
@@ -570,14 +582,8 @@ class ComponentTypes {
 			case 'JSXTryExpression':
 				if (!this.platform.undefined_elements) return value;
 		}
-		const { start, end } = covered_span(value) ?? value;
-		/** @type {any} */
-		const asserted = {
-			type: 'TSNonNullExpression',
-			expression: b.parenthesized(value),
-			metadata: { path: [], covers: { start, end } },
-		};
-		return keep_directives(asserted, value);
+		const asserted = { type: 'TSNonNullExpression', expression: b.parenthesized(value) };
+		return keep_directives(covering(asserted, covered_span(value) ?? value), value);
 	}
 
 	/**
@@ -639,20 +645,26 @@ class ComponentTypes {
 				through
 					? operator === 'renders'
 						? operand
-						: b.ts_union_type([
+						: covering(
+								b.ts_union_type([
+									operand,
+									b.ts_keyword_type('null'),
+									b.ts_literal_type(b.literal(false)),
+								]),
 								operand,
-								b.ts_keyword_type('null'),
-								b.ts_literal_type(b.literal(false)),
-							])
+							)
 					: !clause
 						? b.ts_type_reference(/** @type {any} */ (anchor('__TsrxNode', fn.id)))
-						: {
-								...clause,
-								typeName: anchor(clause.typeName.name, fn.id),
-								typeArguments: b.ts_type_parameter_instantiation(
-									operator === 'renders' ? [operand] : [operand, b.ts_keyword_type('never')],
-								),
-							},
+						: covering(
+								{
+									...clause,
+									typeName: anchor(clause.typeName.name, fn.id),
+									typeArguments: b.ts_type_parameter_instantiation(
+										operator === 'renders' ? [operand] : [operand, b.ts_keyword_type('never')],
+									),
+								},
+								fn.id,
+							),
 			),
 		};
 		if (platform.binding) {
@@ -1003,9 +1015,7 @@ class ComponentTypes {
 	 * @param {any} node
 	 */
 	callee(name, node) {
-		const callee = anchor(name, node, anchor_length(node));
-		callee.metadata.covers = { start: node.start, end: node.end };
-		return callee;
+		return covering(anchor(name, node, anchor_length(node)), node);
 	}
 
 	/**
