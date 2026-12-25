@@ -1423,8 +1423,8 @@ export function SpecificationPage() @{
 									parentheses.
 								</li>
 								<li>
-									A type parameter is the type of an element, not a component, and its constraint
-									has to be a type the host can render. In{' '}
+									A type parameter is the type of an element, not a component. In a clause and
+									anywhere else, it needs a constraint that is a type the host can render. In{' '}
 									<code class="inline-code">{'type Slot<T extends Node> = renders T'}</code>, a{' '}
 									<code class="inline-code">{'Slot<renders Header>'}</code> is a{' '}
 									<code class="inline-code">renders Header</code>. A type parameter can't follow{' '}

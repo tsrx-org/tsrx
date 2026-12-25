@@ -751,10 +751,14 @@ is a type error, and so is a `<div>` around the `<Header />` in `AccountHeader`.
 - It goes in two places. After a component's parameters, with no colon, it says
   what the component renders. In a type, such as a parameter's type or a type alias,
   it says what a value holds.
-- It takes the name of a `component` (`Header`, `ui.Panel`), a type parameter,
-  `'svg'` for an `<svg>` element, or a union of these in parentheses:
-  `renders (Header | Banner)`. Anything else, such as `renders 'div'` or type
-  arguments, is the `TSRX4006` error.
+- It takes the name of a `component` (`Header`, `ui.Panel`), `'svg'` for an `<svg>`
+  element, or a union of these in parentheses: `renders (Header | Banner)`. It also
+  takes a type parameter. Anything else, such as `renders 'div'` or type arguments,
+  is the `TSRX4006` error.
+- A type parameter stands for the type of an element, not for a component. It needs a
+  bound that the target can render, or it is a type error (`TS2344`):
+  `type Slot<T extends ReactNode> = renders T`. It can't follow `renders*`, and it can
+  only be in a union with other type parameters (`TSRX4006`).
 - It can't name a function component, which is a type error. A function can't
   declare what it renders either: `renders` as its return type is `TSRX4006`.
 - A fragment, an array, and a block render what their elements do. An `@if` with no
@@ -763,8 +767,9 @@ is a type error, and so is a `<div>` around the `<Header />` in `AccountHeader`.
   still has to pass it. Add a `?` to the prop to let a caller leave it out:
   `children?: renders* Section`.
 - A component that renders its children as they are can say so with a type
-  parameter: `component Box<T extends ReactNode>(children: T) renders T`. That works
-  only for the type of `children` (`TSRX4006`).
+  parameter: `component Box<T extends ReactNode>(children: T) renders T`. After a
+  component's parameters, the type parameter has to be alone, and be the type of
+  `children` (`TSRX4006`).
 - Render types are only types. A build removes them, and the type checker checks
   them.
 
