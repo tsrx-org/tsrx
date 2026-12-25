@@ -177,6 +177,7 @@ describe('component declarations', () => {
 		['TSRX4004', 'export declare component Foo() {}', 'declare component Foo() {}'],
 		['TSRX4004', 'export default async component Foo() {}', 'async component Foo() {}'],
 		['TSRX4004', 'component Foo(): Node {}', ': Node {}'],
+		['TSRX4004', 'component Foo(): Node renders A {}', ': Node renders A {}'],
 		['TSRX4005', 'component Foo({ a }: Props) {}', '{ a }: Props) {}'],
 		['TSRX4005', "component Foo('a-b': string) {}", "'a-b': string) {}"],
 		['TSRX4005', 'component Foo(class: string) {}', 'class: string) {}'],
@@ -190,6 +191,12 @@ describe('component declarations', () => {
 		['TS1014', 'component Foo(...rest: P, a: T) {}', '...rest: P, a: T) {}'],
 		['TS2463', 'component Foo(a as { b }?: T) {}', '{ b }?: T) {}'],
 		['TS1012', 'component Foo();', ';'],
+		// The clause takes no `:`, as in Flow.
+		['TS1012', 'component Foo() renders A: B {}', ': B {}'],
+		['TS1012', 'component Foo() renders A: B @{ <a /> }', ': B @{ <a /> }'],
+		['TS1012', 'component Foo() renders? A: B {}', ': B {}'],
+		['TS1012', 'component Foo() renders* (A | C): B @{ <a /> }', ': B @{ <a /> }'],
+		['TS1012', "component Foo() renders 'svg': x is B {}", ': x is B {}'],
 	])('reports %s for `%s`', (code, source, at) => {
 		expect(thrown(source)).toEqual([code, at]);
 	});
@@ -205,6 +212,25 @@ describe('component declarations', () => {
 			['TSRX4005', 'x'],
 			['TSRX4006', 'null'],
 		]);
+	});
+
+	it.each([
+		['component Foo(...{ a }: T = 1) {}', [['TS1048', '{']]],
+		['component Foo(...a: T = 1) {}', [['TS1048', 'a']]],
+		['component Foo(...a?: T) {}', [['TS1047', '?']]],
+		[
+			'component Foo(...{ a } = 1) {}',
+			[
+				['TS1048', '{'],
+				['TSRX4005', '...{ a } = 1'],
+			],
+		],
+	])('reports only the mistakes in the rest parameter of `%s`', (source, expected) => {
+		const errors = /** @type {CompileError[]} */ ([]);
+		parseModule(source, 'App.tsrx', { collect: true, errors });
+		expect(errors.map((error) => [error.code, source.slice(error.pos, error.end)])).toEqual(
+			expected,
+		);
 	});
 });
 

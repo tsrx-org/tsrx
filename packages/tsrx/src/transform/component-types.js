@@ -194,7 +194,7 @@ function helper_declarations(platform, names) {
  * component's value (`typeof Header`).
  *
  * @param {AST.TSTypeOperator} type
- * @param {AST.Node[]} path
+ * @param {AST.Node[]} path with the authored type itself last
  * @param {boolean} type_only
  * @returns {AST.TypeNode}
  */
@@ -268,18 +268,40 @@ function named_operand(operand) {
 }
 
 /**
+ * The type parameters in scope at the end of `path`: a declaration's, the key of
+ * a mapped type, and what `infer` declares, which only the condition's true
+ * branch can use.
+ *
  * @param {AST.Node[]} path
  */
 function type_parameter_names(path) {
 	/** @type {Set<string>} */
 	const names = new Set();
-	for (const node of path) {
-		const params = /** @type {any} */ (node).typeParameters?.params;
-		for (const param of params ?? []) {
-			names.add(typeof param.name === 'string' ? param.name : param.name.name);
+	/** @param {any} param */
+	const add = ({ name }) => names.add(typeof name === 'string' ? name : name.name);
+	path.forEach((/** @type {any} */ node, i) => {
+		node.typeParameters?.params.forEach(add);
+		if (node.type === 'TSMappedType') add(node.typeParameter);
+		if (node.type === 'TSConditionalType' && node.trueType === path[i + 1]) {
+			inferred_type_parameters(node.extendsType).forEach(add);
 		}
-	}
+	});
 	return names;
+}
+
+/**
+ * The type parameters that `infer` declares for the condition that tests `type`.
+ * One after the `extends` of a condition inside it is that condition's.
+ *
+ * @param {any} type
+ * @returns {any[]}
+ */
+function inferred_type_parameters(type) {
+	const inferred = child_nodes(
+		type,
+		type.type === 'TSConditionalType' ? 'extendsType' : undefined,
+	).flatMap(inferred_type_parameters);
+	return type.type === 'TSInferType' ? [type.typeParameter, ...inferred] : inferred;
 }
 
 /**
