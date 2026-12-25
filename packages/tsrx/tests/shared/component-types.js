@@ -750,6 +750,34 @@ export component Passed(header: renders Foo) renders Foo { return header; }
 export component Local() renders Foo { const kept = <Baz />; return kept; }
 export component Wrapped() renders Foo @{ <><Baz /></> }
 
+// With no promise, a block can be all that a component renders.
+export component BlockIf(on: boolean) @{ @if (on) { <p /> } }
+export component BlockElse(on: boolean) @{
+	@if (on) { const label = 'a'; <p title={label} /> } @else { <Foo /> }
+}
+export component BlockFor(xs: string[]) @{
+	@for (const x of xs; key x) { <p /> } @empty { <b /> }
+}
+export component BlockSwitch(kind: number) @{
+	@switch (kind) {
+		@case 1: { <p /> }
+		@default: { <b /> }
+	}
+}
+export component BlockTry() @{ @try { <p /> } @pending { <b /> } @catch (error) { <i /> } }
+export component BlockCode() @{ @{ const label = 'a'; <p title={label} /> } }
+export component BlockReturned(on: boolean, xs: string[]) {
+	if (!on) return @for (const x of xs; key x) { <p /> };
+	return @if (on) { <p /> };
+}
+export component BlockArm(on: boolean) { return on ? @if (on) { <p /> } : null; }
+export component BlockWrong(on: boolean) @{
+	@if (on) { <Props label={1} range={{ min: 1, max: 2 }} /> } // ERROR TS2322 label
+}
+export component BlockNoReturn(on: boolean) { // ERROR TS2366 BlockNoReturn
+	if (on) return @if (on) { <p /> };
+}
+
 // render_types/renders_maybe.js: MightRenderMenuItem
 export component Might(on: boolean) renders? MenuItem { return on ? null : <MenuItem />; }
 
