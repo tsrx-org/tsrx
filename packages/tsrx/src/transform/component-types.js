@@ -646,8 +646,11 @@ class ComponentTypes {
 		const [operator] = clause
 			? (Object.entries(RENDER_TYPES).find(([, type]) => type === clause.typeName.name) ?? [])
 			: [];
-		const operand = clause?.typeArguments.params[0];
-		const through = operand?.type === 'TSTypeReference' && operand.typeName.name !== '__TsrxInfoOf';
+		const authored_operand = clause?.typeArguments.params[0];
+		const through =
+			authored_operand?.type === 'TSTypeReference' &&
+			authored_operand.typeName.name !== '__TsrxInfoOf';
+		const operand = through ? content_operand(authored_operand) : authored_operand;
 		const args = through
 			? `'one', undefined, '${children_param(fn).optional || operator === 'renders?' ? 'maybe' : 'one'}'`
 			: operator
@@ -679,21 +682,16 @@ class ComponentTypes {
 				),
 			);
 
-		// What a component that renders its children as they are returns. The name
-		// adds nothing to a `T` but the bound that a `renders T` elsewhere has.
-		const content =
-			through &&
-			b.ts_type_reference(b.id('__TsrxClause'), b.ts_type_parameter_instantiation([operand]));
 		const authored = platform.ref ? fn.params.map(checked_ref) : fn.params;
 		const typed = {
 			...fn,
 			params: platform.binding ? authored : [this_param(), ...authored],
 			returnType: b.ts_type_annotation(
-				content
+				through
 					? operator === 'renders'
-						? content
+						? operand
 						: b.ts_union_type([
-								content,
+								operand,
 								b.ts_keyword_type('null'),
 								b.ts_literal_type(b.literal(false)),
 							])
@@ -1540,6 +1538,22 @@ function clause_operand(operand) {
 				/** @type {any} */ (has_location(node) ? anchor(node.name, node) : node),
 		})
 	);
+}
+
+/**
+ * The `T` that a component which `renders T` returns, with the bound that a
+ * `renders T` elsewhere has: `__TsrxClause<T> & T`, which is `T`. An error on the
+ * return type lands on the clause's `T`, since it starts and ends there.
+ *
+ * @param {any} operand
+ */
+function content_operand(operand) {
+	const bound = b.ts_type_reference(
+		/** @type {any} */ (anchor('__TsrxClause', operand)),
+		b.ts_type_parameter_instantiation([clause_operand(operand)]),
+	);
+	const { start, end } = operand;
+	return { ...b.ts_intersection_type([bound, operand]), start, end };
 }
 
 /**

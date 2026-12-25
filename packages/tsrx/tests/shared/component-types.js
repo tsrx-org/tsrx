@@ -982,6 +982,11 @@ export function bounded<T extends Node>() {
 	component W13(children: T) renders T { return children; }
 	return W13;
 }
+// A component that doesn't always return is reported at the clause.
+export component W15<T extends Node>(children: T) renders T { } // ERROR TS2355 T {
+export component W16<T extends Node>(children: T, on: boolean) renders T { // ERROR TS2366 T {
+	if (on) { return children; }
+}
 export default component W14<T>(children: T) renders T { return children; } // ERROR TS2344 T {
 `;
 
