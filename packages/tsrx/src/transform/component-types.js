@@ -833,7 +833,7 @@ class ComponentTypes {
 			// A function in this module can have a `renders` type in its props.
 			const root = jsx_tag_root(node.openingElement.name);
 			const known = root && scope.get(root.name);
-			if (!known || !node.children.some((/** @type {any} */ c) => this.has_component(c, scope)))
+			if (!known || !node.children.some((/** @type {any} */ c) => this.can_fit(c, scope)))
 				return visited;
 		}
 		const slot = b.call('__tsrx_slot', tag_expression(node.openingElement.name));
@@ -920,7 +920,7 @@ class ComponentTypes {
 				: b.call(this.callee('__tsrx_element', node), tag, visited);
 		}
 		if (node.type === 'JSXCodeBlock') return visited;
-		if (!slot && !this.expects_render_types && !this.has_component(node, scope)) return visited;
+		if (!slot && !this.can_fit(node, scope)) return visited;
 		if (node.type === 'JSXFragment') {
 			const kids = this.kids(node, scope, slot);
 			return b.call(
@@ -1066,6 +1066,18 @@ class ComponentTypes {
 		}
 		if (is_function_node(node)) return false;
 		return child_nodes(node).some((child) => this.has_component(child, scope));
+	}
+
+	/**
+	 * Whether the place of a node can need to know what it renders: it has a
+	 * component in it, or is a fragment or a block, which can be a render type.
+	 *
+	 * @param {any} node
+	 * @param {ScopeInterface} scope
+	 */
+	can_fit(node, scope) {
+		const outlined = node.type === 'JSXFragment' || is_template_directive(node);
+		return (outlined && this.expects_render_types) || this.has_component(node, scope);
 	}
 
 	/**

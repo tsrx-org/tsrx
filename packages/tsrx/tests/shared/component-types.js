@@ -1077,6 +1077,22 @@ export const i53: One<string[]> = @for (const item of [1, 2]) { <>{item}</> }; /
 export const i54 = <Frame<string> header={@if (on) { <>{'a'}</> } @else { <>b</> }} />;
 export const i55 = <Frame<string> header={@if (on) { <>{'a'}</> } @else { <>{1}</> }} />; // ERROR TS2322 header
 
+// A function that isn't a component can have a render type for its children.
+function Text(props: { children?: One<string> }) @{ <p>{props.children}</p> }
+function Any(props: { children?: Node }) @{ <p>{props.children}</p> }
+export const j1 = <Text><>a</></Text>;
+export const j2 = <Text>{<>a</>}</Text>;
+export const j3 = <Text><>{'a'}</></Text>;
+export const j4 = <Text>@if (on) { <>a</> } @else { <>b</> }</Text>;
+export const j5 = <Any><>a</><p /></Any>;
+
+// The type inferred for T is the element's, not that of what it renders.
+const listed = list(<>a</>);
+const boxed = list(<Box>{'a'}</Box>);
+export const j6: Node[] = [...listed, ...boxed];
+export const j7: string[] = listed; // ERROR TS2322 j7
+export const j8: string[] = boxed; // ERROR TS2322 j8
+
 // Without a render type to fit, a fragment is any other element: these compiled before.
 declare function use<T>(value: T): [T, (value: T) => void];
 export function plain() {
@@ -1149,6 +1165,10 @@ export const t2: One<string> = <Fragment>{1}</Fragment>; // ERROR TS2322 t2
 export const t3: One<string> = <Context.Provider value={1}>{'a'}</Context.Provider>; // ERROR TS2322 t3
 export const t4: One<string> = <Suspense fallback="b">{'a'}</Suspense>;
 export const t5: One<string> = <Suspense fallback={1}>{'a'}</Suspense>; // ERROR TS2322 t5
+function Text(props: { children: One<string> }) @{ <p>{props.children}</p> }
+export const t6 = <Text><>{'a'}</></Text>;
+export const t7 = <Text><>{1}</></Text>; // ERROR TS2322 {1}
+export const t8 = <Text>@if (Math.random() > 0.5) { <>a</> } @else { <>{1}</> }</Text>; // ERROR TS2322 {1}
 export const c1 = <Menu><Anything /></Menu>;
 export const c2 = <Menu><Unknown /></Menu>; // ERROR TS2322 <Unknown
 export const c3 = <Menu><Anything><Bar /></Anything></Menu>;
@@ -1180,6 +1200,10 @@ export const t2: One<string> = <Fragment>{1}</Fragment>; // ERROR TS2322 t2
 export const t3: One<string> = <Context.Provider value={1}>{'a'}</Context.Provider>; // ERROR TS2322 t3
 export const t4: One<string> = <Suspense fallback="b">{'a'}</Suspense>;
 export const t5: One<string> = <Suspense fallback={1}>{'a'}</Suspense>; // ERROR TS2322 t5
+function Text(props: { children: One<string> }) @{ <p>{props.children}</p> }
+export const t6 = <Text><>{'a'}</></Text>;
+export const t7 = <Text><>{1}</></Text>; // ERROR TS2322 {1}
+export const t8 = <Text>@if (Math.random() > 0.5) { <>a</> } @else { <>{1}</> }</Text>; // ERROR TS2322 {1}
 export const c1 = <Menu><Anything /></Menu>;
 `,
 	solid: `import { createContext, Errored, For, lazy, Loading, Match, Show, Switch } from 'solid-js';
@@ -1207,6 +1231,10 @@ export const b15 = <Menu><Switch><Match when={on}><MenuItem /></Match></Switch><
 export const t3: One<string> = <Context value={1}>{'a'}</Context>; // ERROR TS2322 t3
 export const t4: One<string> = <Loading fallback="b">{'a'}</Loading>;
 export const t5: One<string> = <Loading fallback={1}>{'a'}</Loading>; // ERROR TS2322 t5
+function Text(props: { children: One<string> }) @{ <p>{props.children}</p> }
+export const t6 = <Text><>{'a'}</></Text>;
+export const t7 = <Text><>{1}</></Text>; // ERROR TS2322 {1}
+export const t8 = <Text>@if (Math.random() > 0.5) { <>a</> } @else { <>{1}</> }</Text>; // ERROR TS2322 {1}
 export const c1 = <Menu><Anything /></Menu>;
 `,
 	vue: `import { Fragment, KeepAlive } from 'vue';
@@ -1248,6 +1276,10 @@ export const t2: One<string> = <Fragment>{1}</Fragment>; // ERROR TS2322 t2
 export const t3: One<string> = <Context.Provider value={1}>{'a'}</Context.Provider>; // ERROR TS2322 t3
 export const t4: One<string> = <Suspense fallback="b">{'a'}</Suspense>;
 export const t5: One<string> = <Suspense fallback={1}>{'a'}</Suspense>; // ERROR TS2322 t5
+function Text(props: { children: One<string> }) @{ <p>{props.children}</p> }
+export const t6 = <Text><>{'a'}</></Text>;
+export const t7 = <Text><>{1}</></Text>; // ERROR TS2322 {1}
+export const t8 = <Text>@if (Math.random() > 0.5) { <>a</> } @else { <>{1}</> }</Text>; // ERROR TS2322 {1}
 export const c1 = <Menu><Anything /></Menu>;
 `,
 };
