@@ -58,6 +58,10 @@ const RENDER_COUNTS = /** @type {Record<string, 'one' | 'maybe' | 'many'>} */ ({
  * render type is expected (`R`), and takes both the content and an element that
  * renders it, is it of that type instead (`__TsrxFits`).
  *
+ * What is in a fragment or a block among a component's children is checked one
+ * by one. So where the children are an array, each can be an item of it
+ * (`__TsrxPiece`), and the whole is checked against the array after that.
+ *
  * A key is a string, and no type here is an interface, so TypeScript can write
  * out the type of an element in the declaration file of another module, where
  * these names and a `unique symbol` couldn't be used (TS4023, TS4058).
@@ -121,11 +125,12 @@ type __RendersTypeMaybe<T extends __TsrxContent> = T | (__TsrxElement & (__TsrxT
 type __TsrxHas<T, D extends 0[] = []> = T extends { readonly __tsrx_rendered: unknown } | __RenderedNothing ? true
 	: T extends readonly (infer I)[] ? D['length'] extends 3 ? false : __TsrxHas<I, [...D, 0]> : false;
 type __TsrxTyped<T> = __TsrxIsAny<T> extends true ? false : true extends __TsrxHas<T> ? true : false;
+type __TsrxPiece<T> = __TsrxTyped<T> extends true ? T | (T extends readonly (infer I)[] ? I : never) : unknown;
 type __TsrxSlot<C> = __TsrxIsAny<C> extends true ? unknown
 	: C extends (props: infer P extends { readonly children?: unknown }, ...rest: never[]) => unknown
-		? __TsrxTyped<P['children']> extends true ? P['children'] : unknown
+		? __TsrxPiece<P['children']>
 	: C extends abstract new (...args: never) => { readonly $props: { readonly 'v-slots'?: infer P } }
-		? __TsrxTyped<P> extends true ? P : unknown
+		? __TsrxPiece<P>
 	: unknown;
 type __TsrxContext = ${context};
 ${ref ? `type __TsrxRefProp<T extends ${ref}> = T;` : ''}

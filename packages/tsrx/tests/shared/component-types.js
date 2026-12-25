@@ -1093,6 +1093,21 @@ export const j6: Node[] = [...listed, ...boxed];
 export const j7: string[] = listed; // ERROR TS2322 j7
 export const j8: string[] = boxed; // ERROR TS2322 j8
 
+// Where the children are an array, what is in a fragment can be one of its items.
+component Texts(children: One<string[]>) @{ <p>{children}</p> }
+component Foos(children: One<(renders Foo)[]>) @{ <p>{children}</p> }
+function Strings(props: { children?: One<string[]> }) @{ <p>{props.children}</p> }
+export const k1 = <Texts><>{'a'}{'b'}</></Texts>;
+export const k2 = <Texts><><>{'a'}{'b'}</></></Texts>;
+export const k3 = <Texts><>{'a'}{1}</></Texts>; // ERROR TS2322 {1}
+export const k4 = <Texts><>a</></Texts>; // ERROR TS2322 <>
+export const k5 = <Texts>@for (const item of [text]) { <>{item}</> }</Texts>;
+export const k6 = <Foos><><Foo /><Baz /></></Foos>;
+export const k7 = <Foos><><Foo /><Bar /></></Foos>; // ERROR TS2322 <Bar
+export const k8 = <Foos><><Foo /></></Foos>; // ERROR TS2322 <>
+export const k9 = <Foos><>{on && <Foo />}<Foo /></></Foos>; // ERROR TS2322 {on
+export const k10 = <Strings><>{'a'}{'b'}</></Strings>;
+
 // Without a render type to fit, a fragment is any other element: these compiled before.
 declare function use<T>(value: T): [T, (value: T) => void];
 export function plain() {
