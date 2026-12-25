@@ -19,7 +19,7 @@ describe('@tsrx/mcp documentation index', () => {
 	it('includes generated specification grammar in language sections', () => {
 		const legacy_expression_node = ['Tsrx', 'Expression'].join('');
 		expect(find_documentation_section('components')?.content ?? '').toContain(
-			'export function Button',
+			'export component Button',
 		);
 		expect(find_documentation_section('components')?.content ?? '').toContain('@{');
 		expect(find_documentation_section('components')?.content ?? '').toContain(
