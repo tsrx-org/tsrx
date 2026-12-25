@@ -29,12 +29,14 @@ files, then compiles that source into idiomatic output for the runtime you choos
 
 ## Example
 
-A component is an ordinary TypeScript function. A statement container (`@{ ... }`)
-lets local setup live beside the template that uses it, while template directives
-provide declarative control flow. A `<style>` block is scoped to its siblings: it
-styles the elements beside it and everything below them, and nothing else. The
-compiler adds a hash class to those elements so the block's selectors match only
-there. Here the rules apply to this fragment's `<ul>`.
+A component is declared with the `component` keyword, and each of its parameters
+is one prop. Ripple and Octane don't compile `component` yet, so a component is a
+TypeScript function there. A statement container (`@{ ... }`) lets local setup
+live beside the template that uses it, while template directives provide
+declarative control flow. A `<style>` block is scoped to its siblings: it styles
+the elements beside it and everything below them, and nothing else. The compiler
+adds a hash class to those elements so the block's selectors match only there.
+Here the rules apply to this fragment's `<ul>`.
 
 ```tsx
 type Todo = {
@@ -43,7 +45,7 @@ type Todo = {
   hidden?: boolean;
 };
 
-export function TodoList({ items }: { items: Todo[] }) @{
+export component TodoList(items: Todo[]) @{
   const visibleItems = items.filter((item) => !item.hidden);
 
   <>

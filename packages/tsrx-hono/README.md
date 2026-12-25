@@ -20,23 +20,24 @@ statements, dynamic tags, sibling-scoped styles, themes, and error boundaries.
 Hono handles rendering, hooks, context, and Suspense through its own runtime APIs.
 Authored `class` attributes are preserved.
 
-Server components may be async and use `await` in setup code and in `@for`,
-`@empty`, `@switch`, and `@if` bodies; a loop body finishes one item before it
-starts the next. DOM components must be synchronous; use Hono's `use(promise)`
-with a pending boundary for asynchronous work. `@catch (error)` is supported, but
-Hono does not provide the reset callback used by some other targets.
+Server components may be async, written as an `async function` because `component`
+has no `async` form, and use `await` in setup code and in `@for`, `@empty`,
+`@switch`, and `@if` bodies; a loop body finishes one item before it starts the
+next. DOM components must be synchronous; use Hono's `use(promise)` with a pending
+boundary for asynchronous work. `@catch (error)` is supported, but Hono does not
+provide the reset callback used by some other targets.
 
 ```tsx
 import { use } from 'hono/jsx';
 
 const profilePromise = Promise.resolve({ name: 'Ada' });
 
-function Profile() @{
+component Profile() @{
   const profile = use(profilePromise);
   <p>Hello, {profile.name}!</p>
 }
 
-export function App() @{
+export component App() @{
   @try {
     <Profile />
   } @pending {

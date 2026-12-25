@@ -277,7 +277,7 @@ const SCRIPT_EXAMPLE = [
 ].join('\n');
 
 const STYLE_SCOPE_EXAMPLE = [
-	'export function Panel() @{',
+	'export component Panel() @{',
 	'  <>',
 	'    <style>',
 	'      /* sibling scope A: the children list of this fragment */',
@@ -323,7 +323,7 @@ const STYLE_THEME_EXAMPLE = [
 	'// panel.tsrx',
 	'import { theme } from "./theme.tsrx";',
 	'',
-	'export function Panel() @{',
+	'export component Panel() @{',
 	'  <>',
 	'    <style apply={theme}>',
 	'      /* scope A; every element of A also carries theme.$class */',
@@ -342,7 +342,7 @@ const STYLE_THEME_EXAMPLE = [
 	'// Emitted CSS order: base, theme (theme.tsrx); then scope A, scope B (panel.tsrx).',
 	'',
 	'// card.tsrx: opting elements in with $class',
-	'function Card({ parentClass }: { parentClass: string }) @{',
+	'component Card(parentClass: string) @{',
 	'  <>',
 	'    <style>.local { padding: 0; }</style>',
 	'    <article class={`local ${parentClass}`}>',
@@ -351,7 +351,7 @@ const STYLE_THEME_EXAMPLE = [
 	'  </>',
 	'}',
 	'',
-	'export function App() @{',
+	'export component App() @{',
 	'  const palette = <style>',
 	'    div { color: blue; }',
 	'    .card { color: red; }',
