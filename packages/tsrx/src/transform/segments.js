@@ -504,10 +504,22 @@ export function convert_source_map_to_mappings(
 	 * would otherwise be reported on the author's code. A node counts as the
 	 * author's when the source has one of the same type and span, and its
 	 * callee or wrapped expression matches too.
+	 *
+	 * What is in the author's parentheses can be a node the compiler put around
+	 * authored code (see {@link covered_span}), as in `on && (<Bar />)`. That code
+	 * prints longer than it is, so only the parentheses are mapped.
 	 * @param {AST.Node} node
 	 * @param {AST.Node} inner the callee or the wrapped expression
 	 */
 	function push_authored_span_mapping(node, inner) {
+		const covers = covered_span(inner);
+		if (covers) {
+			const authored = has_location(node) ? authored_span_nodes.get(span_key(node)) : undefined;
+			if (authored?.endsWith(`:${covers.start}:${covers.end}`)) {
+				push_literal_mappings(node, '(', ')');
+			}
+			return;
+		}
 		if (
 			!has_location(node) ||
 			!has_location(inner) ||

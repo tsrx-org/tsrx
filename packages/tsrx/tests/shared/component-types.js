@@ -198,6 +198,24 @@ export const i13: renders* Foo = [
 	<Bar />,
 	<Bar />, // ERROR TS2322 <Bar
 ];
+export const i14: (renders Foo | false)[] = [
+	on && ( // ERROR TS2322 on
+		<Bar />
+	),
+	on ? ( // ERROR TS2322 on
+		<Foo />
+	) : (
+		<Bar />
+	),
+	on && (<Foo />),
+	on && (<Bar />), // ERROR TS2322 on
+	on ? <Foo /> : ((<Bar />)), // ERROR TS2322 on
+];
+export const i15: renders* Foo = [on && (<><Bar /></>)]; // ERROR TS2322 on
+export const i16: renders* Foo = [on && (@if (on) { <Bar /> })]; // ERROR TS2322 on
+export const i17: (() => renders Foo)[] = [() => (<Bar />)]; // ERROR TS2322 (
+export const i18: (renders Foo | null)[] = [(<Bar />) || null]; // ERROR TS2322 (
+export const i19: { a: renders Foo | false }[] = [{ a: on && (<Bar />) }]; // ERROR TS2322 a
 
 // A failed satisfies, which TypeScript reports on the keyword
 export const j1 = <Foo /> satisfies renders Foo;
