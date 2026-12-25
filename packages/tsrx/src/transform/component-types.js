@@ -539,14 +539,13 @@ class ComponentTypes {
 				return value;
 			case 'JSXElement':
 			case 'JSXFragment':
-				if (!this.platform.undefined_elements) return value;
-				break;
+			// A block's output is an element too.
 			case 'JSXCodeBlock':
 			case 'JSXIfExpression':
 			case 'JSXForExpression':
 			case 'JSXSwitchExpression':
 			case 'JSXTryExpression':
-				return value;
+				if (!this.platform.undefined_elements) return value;
 		}
 		return {
 			type: 'TSNonNullExpression',
