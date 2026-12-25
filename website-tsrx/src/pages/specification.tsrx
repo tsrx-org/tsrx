@@ -1473,8 +1473,8 @@ export function SpecificationPage() @{
 									<code class="inline-code">children</code> parameter, says that the component
 									renders its children: an element of it renders whatever its children do.
 									Elsewhere, <code class="inline-code">renders T</code> is a{' '}
-									<code class="inline-code">T</code>, or an element of such a component whose
-									children are a <code class="inline-code">T</code>.
+									<code class="inline-code">T</code>, or an element of such a component, a fragment,
+									or a block, whose content is a <code class="inline-code">T</code>.
 								</li>
 								<li>
 									A host lists its own components that render their children, such as{' '}

@@ -50,8 +50,13 @@ const RENDER_COUNTS = /** @type {Record<string, 'one' | 'maybe' | 'many'>} */ ({
  * how many of it there are. `renders Header` asks for `Header`'s key, so an
  * element of a component that `renders Header` has it too.
  *
- * What is no component's has the key `content`, for its kind: `string`, or
- * `object` for a target's own element.
+ * What is no component's has a key for its kind: `string`, or `object` for a
+ * target's own element.
+ *
+ * A fragment or a block of such content keeps the target's type, since code can
+ * put another element in its place: `let x = <>a</>; x = <p />`. Only where a
+ * render type is expected (`R`), and takes both the content and an element that
+ * renders it, is it of that type instead (`__TsrxFits`).
  *
  * A key is a string, and no type here is an interface, so TypeScript can write
  * out the type of an element in the declaration file of another module, where
@@ -82,7 +87,7 @@ type __TsrxComponent<K extends string, N extends __TsrxCount = 'one', R extends 
 };
 type __TsrxIsAny<T> = 0 extends 1 & T ? true : false;
 type __TsrxMost<A, B> = A extends unknown ? 'many' extends A | B ? 'many' : 'maybe' extends A | B ? 'maybe' : 'one' : never;
-type __TsrxCounted<R, N> = R extends unknown ? { readonly [K in keyof R]: K extends 'content' ? R[K] : __TsrxMost<R[K], N> } : never;
+type __TsrxCounted<R, N> = R extends unknown ? { readonly [K in keyof R]: __TsrxMost<R[K], N> } : never;
 type __TsrxKeys<C, N, S = never> = __TsrxIsAny<C> extends true ? any
 	: C extends 'svg' ? { readonly svg: N }
 	: C extends { readonly key: infer K extends string; readonly renders: readonly [infer M, infer R] }
@@ -104,13 +109,15 @@ type __RendersMany<C extends __TsrxRenderable, U = undefined> = (__TsrxElement &
 type __TsrxOf<T, N, S = never> = T extends null | undefined | false | __RenderedNothing ? never
 	: T extends { readonly __tsrx_rendered: infer R } ? __TsrxCounted<R, N>
 	: T extends readonly (infer I)[] ? (<G>() => G extends T ? 1 : 2) extends S ? never : __TsrxOf<I, 'many', S | (<G>() => G extends T ? 1 : 2)>
-	: { readonly content: T extends string ? string : T extends number ? number : T extends bigint ? bigint : T extends boolean ? boolean : object };
+	: { readonly [K in __TsrxKind<T>]: N };
+type __TsrxKind<T> = T extends string ? 'string' : T extends number ? 'number' : T extends bigint ? 'bigint' : T extends boolean ? 'boolean' : 'object';
 type __TsrxLeast<T> = Extract<T, null | undefined | false> extends never ? 'one' : 'maybe';
 type __TsrxThrough<T> = [__TsrxOf<T, 'one'>] extends [never] ? __RenderedNothing : { readonly __tsrx_rendered: __TsrxOf<T, __TsrxLeast<T>> };
 type __TsrxNotComponent<N> = N extends unknown ? object extends N ? N & { readonly __tsrx?: never } : N : never;
 type __TsrxContent = __TsrxNotComponent<__TsrxNode> | void;
-type __RendersType<T extends __TsrxContent> = T | (__TsrxElement & __TsrxThrough<T>);
-type __RendersTypeMaybe<T extends __TsrxContent> = T | (__TsrxElement & (__TsrxThrough<T> | __TsrxThrough<T | null> | __RenderedNothing)) | null | undefined | false;
+type __TsrxEach<T> = T extends unknown ? __TsrxThrough<T> : never;
+type __RendersType<T extends __TsrxContent> = T | (__TsrxElement & (__TsrxThrough<T> | __TsrxEach<T>));
+type __RendersTypeMaybe<T extends __TsrxContent> = T | (__TsrxElement & (__TsrxThrough<T> | __TsrxEach<T> | __TsrxThrough<T | null> | __RenderedNothing)) | null | undefined | false;
 type __TsrxHas<T, D extends 0[] = []> = T extends { readonly __tsrx_rendered: unknown } | __RenderedNothing ? true
 	: T extends readonly (infer I)[] ? D['length'] extends 3 ? false : __TsrxHas<I, [...D, 0]> : false;
 type __TsrxTyped<T> = __TsrxIsAny<T> extends true ? false : true extends __TsrxHas<T> ? true : false;
@@ -131,7 +138,9 @@ declare function __tsrx_through<const C, E, const K>(component: C, element: E, c
 	: C extends { readonly __tsrx: { readonly through: infer T extends __TsrxCount } } ? __TsrxElement & __TsrxThrough<T extends 'one' ? K : K | null> & __Rendered<${binding ? '__TsrxInfoOf<C>' : 'C'}>
 	: C extends __TsrxContext ? __TsrxTyped<K> extends true ? __TsrxElement & __TsrxThrough<K> : E
 	: [__TsrxKeys<C, 'one'>] extends [never] ? E : __TsrxElement & __Rendered<${binding ? '__TsrxInfoOf<C>' : 'C'}>;
-declare function __tsrx_fragment<E, const K>(element: E, children: K): __TsrxTyped<K> extends true ? __TsrxElement & __TsrxThrough<K> : E;
+type __TsrxFits<E, K, R> = [E] extends [R] ? E : [(K extends readonly (infer I)[] ? I[] : K) | (__TsrxElement & __TsrxThrough<K>)] extends [R] ? R : E;
+declare function __tsrx_fragment<E, const K, R>(element: E, children: K): __TsrxTyped<K> extends true ? __TsrxElement & __TsrxThrough<K> : __TsrxFits<E, K, R>;
+declare function __tsrx_content<const K>(children: K): __TsrxTyped<K> extends true ? __TsrxElement & __TsrxThrough<K> : K;
 declare function __tsrx_result<const T>(value: T): T extends (...args: never) => infer R ? R : T;
 type __TsrxChildren<N> = __TsrxElement & { readonly __tsrx_rendered: { readonly children: N } };
 type __TsrxClause<T extends __TsrxContent> = T;
@@ -142,7 +151,7 @@ declare function __tsrx_wrapped<const C, E>(component: C, wrapped: E): C extends
 declare function __tsrx_children<R>(outline: (children: __TsrxChildren<'one'>) => R): R;
 declare function __tsrx_optional_children<R>(outline: (children: __TsrxChildren<'one'> | undefined) => R): R;
 declare function __tsrx_returned(element: unknown, rendered: unknown): any;
-declare function __tsrx_block<E, const K>(element: E, rendered: K): __TsrxTyped<K> extends true ? K : E;
+declare function __tsrx_block<E, const K, R>(element: E, rendered: K): __TsrxTyped<K> extends true ? K : __TsrxFits<E, K, R>;
 declare function __tsrx_slot<const C>(component: C): __TsrxSlot<C>;
 declare function __tsrx_leaf<S, const V extends S>(slot: S, value: { readonly [name: string]: V }): V;
 declare function __tsrx_checked<E>(check: unknown, element: E): E;
@@ -326,8 +335,8 @@ function inferred_type_parameters(type) {
  * A directive block or a fragment gets a second argument, an outline of the
  * elements in it, since a target's own output can lose which ones they are
  * (`<Show>`, `<Suspense>`). The helper gives the type of the outline only when
- * a component in it takes part in render types, and the element's own type
- * otherwise, so other modules check as they did.
+ * a component in it takes part in render types, or where one is expected, and
+ * the element's own type otherwise, so other modules check as they did.
  *
  * The added code has no mappings, except for the names an error should land on.
  * An error in the outline is on another line than its element, where a
@@ -358,6 +367,21 @@ export function add_component_types(ast, platform, module_id, covered_lines = ne
 	// the imports in the helpers.
 	if (!result.body.some(({ type }) => /Import|Export/.test(type))) declarations += '\nexport {};';
 	return { ...result, metadata: { ...result.metadata, declarations } };
+}
+
+/**
+ * Whether a place in a module can ask for a render type: the module writes one,
+ * or it imports something, which can have one.
+ *
+ * @param {AST.Node} node
+ * @returns {boolean}
+ */
+function can_expect_render_type(node) {
+	return (
+		/^(?:TS)?Import/.test(node.type) ||
+		(node.type === 'Identifier' && node.name.startsWith('__Render')) ||
+		child_nodes(node).some(can_expect_render_type)
+	);
 }
 
 /**
@@ -458,6 +482,7 @@ class ComponentTypes {
 		 * @type {Map<number, AST.Expression>}
 		 */
 		this.checks = new Map();
+		this.expects_render_types = false;
 		this.scopes = scopes;
 		this.platform = platform;
 	}
@@ -466,6 +491,7 @@ class ComponentTypes {
 	add(ast) {
 		const names = new Map();
 		const self = this;
+		this.expects_render_types = can_expect_render_type(ast);
 
 		/**
 		 * @param {AST.Node} node
@@ -894,7 +920,7 @@ class ComponentTypes {
 				: b.call(this.callee('__tsrx_element', node), tag, visited);
 		}
 		if (node.type === 'JSXCodeBlock') return visited;
-		if (!slot && !this.has_component(node, scope)) return visited;
+		if (!slot && !this.expects_render_types && !this.has_component(node, scope)) return visited;
 		if (node.type === 'JSXFragment') {
 			const kids = this.kids(node, scope, slot);
 			return b.call(
@@ -1106,8 +1132,10 @@ class ComponentTypes {
 				const wrapper = this.wrapper(node, scope);
 				if (wrapper) {
 					const outline = this.wrapped(node, wrapper, scope);
-					const element = [b.id('__tsrx_value'), outline.expression];
-					return checked({ ...outline, expression: b.call('__tsrx_fragment', ...element) });
+					return checked({
+						...outline,
+						expression: b.call('__tsrx_content', outline.expression),
+					});
 				}
 				const tag = provider_tag(name);
 				const kids = this.kids(node, scope, null);
@@ -1127,11 +1155,7 @@ class ComponentTypes {
 					names: new Set(),
 					reads: false,
 					...kids,
-					expression: b.call(
-						'__tsrx_fragment',
-						b.id('__tsrx_value'),
-						kids?.expression ?? b.id('undefined'),
-					),
+					expression: b.call('__tsrx_content', kids?.expression ?? b.id('undefined')),
 				};
 			}
 			case 'JSXText':

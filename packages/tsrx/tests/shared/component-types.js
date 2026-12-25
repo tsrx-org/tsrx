@@ -940,6 +940,7 @@ export component Bad4<T extends Node>(children: T, on: boolean) renders T @{
 export component Bad5<T extends Node>(children: T) renders T { return <Box><Foo /></Box>; } // ERROR TS2322 <Box
 export component Bad6<T extends Node>(children?: T) renders T { return <>{children}</>; } // ERROR TS2322 {
 export component Bad7<T extends Node>(children: T) renders T { return 'text'; } // ERROR TS2322 return
+export component Bad8<T extends Node>(children: T) renders T { return <>text</>; } // ERROR TS2322 text
 
 export const c1: renders Foo = <Good3 on><Foo /></Good3>;
 export const c2: renders Foo = <Good5 on><Foo /></Good5>; // ERROR TS2322 c2
@@ -1012,6 +1013,85 @@ export const g10: One<string> = <Box><p /></Box>; // ERROR TS2322 g10
 export const g11: One<string> = <Box><Foo /></Box>; // ERROR TS2322 g11
 export const g12: One<string> = <Outer><Box>{'a'}</Box></Outer>;
 export const g13: One<string> = <Outer><Box>{1}</Box></Outer>; // ERROR TS2322 g13
+export const g14: One<string> = <Box>{'a'}{'b'}</Box>; // ERROR TS2322 g14
+export const g15: One<string[]> = <Box>{'a'}{'b'}</Box>;
+export const g16: One<string | null> = <Box>{'a'}</Box>;
+export const g17: One<string | null> = <Box>{null}</Box>;
+export const g18: One<string> = <Box>{on ? 'a' : null}</Box>; // ERROR TS2322 g18
+
+// So is a fragment, whatever its children are.
+declare const text: string;
+export const i1: One<string> = <>{'a'}</>;
+export const i2: One<string> = <>{text}</>;
+export const i3: One<string> = <>a</>;
+export const i4: One<string> = <>{1}</>; // ERROR TS2322 i4
+export const i5: One<string> = <><p /></>; // ERROR TS2322 i5
+export const i6: One<string> = <><Foo /></>; // ERROR TS2322 i6
+export const i7: One<string> = <></>; // ERROR TS2322 i7
+export const i8: One<string> = <>{'a'}{'b'}</>; // ERROR TS2322 i8
+export const i9: One<string[]> = <>{'a'}{'b'}</>;
+export const i10: One<string[]> = <>{'a'}{1}</>; // ERROR TS2322 i10
+export const i11: One<'a'> = <>{'a'}</>;
+export const i12: One<'a'> = <>{'b'}</>; // ERROR TS2322 i12
+export const i13: One<string> = <>{on ? 'a' : 'b'}</>;
+export const i14: One<string> = <>{on ? 'a' : 1}</>; // ERROR TS2322 i14
+export const i15: One<string | number> = <>{on ? 'a' : 1}</>;
+export const i16: One<string> = <>{on ? 'a' : null}</>; // ERROR TS2322 i16
+export const i17: One<string | null> = <>{on ? 'a' : null}</>;
+export const i18: One<string | null> = <>{'a'}</>;
+export const i19: One<null> = <>{null}</>;
+export const i20: Maybe<string> = <>{'a'}</>;
+export const i21: Maybe<string> = <>{on ? 'a' : null}</>;
+export const i22: Maybe<string> = <></>;
+export const i23: Maybe<string> = <>{1}</>; // ERROR TS2322 i23
+export const i24: One<string> = <><>{'a'}</></>;
+export const i25: One<string> = <><>{1}</></>; // ERROR TS2322 i25
+export const i26: One<string> = <Box><>{'a'}</></Box>;
+export const i27: One<string> = <Box><>{1}</></Box>; // ERROR TS2322 i27
+export const i28: One<string> = <><Box>{'a'}</Box></>;
+export const i29: One<string> = <><Box>{1}</Box></>; // ERROR TS2322 i29
+export const i30: One<string | renders Foo> = <>{'a'}</>;
+export const i31: One<string | renders Foo> = <><Baz /></>;
+export const i32: One<string | renders Foo> = <>{'a'}<Foo /></>; // ERROR TS2322 i32
+export const i33: One<string> = on ? <>{'a'}</> : <>{'b'}</>;
+export const i34: One<string> = <>@if (on) { <>{'a'}</> } @else { <>{'b'}</> }</>;
+export const i35: One<string> = <>@if (on) { <>{'a'}</> } @else { <>{1}</> }</>; // ERROR TS2322 i35
+export const i36: One<Node> = <>{'a'}</>;
+export const i37: renders Foo = <>{'a'}</>; // ERROR TS2322 i37
+export const i38: renders Foo = <>{1}</>; // ERROR TS2322 i38
+export const i39: renders Foo = <Box><>{'a'}</></Box>; // ERROR TS2322 i39
+export const i40: renders? Foo = <></>;
+export const i41: renders? Foo = <>{null}</>;
+export const i42: renders? Foo = <>{'a'}</>; // ERROR TS2322 i42
+export const i43: renders* Foo = <>{'a'}<Foo /></>; // ERROR TS2322 i43
+export const i44: string = <>{'a'}</>; // ERROR TS2322 i44
+export const i45 = <Frame<string> header={<>{'a'}</>} footer={<></>} />;
+export const i46 = <Frame<string> header={<>{1}</>} />; // ERROR TS2322 header
+export function i47(): One<string> { return <>{text}</>; }
+export function i48(): One<string> { return <>{1}</>; } // ERROR TS2322 return
+export const i49: One<string> = @if (on) { <>{'a'}</> } @else { <>b</> };
+export const i50: One<string> = @if (on) { <>{'a'}</> }; // ERROR TS2322 i50
+export const i51: Maybe<string> = @if (on) { <>{'a'}</> };
+export const i52: One<string[]> = @for (const item of [text]) { <>{item}</> };
+export const i53: One<string[]> = @for (const item of [1, 2]) { <>{item}</> }; // ERROR TS2322 i53
+export const i54 = <Frame<string> header={@if (on) { <>{'a'}</> } @else { <>b</> }} />;
+export const i55 = <Frame<string> header={@if (on) { <>{'a'}</> } @else { <>{1}</> }} />; // ERROR TS2322 header
+
+// Without a render type to fit, a fragment is any other element: these compiled before.
+declare function use<T>(value: T): [T, (value: T) => void];
+export function plain() {
+	let content = <>{text}</>;
+	if (on) content = <p />;
+	let block = <>@if (on) { <>a</> }</>;
+	block = <p />;
+	let branch = @if (on) { <>a</> } @else { <>b</> };
+	branch = <p />;
+	let empty = <><></></>;
+	empty = <p />;
+	const [state, set] = use(<>a</>);
+	set(<p />);
+	return [content, block, branch, empty, state];
+}
 
 export const h1 = <Frame header={<Foo />} />;
 export const h2 = <Frame header={1} footer="a" />; // ERROR TS2322 footer
@@ -1032,6 +1112,7 @@ export function narrow<T extends Node>(item: renders T): T { return item; } // E
 export const WRAPPER_CASES = {
 	react: `import { Activity, createContext, Fragment, lazy, memo, Profiler, StrictMode, Suspense } from 'react';
 import type { ComponentType } from 'react';
+import type { One } from 'generic';
 import { Bar, Baz, Foo, Menu, MenuItem } from 'library';
 import * as Library from 'library';
 
@@ -1063,6 +1144,11 @@ export const b8 = <Menu><Suspense><MenuItem />{on && <MenuItem />}</Suspense></M
 export const b9 = <Menu><Profiler id="a" onRender={() => {}}><MenuItem /></Profiler></Menu>;
 export const b10 = <Menu><Activity mode="hidden"><MenuItem /></Activity></Menu>;
 export const b11 = <Menu><StrictMode><MenuItem /></StrictMode></Menu>; // ERROR TS2322 <StrictMode
+export const t1: One<string> = <Fragment>{'a'}</Fragment>;
+export const t2: One<string> = <Fragment>{1}</Fragment>; // ERROR TS2322 t2
+export const t3: One<string> = <Context.Provider value={1}>{'a'}</Context.Provider>; // ERROR TS2322 t3
+export const t4: One<string> = <Suspense fallback="b">{'a'}</Suspense>;
+export const t5: One<string> = <Suspense fallback={1}>{'a'}</Suspense>; // ERROR TS2322 t5
 export const c1 = <Menu><Anything /></Menu>;
 export const c2 = <Menu><Unknown /></Menu>; // ERROR TS2322 <Unknown
 export const c3 = <Menu><Anything><Bar /></Anything></Menu>;
@@ -1070,6 +1156,7 @@ export const c4: ComponentType<{}> = MenuItem;
 `,
 	preact: `import { createContext, Fragment } from 'preact';
 import { lazy, memo, Suspense } from 'preact/compat';
+import type { One } from 'generic';
 import { Bar, Baz, Foo, Menu, MenuItem } from 'library';
 
 declare const Anything: any;
@@ -1088,9 +1175,15 @@ export const b3 = <Menu><Context.Provider value={1}><MenuItem /></Context.Provid
 export const b4 = <Menu><Context.Provider value={1}><Bar /></Context.Provider></Menu>; // ERROR TS2322 <Context
 export const b6 = <Menu><Suspense fallback={<MenuItem />}><MenuItem /></Suspense></Menu>;
 export const b7 = <Menu><Suspense fallback={<Bar />}><MenuItem /></Suspense></Menu>; // ERROR TS2322 <Suspense
+export const t1: One<string> = <Fragment>{'a'}</Fragment>;
+export const t2: One<string> = <Fragment>{1}</Fragment>; // ERROR TS2322 t2
+export const t3: One<string> = <Context.Provider value={1}>{'a'}</Context.Provider>; // ERROR TS2322 t3
+export const t4: One<string> = <Suspense fallback="b">{'a'}</Suspense>;
+export const t5: One<string> = <Suspense fallback={1}>{'a'}</Suspense>; // ERROR TS2322 t5
 export const c1 = <Menu><Anything /></Menu>;
 `,
 	solid: `import { createContext, Errored, For, lazy, Loading, Match, Show, Switch } from 'solid-js';
+import type { One } from 'generic';
 import { Bar, Foo, Menu, MenuItem } from 'library';
 
 declare const Anything: any;
@@ -1111,9 +1204,13 @@ export const b12: renders Foo = <Show when={on} fallback={<Foo />}><Foo /></Show
 export const b13 = <Menu><For each={[1]}>{() => <MenuItem />}</For></Menu>;
 export const b14 = <Menu><For each={[1]}>{() => <Bar />}</For></Menu>; // ERROR TS2322 <For
 export const b15 = <Menu><Switch><Match when={on}><MenuItem /></Match></Switch></Menu>;
+export const t3: One<string> = <Context value={1}>{'a'}</Context>; // ERROR TS2322 t3
+export const t4: One<string> = <Loading fallback="b">{'a'}</Loading>;
+export const t5: One<string> = <Loading fallback={1}>{'a'}</Loading>; // ERROR TS2322 t5
 export const c1 = <Menu><Anything /></Menu>;
 `,
 	vue: `import { Fragment, KeepAlive } from 'vue';
+import type { One } from 'generic';
 import { Bar, Menu, MenuItem } from 'library';
 
 declare const Anything: any;
@@ -1122,9 +1219,13 @@ export const b1 = <Menu><Fragment><MenuItem /></Fragment></Menu>;
 export const b2 = <Menu><Fragment><Bar /></Fragment></Menu>; // ERROR TS2322 <Fragment
 export const b3 = <Menu><KeepAlive><MenuItem /></KeepAlive></Menu>;
 export const b4 = <Menu><KeepAlive><Bar /></KeepAlive></Menu>; // ERROR TS2322 <KeepAlive
+export const t1: One<string> = <Fragment>{'a'}</Fragment>;
+export const t2: One<string> = <Fragment>{1}</Fragment>; // ERROR TS2322 t2
+export const t4: One<string> = <KeepAlive>{'a'}</KeepAlive>;
 export const c1 = <Menu><Anything /></Menu>;
 `,
 	hono: `import { createContext, ErrorBoundary, Fragment, memo, Suspense } from 'hono/jsx';
+import type { One } from 'generic';
 import { Bar, Baz, Foo, Menu, MenuItem } from 'library';
 
 declare const Anything: any;
@@ -1142,6 +1243,11 @@ export const b4 = <Menu><Context.Provider value={1}><Bar /></Context.Provider></
 export const b6 = <Menu><Suspense fallback={<MenuItem />}><MenuItem /></Suspense></Menu>;
 export const b7 = <Menu><Suspense fallback={<Bar />}><MenuItem /></Suspense></Menu>; // ERROR TS2322 <Suspense
 export const b8 = <Menu><ErrorBoundary fallback={<Bar />}><MenuItem /></ErrorBoundary></Menu>; // ERROR TS2322 <ErrorBoundary
+export const t1: One<string> = <Fragment>{'a'}</Fragment>;
+export const t2: One<string> = <Fragment>{1}</Fragment>; // ERROR TS2322 t2
+export const t3: One<string> = <Context.Provider value={1}>{'a'}</Context.Provider>; // ERROR TS2322 t3
+export const t4: One<string> = <Suspense fallback="b">{'a'}</Suspense>;
+export const t5: One<string> = <Suspense fallback={1}>{'a'}</Suspense>; // ERROR TS2322 t5
 export const c1 = <Menu><Anything /></Menu>;
 `,
 };
