@@ -8907,7 +8907,11 @@ function inject_vue_imports(program, transform_context) {
 	}
 
 	if (transform_context.needs_vapor_for) {
-		ensure_named_import(program, 'vue-jsx-vapor', 'VaporFor', VAPOR_FOR_INTERNAL_NAME);
+		if (transform_context.typeOnly && iterable_source) {
+			declare_vapor_for_list(program, iterable_source);
+		} else {
+			ensure_named_import(program, 'vue-jsx-vapor', 'VaporFor', VAPOR_FOR_INTERNAL_NAME);
+		}
 	}
 
 	if (transform_context.needs_vapor_computed) {
@@ -9074,6 +9078,26 @@ function ensure_named_import(program, source, name, local = name) {
 	}
 
 	insertAfterDirectives(program, [b.imports([[name, local, 'value']], source)]);
+}
+
+/**
+ * Declares the `VaporFor` of the type-only output with the runtime's
+ * `VaporForList` type, which types the rows of every list.
+ *
+ * @param {import('estree').Program} program
+ * @param {string} source
+ * @returns {void}
+ */
+function declare_vapor_for_list(program, source) {
+	const type_name = `${VAPOR_FOR_INTERNAL_NAME}List`;
+	const id = {
+		...b.id(VAPOR_FOR_INTERNAL_NAME),
+		typeAnnotation: b.ts_type_annotation(b.ts_type_reference(b.id(type_name))),
+	};
+	insertAfterDirectives(program, [
+		b.imports([['VaporForList', type_name, 'type']], source),
+		{ ...b.declaration('const', [b.declarator(id)]), declare: true },
+	]);
 }
 
 /**
