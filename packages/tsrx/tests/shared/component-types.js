@@ -250,6 +250,26 @@ export function Blocks({ on, xs, k }: { on: boolean; xs: string[]; k: number }) 
 		<Menu>@try { <MenuItem /> } @catch (error) { <Bar /> }</Menu> // ERROR TS2322 <Bar
 	</>
 }
+
+// What is wrong in a fragment or a block is an error once, and not on the whole too.
+component One(children: renders Foo) @{ <p>{children}</p> }
+component Optional(children?: renders Foo) @{ <p>{children}</p> }
+declare const on: boolean;
+declare const xs: string[];
+declare const anything: any;
+export const d1 = <Optional><><Bar /></></Optional>; // ERROR TS2322 <Bar
+export const d2 = <Optional><><Bar /><Foo /></></Optional>; // ERROR TS2322 <Bar
+export const d3 = <Optional><><><Bar /></></></Optional>; // ERROR TS2322 <Bar
+export const d4 = <Optional><>{on && <Bar />}</></Optional>; // ERROR TS2322 {on
+export const d5 = <Optional>@if (on) { <><Bar /></> } @else { <Foo /> }</Optional>; // ERROR TS2322 <Bar
+export const d6 = <Optional>@for (const x of xs) { <Bar /> }</Optional>; // ERROR TS2322 <Bar
+export const d7 = <One><><Bar /><Foo /></></One>; // ERROR TS2322 <Bar
+export component Clause(on: boolean) renders? Foo @{ <><Bar /><Foo /></> } // ERROR TS2322 <Bar
+// The whole is still an error when each fits and there are too many, and an \`any\` counts too.
+export const d8 = <Optional><><Foo /><Foo /></></Optional>; // ERROR TS2322 <>
+export const d9 = <One><>{anything}<Foo /></></One>; // ERROR TS2322 <>
+export const d10 = <One>@for (const x of xs) { <Foo /> }</One>; // ERROR TS2322 @for
+export const d11 = <One><>{anything}</></One>;
 `;
 
 /**
@@ -301,6 +321,12 @@ export component Layouts(on: boolean, xs: string[]) @{
 			}
 			<p />{/* ERROR TS2322 <p */}
 		</Optional>
+		<Optional>
+			<>
+				<Bar />{/* ERROR TS2322 <Bar */}
+			</>
+			<p />{/* ERROR TS2322 <p */}
+		</Optional>
 	</>
 }
 
@@ -332,6 +358,7 @@ import type { Node } from './node.ts';
 
 component Item(label: string) @{ <li>{label}</li> }
 component One(children: renders MenuItem) @{ <ul>{children}</ul> }
+component Optional(children?: renders MenuItem) @{ <ul>{children}</ul> }
 component Menu(children: renders* MenuItem) @{ <ul>{children}</ul> }
 component Any(children: unknown) @{ <ul>{children as any}</ul> }
 function Plain(props: { children?: any }) @{ <ul>{props.children}</ul> }
@@ -342,6 +369,19 @@ export component Suppressed(on: boolean) @{
 			{/* @ts-expect-error */}
 			<Bar />
 		</One>
+		<Optional>
+			<>
+				{/* @ts-expect-error */}
+				<Bar />
+			</>
+		</Optional>
+		<Optional>
+			<>{/* ERROR TS2322 <> */}
+				{/* @ts-ignore */}
+				<MenuItem />
+				<MenuItem />
+			</>
+		</Optional>
 		<Menu>
 			{/* @ts-expect-error */}
 			<Bar />
@@ -1113,6 +1153,7 @@ export const k11 = <Texts><>{'a'}<Box>{'b'}</Box></></Texts>; // ERROR TS2322 <B
 export const k12 = <Items><>{'a'}<Box>{'b'}</Box></></Items>;
 export const k13 = <Items><>{'a'}<Box>{1}</Box></></Items>; // ERROR TS2322 <Box
 export const k14 = <Foos><><Box><Foo /></Box><Baz /></></Foos>;
+export const k15 = <Texts>@for (const item of [text]) { <>{1}</> }</Texts>; // ERROR TS2322 {1}
 
 // Without a render type to fit, a fragment is any other element: these compiled before.
 declare function use<T>(value: T): [T, (value: T) => void];

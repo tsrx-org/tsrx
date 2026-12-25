@@ -206,6 +206,8 @@ export interface BaseNodeMetaData {
 	maps_ends?: string;
 	/** On the container of a child that a type-only helper wraps. */
 	wraps_child?: boolean;
+	/** On the type that what a `renders T` component returns is checked against. */
+	returned?: boolean;
 	/** On what the compiler made of a template node, the node whose directive leads it. */
 	comments_from?: AST.Node;
 	/** On a program, the types its components use, printed after its last statement. */
