@@ -16,6 +16,7 @@ import {
 	SLOT_CASES,
 	SUPPRESSED_CASES,
 	SUPPRESSED_FUNCTION_CASES,
+	SUPPRESSED_LINE_CASES,
 	WRAPPER_CASES,
 } from '../../tsrx/tests/shared/component-types.js';
 import {
@@ -176,6 +177,7 @@ describe.each(Object.keys(TARGETS))('component types on %s', (target) => {
 			nested: NESTED_CASES,
 			suppressed: SUPPRESSED_CASES,
 			'suppressed-functions': SUPPRESSED_FUNCTION_CASES,
+			'suppressed-lines': SUPPRESSED_LINE_CASES,
 			'no-export': NO_EXPORT_CASES,
 			clauses: CLAUSE_CASES,
 			generics: GENERIC_CASES,

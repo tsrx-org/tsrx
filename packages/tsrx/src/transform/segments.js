@@ -1622,7 +1622,7 @@ export function convert_source_map_to_mappings(
 	}
 
 	/**
-	 * @param {AST.Node | null | undefined} node
+	 * @param {Partial<Pick<AST.Node, 'leadingComments' | 'trailingComments' | 'innerComments' | 'comments'>> | null | undefined} node
 	 * @returns {void}
 	 */
 	function add_preserved_comment_mappings(node) {
@@ -4090,6 +4090,8 @@ export function convert_source_map_to_mappings(
 			throw new Error(`Unhandled AST node type in mapping walker: ${node.type}`);
 		},
 	});
+
+	add_preserved_comment_mappings({ comments: ast.metadata?.directives });
 
 	for (const token of tokens) {
 		if (token.generatedLoc) continue;

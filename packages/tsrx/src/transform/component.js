@@ -2,6 +2,7 @@
 /** @import { ComponentLoweringOptions, LivePropsHelper } from '../../types/index' */
 
 import { walk } from 'zimmerframe';
+import { is_ts_suppression_directive } from '../comment-utils.js';
 import { TSRX_ERRORS } from '../diagnostics.js';
 import { error } from '../errors.js';
 import { parse_ordinary_module } from '../parse/parse-module.js';
@@ -207,26 +208,38 @@ export function lower_components(ast, filename = null, options = {}) {
  * @param {AST.ComponentParameter} param
  * @param {ComponentProps} props
  */
-function add_prop({ name, local, shorthand }, { properties, members }) {
+function add_prop({ name, local, shorthand, leadingComments }, { properties, members }) {
 	const binding = local.type === 'AssignmentPattern' ? local.left : local;
 	const { typeAnnotation, optional } = /** @type {AST.Identifier} */ (binding);
 	const untyped = without_type(binding);
-	properties.push(
-		b.assignment_prop(
-			clone_prop_name(name),
-			local === binding
-				? untyped
-				: { .../** @type {AST.AssignmentPattern} */ (local), left: untyped },
-			false,
-			shorthand,
-		),
+	const property = b.assignment_prop(
+		clone_prop_name(name),
+		local === binding
+			? untyped
+			: { .../** @type {AST.AssignmentPattern} */ (local), left: untyped },
+		false,
+		shorthand,
 	);
+	properties.push(property);
 	const member = b.ts_property_signature(
 		clone_prop_name(name),
 		typeAnnotation ?? b.ts_type_annotation(b.ts_keyword_type('any')),
 	);
 	member.optional = !!optional || local !== binding;
 	members.push(member);
+
+	const comments = /** @type {AST.CommentWithLocation[]} */ (leadingComments ?? []);
+	const directives = comments.filter(is_ts_suppression_directive);
+	if (directives.length === 0) return;
+	if (local.type === 'Identifier') {
+		// The errors of a parameter that is only a name are in its type.
+		member.leadingComments = directives;
+		for (const node of [property.key, untyped]) {
+			node.metadata = { ...node.metadata, directive_over_type: true };
+		}
+	} else {
+		property.leadingComments = directives;
+	}
 }
 
 /**

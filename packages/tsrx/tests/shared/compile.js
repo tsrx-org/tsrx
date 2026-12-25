@@ -1273,9 +1273,9 @@ export function A() @{
 			expect(code).toMatch(/\{\/\*\n\s*\* @ts-ignore \*\/\}/);
 		});
 
-		it('leaves out a directive on the line where its statement starts', () => {
-			// It covers the source line after it, which the printed statement does
-			// not keep: here the printer splits the statement over several lines.
+		it('puts a directive on the line where a statement starts over the next line', () => {
+			// It covers the source line after it, not the statement on its own line,
+			// and nothing where no code follows.
 			const source = `export function f(x: number) {
 	/* @ts-ignore */ if (x) { const y: number = 'bad'; return y; }
 	return 0;
@@ -1285,7 +1285,7 @@ export function A() @{
 			const { code, errors } = compile_to_volar_mappings(source, 'App.tsrx');
 
 			expect(errors).toEqual([]);
-			expect(code).not.toContain('@ts-ignore');
+			expect(code).toContain('\t/* @ts-ignore */\n\treturn 0;');
 			expect(code).not.toContain('@ts-expect-error');
 		});
 
@@ -1384,6 +1384,98 @@ export const p = 1
 				[2578, '// @ts-expect-error'],
 				[2304, 'missingC'],
 				[2578, '// @ts-expect-error'],
+			]);
+		});
+
+		it('covers a line in the middle of a statement', () => {
+			// The parser attaches these comments to an operand, to the code before
+			// them, or to nothing, as over a `renders` clause. The printer goes by
+			// the line that each covers, wherever that code ends up.
+			const source = `declare function foo(...values: number[]): number;
+declare const n: number;
+component Foo() { return null; }
+export function f() {
+	const a = foo(
+		// @ts-expect-error
+		missingA,
+	) as number;
+	const b: number = foo(
+		1,
+		/* @ts-expect-error */
+		missingB, missingC,
+		missingD,
+	);
+	return a + b;
+}
+// @ts-expect-error
+export const c = n as unknown as { a: 'a long string to make the printer wrap' } & { b: 'and another long string' } & MissingE;
+export type D<T> =
+	// @ts-expect-error
+	T extends MissingF ? 1
+		: MissingG;
+export component E(
+	first: string,
+	second: number,
+)
+	// @ts-expect-error
+	renders? Foo {
+	return null;
+}
+`;
+			const result = compile_to_volar_mappings(source, 'App.tsrx');
+
+			expect(result.errors).toEqual([]);
+			expect(virtual_parse_diagnostics(result.code)).toEqual([]);
+			// A line that ends where the statement does leaves the next as it was.
+			expect(result.code).toContain(' number;\n\n\tconst b: number');
+			expect(suppression_diagnostics(result.code)).toEqual([
+				[2304, 'missingD'],
+				[2304, 'MissingG'],
+				[2578, '// @ts-expect-error'],
+			]);
+			for (const { index, 0: comment } of source.matchAll(
+				/(?:\/\/|\/\*) @ts-expect-error(?: \*\/)?/g,
+			)) {
+				expect(is_mapped(result, index, comment), `the comment at ${index}`).toBe(true);
+			}
+		});
+
+		it('covers a parameter of a component where its errors are', () => {
+			// A parameter prints twice: in a pattern, with its default, and in a type.
+			const source = `export component A(
+	a: MissingA,
+	// @ts-expect-error
+	b: MissingB,
+	c: MissingC,
+) { return null; }
+export component B(
+	// @ts-expect-error
+	a: string = missingD,
+	b: number,
+) { return null; }
+export component C(
+	a: string,
+	// @ts-expect-error
+	b: string,
+	c: MissingE,
+) { return null; }
+`;
+			const { code, errors } = compile_to_volar_mappings(source, 'App.tsrx');
+
+			expect(errors).toEqual([]);
+			expect(virtual_parse_diagnostics(code)).toEqual([]);
+			expect(suppression_diagnostics(code)).toEqual([
+				[2304, 'MissingA'],
+				[2304, 'MissingC'],
+				// Vue's props have a type of their own, which the comment is over.
+				...(name === 'vue'
+					? [
+							[2578, '// @ts-expect-error'],
+							[2304, 'missingD'],
+						]
+					: []),
+				[2578, '// @ts-expect-error'],
+				[2304, 'MissingE'],
 			]);
 		});
 

@@ -211,6 +211,17 @@ export interface BaseNodeMetaData {
 	/** On a program, the types its components use, printed after its last statement. */
 	declarations?: string;
 	/**
+	 * On a printed program, its TypeScript directives. The printer finds the place
+	 * of one by the line it covers, so no printed node needs to have it.
+	 */
+	directives?: AST.CommentWithLocation[];
+	/**
+	 * On the name of a component's parameter where it prints apart from its type:
+	 * a TypeScript directive over the parameter goes over the type, which has the
+	 * parameter's errors.
+	 */
+	directive_over_type?: true;
+	/**
 	 * On a declaration after modifiers that a collecting parse reads, for each
 	 * modifier the tree leaves out, the error TypeScript reports for it once the
 	 * declaration's first modifier error is fixed. TypeScript reports only the

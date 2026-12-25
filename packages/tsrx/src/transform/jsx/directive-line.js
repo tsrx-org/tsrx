@@ -40,10 +40,12 @@ const regex_blank_or_comments = /^(?:\s|\/\/[^\n\r\u2028\u2029]*|\/\*[\s\S]*?\*\
 const regex_comment = /^\/[/*]/;
 /**
  * Text after which the code must go on, so that a line break after it cannot
- * end the statement: an opening bracket, a separator, or an operator. Not
- * `!`, `++` or `--`, which can end an operand, nor `/`, which ends a regex.
+ * end the statement: an opening bracket, a separator, an operator, or a word
+ * between two operands. Not `!`, `++` or `--`, which can end an operand, nor
+ * `/`, which ends a regex.
  */
-const regex_continues = /(?:[([{,;:?=<.&|^~*%]|(?<![+-])[+-])$/;
+const regex_continues =
+	/(?:[([{,;:?=<.&|^~*%]|(?<![+-])[+-]|^(?:as|satisfies|extends|implements|in|instanceof|of))$/;
 /**
  * A word after which TypeScript ends the code at a line break, as a `return`
  * or a modifier, or reads the code differently, as `asserts`. The TSRX parser
@@ -58,7 +60,8 @@ const regex_no_break_after =
  */
 const regex_no_break_before =
 	/^(?:(?:as|satisfies|is|with|assert|extends)(?![\w$])|!|\+\+|--|=>|<|\[)/;
-const regex_join_after = /[;,{([:?=]$/;
+const regex_join_after =
+	/(?:[;,{([:?=|&<]|=>|^(?:as|satisfies|is|extends|implements|in|instanceof|of))$/;
 const regex_join_before = /^[)\]},;.?:]/;
 
 /**
@@ -67,15 +70,25 @@ const regex_join_before = /^[)\]},;.?:]/;
  * TypeScript applies a directive to the next line only, and the printer
  * joins and splits the lines of a statement as it likes (#1144). The node is
  * printed as usual into a context that records its commands, and its lines
- * are then laid out again (see `lay_out_directive_line`).
+ * are then laid out again (see `lay_out_directive_line`). So are the lines from
+ * each node in it that has a directive of its own, as an argument can.
  * @param {AST.Node} node
  * @param {ESRap.Context} context
- * @param {Covered} covered The source lines the directive covers, from where `node` starts.
+ * @param {Covered | null} covered The source lines the directive covers, from where `node` starts.
+ * @param {AST.Node[]} led The nodes that a directive leads in `node`, once that is printed.
  * @param {string} source
  * @param {ESRap.Visitors<AST.Node>} visitors
  * @param {NonNullable<ESRap.Visitors<AST.Node>['_']>} base_visitor esrap's own `_`
  */
-export function print_on_directive_line(node, context, covered, source, visitors, base_visitor) {
+export function print_on_directive_line(
+	node,
+	context,
+	covered,
+	led,
+	source,
+	visitors,
+	base_visitor,
+) {
 	const recorder = context.new();
 	const recorded = record(recorder);
 	const lookup = /** @type {Record<string, (node: AST.Node, context: ESRap.Context) => void>} */ (
@@ -83,14 +96,31 @@ export function print_on_directive_line(node, context, covered, source, visitors
 	);
 	base_visitor(node, recorder, (child) => lookup[child.type](child, recorder));
 
-	const commands = flatten(recorded);
+	let commands = covered || led.length > 0 ? flatten(recorded) : null;
 	if (!commands) {
 		context.append(recorder);
 		return;
 	}
+	for (const { loc } of led.toReversed()) {
+		const { line, column } = /** @type {AST.SourceLocation} */ (loc).start;
+		const start = commands.findIndex(
+			(command, i, all) =>
+				typeof command === 'object' &&
+				command.line === line &&
+				command.column === column &&
+				regex_comment.test(text_before(all, i) ?? ''),
+		);
+		if (start === -1) continue;
+		const lines = { start: line, end: line };
+		commands = [
+			...commands.slice(0, start),
+			...lay_out_directive_line(commands.slice(start), lines, source),
+		];
+	}
+	if (covered) commands = lay_out_directive_line(commands, covered, source);
 	const output = new Context(/** @type {ESRap.Visitors} */ (visitors));
 	record(output);
-	for (const command of lay_out_directive_line(commands, covered, source)) {
+	for (const command of commands) {
 		if (typeof command === 'number') {
 			output[LAYOUT[command]]();
 		} else if (typeof command === 'string') {
@@ -235,15 +265,19 @@ function lay_out_directive_line(commands, { start, end }, source) {
 			if (previous_end === null && previous_index !== -1) previous_end = command;
 			if (command.line <= end || is_marker(command) || i < last_covered) continue;
 			later = Math.min(later, i);
-			if (previous_index === -1) break;
+			const next = text_after(commands, i);
+			if (previous_index === -1 || next === null) break;
 			const previous = /** @type {string} */ (commands[previous_index]).trim();
+			const is_comment = regex_comment.test(previous);
+			// The comment of a node in the later code has a line of its own.
+			if (is_comment && commands.slice(previous_index, i).includes(NEWLINE)) break;
 			if (
-				(!regex_comment.test(previous) && regex_continues.test(previous)) ||
+				(!is_comment && regex_continues.test(previous)) ||
 				(previous_end !== null &&
 					previous_end !== command &&
 					is_line_break(source.slice(offset_of(previous_end), offset_of(command))) &&
 					!regex_no_break_after.test(previous) &&
-					!regex_no_break_before.test(text_after(commands, i) ?? ''))
+					!regex_no_break_before.test(next))
 			) {
 				insert = i;
 				break;
@@ -304,9 +338,9 @@ function lay_out_directive_line(commands, { start, end }, source) {
 
 /**
  * Whether a space in place of the printer's line break between two texts
- * reads the same: after a separator or an opening bracket, or before a
- * closing bracket or an operator that continues the code. Never after a line
- * comment.
+ * reads the same: after a separator, an opening bracket or a word between two
+ * operands, or before a closing bracket or an operator that continues the code.
+ * Never after a line comment.
  * @param {string | null} previous
  * @param {string | null} next
  * @returns {boolean}
