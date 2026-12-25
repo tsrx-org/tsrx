@@ -1045,6 +1045,8 @@ export function tsx_with_ts_locations(
 		_(node, context, visit) {
 			const range = type_only && source !== undefined ? get_unchecked_range(node) : null;
 			if (range) context.location(marker_line, range.start);
+			const covers = marker_line ? covered_span(node) : undefined;
+			if (covers) context.location(marker_line + 1, covers.start);
 			mark_semicolon_free(node);
 			// A rebuilt fragment can have the location of its children.
 			if (
@@ -1077,6 +1079,7 @@ export function tsx_with_ts_locations(
 			if (node.loc) printed_line = node.loc.end.line;
 			if (preserve_owner_comments) write_rest_of_line(node, context);
 			if (range) context.location(marker_line, range.end);
+			if (covers) context.location(marker_line + 2, covers.end);
 		},
 	};
 
@@ -1188,6 +1191,21 @@ function get_last_covered_line(node, line) {
 function get_unchecked_range(node) {
 	const { unchecked, checked } = node.metadata ?? {};
 	return checked ? { start: 2, end: 3 } : unchecked ? UNCHECKED_RANGE : null;
+}
+
+/**
+ * The span of the authored code that a node the compiler made is around, where
+ * an error on the node lands. A helper call has it on its callee. The source map
+ * marks the node's start and its end on two lines of their own, after the line of
+ * `get_unchecked_range`: a location in the source would also be one of the code
+ * inside the node.
+ *
+ * @param {AST.Node} node
+ */
+export function covered_span(node) {
+	if (node.type === 'Identifier') return undefined;
+	const { covers } = (node.type === 'CallExpression' ? node.callee : node).metadata ?? {};
+	return covers?.end === undefined ? undefined : covers;
 }
 
 /** @param {string} source */

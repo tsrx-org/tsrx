@@ -19,6 +19,7 @@ import {
 } from '../utils/ast.js';
 import * as b from '../utils/builders.js';
 import { clone_ast_node, keep_directives } from './jsx/ast-builders.js';
+import { covered_span } from './jsx/helpers.js';
 import { is_intrinsic_tag, jsx_tag_root } from './jsx/index.js';
 
 /** The name `renders`, `renders?` and `renders*` have as a type, by operator. */
@@ -569,11 +570,14 @@ class ComponentTypes {
 			case 'JSXTryExpression':
 				if (!this.platform.undefined_elements) return value;
 		}
-		return {
+		const { start, end } = covered_span(value) ?? value;
+		/** @type {any} */
+		const asserted = {
 			type: 'TSNonNullExpression',
 			expression: b.parenthesized(value),
-			metadata: { path: [] },
+			metadata: { path: [], covers: { start, end } },
 		};
+		return keep_directives(asserted, value);
 	}
 
 	/**
@@ -992,11 +996,16 @@ class ComponentTypes {
 	}
 
 	/**
+	 * The callee of a helper call around a node. An error on the call lands on the
+	 * node: it starts where the callee does, and ends where the call does.
+	 *
 	 * @param {string} name
 	 * @param {any} node
 	 */
 	callee(name, node) {
-		return anchor(name, node, anchor_length(node));
+		const callee = anchor(name, node, anchor_length(node));
+		callee.metadata.covers = { start: node.start, end: node.end };
+		return callee;
 	}
 
 	/**

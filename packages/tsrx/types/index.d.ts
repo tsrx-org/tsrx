@@ -204,6 +204,11 @@ export interface BaseNodeMetaData {
 	 * need: the name of the helper it's written with, or `''` for none.
 	 */
 	maps_ends?: string;
+	/**
+	 * On a type-only node the compiler puts around authored code, or on the callee
+	 * of such a call: the span of that code, where errors on the node land.
+	 */
+	covers?: { start: number; end: number };
 	/** On the container of a child that a type-only helper wraps. */
 	wraps_child?: boolean;
 	/** On what the compiler made of a template node, the node whose directive leads it. */
