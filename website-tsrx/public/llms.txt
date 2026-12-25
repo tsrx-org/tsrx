@@ -16,6 +16,7 @@ them all the way through to the compiled output.
 **Key characteristics:**
 
 - **One source, many targets**: `octane`, `@tsrx/react`, `@tsrx/preact`, `@tsrx/solid`, `@tsrx/vue`, `@tsrx/hono`, `@tsrx/ripple`
+- **Component declarations**: `component Name(title: string) @{ ... }` takes each prop as a parameter, and `renders` types say what a component renders or accepts. Ripple and Octane don't compile them yet and use functions
 - **JSX-shaped templates**: JSX elements, fragments, text, and expression containers use standard JSX node shapes
 - **JSX statement containers**: `@{ ... }` keeps TypeScript setup local to the JSX that uses it
 - **Declarative control flow**: `@if`, `@for`, `@switch`, and `@try` are JSX expressions whose bodies use `{...}` template blocks
@@ -249,7 +250,8 @@ export default defineConfig({
 ```
 
 Hono server components may be async and can use `await` in setup code and in
-template bodies, including `@for` and `@switch` bodies.
+template bodies, including `@for` and `@switch` bodies. Write such a component as
+an `async function`, since `component` has no `async` form.
 
 For browser builds, use `tsrxHono({ mode: 'dom' })`. Hono DOM components are
 synchronous; use Hono's async and Suspense APIs for asynchronous work. The DOM
@@ -338,7 +340,8 @@ export default defineConfig({
 });
 ```
 
-Mount TSRX components with Octane's root API and import hooks from `octane`:
+Octane doesn't compile `component` declarations yet, so write its components as
+functions. Mount them with Octane's root API and import hooks from `octane`:
 
 ```ts
 import { createRoot } from 'octane';
@@ -586,19 +589,17 @@ and a reactive block on Ripple.
 
 ### Components
 
-`component Name(title: string) @{ ... }` is the recommended way to write a
-component, on a target whose release compiles it. **No released target does yet**,
-so write components as functions for now; see "Component declarations and render
-types" below. Once a target compiles `component`, function components stay there
-for compatibility and migration, and are not recommended for new code.
+Write a component with the `component` keyword. Each parameter is one prop, with
+its type beside it. The body is a function's body: `{ ... }` with a `return`, or
+a statement container, `@{ ... }`, when setup statements or several rendered
+siblings belong with the template.
 
-A function component is an ordinary JavaScript or TypeScript function. Prefer
-function declarations for exported components. Return a single element directly when that
-is all you need, and use a statement container when setup statements or multiple
-rendered siblings belong with the template.
+**Check the target first.** React, Preact, Solid, Vue, Hono, and Hono DOM compile
+`component`. Ripple and Octane don't compile it yet, so write functions there, as
+in "Function components" below.
 
 ```tsrx
-export function Button({ label, onClick }: { label: string; onClick: () => void }) @{
+export component Button(label: string, onClick: () => void) @{
 	<>
 		<button class="btn" {onClick}>{label}</button>
 		// React host elements:
@@ -614,7 +615,11 @@ export function Button({ label, onClick }: { label: string; onClick: () => void 
 }
 ```
 
-Single-element TSRX expressions are valid component bodies too:
+Render it as an element, and pass its props by name, in any order:
+`<Button label="Save" onClick={save} />`. Export it as `export component Button`
+or `export default component Button`.
+
+A single element is also a value on its own:
 
 ```tsrx
 const icon = <svg aria-hidden="true" />;
@@ -622,41 +627,103 @@ const icon = <svg aria-hidden="true" />;
 
 **LLM DO:**
 
-- Use `function Name(props: Props) { return <div />; }` for single-root UI building blocks.
-- Use `export function Name(...) @{ ... }` when setup statements and rendered output share a template scope.
-- Use `export function Name(...) @{ <>...</> }` when public components render multiple siblings.
+- Use `component Name(title: string) @{ ... }` for components on React, Preact, Solid, Vue, and Hono, and functions on Ripple and Octane.
+- Write one typed parameter for each prop.
+- Declare components at module level, and render them as elements.
+- Use `component Name(...) { return <div />; }` or `component Name(...) @{ <div /> }` for a single element.
+- Use `component Name(...) @{ ... }` when setup statements and rendered output share a template scope.
+- Use `component Name(...) @{ <>...</> }` when a component renders multiple siblings.
 - Put setup first inside `@{...}` and finish the container with one JSX element, JSX fragment, or JSX control-flow expression.
-- If you see setup statements followed by bare JSX in a normal function `{ ... }`, add the missing `@` before the opening brace.
+- If you see setup statements followed by bare JSX in a plain `{ ... }` body, add the missing `@` before the opening brace.
+- Use `renders` when a component or a prop should only render or accept certain components.
 - Use module-scope `<style>` expressions for reusable class maps.
 - Treat `<style>` contents as static CSS, and use CSS custom properties for
   runtime style values.
 
 **LLM DON'T:**
 
-- Do not write `component` declarations or `renders` types yet: no released target compiles them.
-- Do not invent a declaration form for components.
+- Do not write function components in new code on a target that compiles `component`, except for one that uses `await`.
+- Do not convert existing function components unless the user asks.
+- Do not give a `component` a props object: `component Name(props: Props)` declares one prop named `props`.
+- Do not call a component, declare one inside another component or a hook, or wrap one in `forwardRef`.
+- Do not invent other forms of `component`: it has no `async`, anonymous, arrow, or expression form.
+- Do not use `component` or `renders` in `.ts` or `.tsx` files.
 - Do not wrap a statement container in an empty fragment just to make a component body.
-- Do not mix special declaration examples with function-based examples.
 - Do not add a separate delimiter between setup and output; ordering provides the boundary.
 - Do not make a standalone `{expr}` expression container the single output after setup; wrap it in a fragment.
 - Do not put JavaScript statements, control flow, or `{expr}` interpolation
   inside `<style>` blocks.
 
-### Component declarations and render types (not compiled yet)
+#### Props are parameters
 
-**Do not generate this syntax yet.** `component` is the recommended way to write
-a component, but only on a target whose release compiles it, and none does yet.
-TSRX parses, formats, and highlights `component` declarations and `renders` types.
-React, Preact, Solid, Vue, and Hono report the `TSRX4007` error for them; Ripple
-and Octane report a syntax error. Write a function component instead. If a file
-already uses this syntax and fails with `TSRX4007`, tell the user that no released
-target compiles it yet, and offer to rewrite it as a function.
+A function component takes one object. A `component` takes each prop as a
+parameter of its own:
 
-Function components keep working on every target, and are kept for compatibility
-and migration. Both forms can be used in one file, and each can render the other,
-so do not convert existing components unless the user asks.
+```tsrx
+component Field(
+	label: string, // a required prop
+	hint?: string, // an optional prop
+	size: number = 20, // a default, so a caller can leave it out
+	'aria-label' as ariaLabel?: string, // a name that isn't an identifier
+	range as { min, max }: Range, // destructured
+	...rest: InputProps // every other prop
+) {
+	if (min > max) return null;
 
-This section is for reading such code. The syntax follows Flow's component syntax:
+	return <input title={hint ?? label} aria-label={ariaLabel} {size} {...rest} />;
+}
+```
+
+- Never write a props object. `component Field(props: FieldProps)` compiles, but
+  it declares one prop named `props`, and `component Field({ label }: FieldProps)`
+  is the `TSRX4005` error. To keep an existing props type, collect every prop in a
+  rest parameter: `component Field(...props: FieldProps)`.
+- Every parameter needs a type, also one with a default and the rest parameter
+  (`TSRX4005`).
+- `as` gives a prop another name in the body: `class as className?: string` is the
+  `class` prop, read as `className`. A string, a reserved word such as `class`, and
+  a destructuring pattern need an `as`. The `?`, the type, and the default come
+  after the new name.
+- `...rest: T` comes last. It holds the props that no other parameter names, and
+  `T` is their type. Where `T` also has a prop that a parameter names, the
+  parameter gets it.
+- `children` is a prop like any other. A component that takes nested content has to
+  declare it (see "Children").
+- `ref` is a prop too, so there is no `forwardRef`. A component can take one only
+  where the target passes it to components. React does from version 19, and Preact
+  from version 11.
+- A component can't assign to a prop, and two parameters can't take the same prop
+  (`TSRX4005`). Assign to a variable of its own instead.
+- Type parameters come after the name: `component List<T>(items: T[]) @{ ... }`.
+
+#### Rules a function doesn't have
+
+- **Never call a component.** `Header()` is a type error, so write `<Header />`.
+  Passing the component itself is fine, as in `lazy` or `<{Header} />`.
+- **Never declare one directly inside another component or a hook** (`TSRX4008`).
+  It would be a new component on each render and lose its state. Declare it at
+  module level and pass it what it needs as props. A function component there has
+  the same problem and gives no error, so don't use one to get around this.
+- **There is no `async component`** (`TSRX4004`), and `await` in a component is an
+  error. A component that uses `await` has to be an `async function`, on a target
+  that supports one: React, Preact, and Hono's server mode do. Solid, Vue, and Hono
+  DOM components can't use `await`.
+- A name is required and starts with a capital letter, and there is no return type
+  (`TSRX4004`). To say what a component renders, use `renders`.
+- Every path returns a value. To render nothing, `return null;`. A path with no
+  `return`, or with a bare `return;`, is a type error.
+- In a `{ ... }` body, output needs a `return`. An element left as a statement there
+  is the `TSRX2010` error. TSRX's first `component` form, removed in May 2026,
+  worked that way and took a props object. Do not write that form.
+- A component has no `this` (`TSRX4009`).
+
+The type errors come from the type checker, not from a build, so run
+`tsrx-tsc --noEmit` as well (see "Type checking").
+
+### Render types
+
+`renders` says what a component renders, or what a prop accepts. TypeScript gives
+every element the same type, so without it a component can't ask for a `Header`:
 
 ```tsrx
 component Header(title: string) @{
@@ -675,34 +742,59 @@ component Page(header: renders Header, children: renders* Section) @{
 }
 ```
 
-- A name is required and starts with a capital letter. There is no expression
-  form, and no `async` or `declare` form.
-- Each parameter is one prop, and needs a type. Callers pass props by name, so
-  the order doesn't matter: `<Header title="Hi" />`.
-- A parameter can be optional (`hint?: string`), have a default
-  (`size: number = 20`), rename its prop (`'aria-label' as ariaLabel?: string`),
-  destructure it (`range as { min, max }: Range`), or collect the rest
-  (`...rest: InputProps`). Two parameters can't take the same prop.
-- `ref` is a prop like any other. There is no `forwardRef`: a `ref` prop needs
-  React 19, or a target that passes `ref` as a prop.
-- The body is a function's body: `{ ... }` with `return`, or `@{ ... }`. There is
-  no return type.
-- `renders Header` is one element of `Header`, or of a component that declares it
-  renders `Header`. `renders? Header` also allows nothing. `renders* Header`
-  allows any number, or none.
-- `renders` goes after a component's parameters, for what the component renders,
-  or in a type, for what a value holds. It takes the name of a `component`, a type
-  parameter, `'svg'`, or a union of these in parentheses:
-  `renders (Header | Banner)`.
-- Only a `component` can declare what it renders. A function can't.
-- Both words are syntax in `.tsrx` files only, never in `.ts` or `.tsx`.
-- This is not the `component` form that TSRX removed in May 2026, which had no
-  visible `return`. Do not write that form.
+The `header` of a `Page` can be a `<Header />` or an `<AccountHeader />`. An `<h1>`
+is a type error, and so is a `<div>` around the `<Header />` in `AccountHeader`.
 
-Errors in the syntax: `TSRX4004` (a lowercase name, a modifier, or a return
-type), `TSRX4005` (a parameter with no type, a pattern or string with no `as`, or
-a repeated prop), and `TSRX4006` (something `renders` can't take). The design, with
-the rules that aren't checked yet: https://github.com/tsrx-org/tsrx/issues/1648.
+- `renders Header` is one element of `Header`, or of a component that declares it
+  renders `Header`. `renders? Header` also allows nothing. `renders* Header` allows
+  any number, or none.
+- It goes in two places. After a component's parameters, with no colon, it says
+  what the component renders. In a type, such as a parameter's type or a type alias,
+  it says what a value holds.
+- It takes the name of a `component` (`Header`, `ui.Panel`), a type parameter,
+  `'svg'` for an `<svg>` element, or a union of these in parentheses:
+  `renders (Header | Banner)`. Anything else, such as `renders 'div'` or type
+  arguments, is the `TSRX4006` error.
+- It can't name a function component, which is a type error. A function can't
+  declare what it renders either: `renders` as its return type is `TSRX4006`.
+- A fragment, an array, and a block render what their elements do. An `@if` with no
+  `@else` is `renders?`, and an `@for` is `renders*`.
+- A prop of type `renders? Header` or `renders* Header` can be empty, but the caller
+  still has to pass it. Add a `?` to the prop to let a caller leave it out:
+  `children?: renders* Section`.
+- A component that renders its children as they are can say so with a type
+  parameter: `component Box<T extends ReactNode>(children: T) renders T`. That works
+  only for the type of `children` (`TSRX4006`).
+- Render types are only types. A build removes them, and the type checker checks
+  them.
+
+### Function components
+
+A component can also be a function that returns TSRX. Function components are kept
+for compatibility and migration, and aren't recommended for new code. They keep
+working on every target. Both forms can be used in one file, and each can render
+the other.
+
+Three places still need a function:
+
+- **Ripple and Octane**, and any `.tsrx` file shared with them. They report
+  `component` as `TSRX4007` or as a syntax error.
+- **A component that uses `await`**, which has to be an `async function`.
+- **`.ts` and `.tsx` files**, where `component` and `renders` are only names.
+
+```tsrx
+export function Avatar({ name, size = 32 }: { name: string; size?: number }) @{
+	<img src={avatarUrl(name)} alt={name} width={size} />
+}
+```
+
+The samples in this document use `component`. On Ripple and Octane, write
+`component Name(title: string) @{ ... }` as
+`function Name({ title }: { title: string }) @{ ... }`, and leave out `renders`.
+
+If React, Preact, Solid, Vue, or Hono reports a syntax error at the word
+`component`, such as `TS1434`, the project's TSRX packages are older than the
+syntax. Update them.
 
 ### Expression outside, statements inside `@{...}`
 
@@ -718,20 +810,20 @@ fragment in that output position. Branches that only exit may use normal
 statements such as `return`, `throw`, or `continue` where they are legal.
 For tooling and AST work, this syntax is represented as a `JSXCodeBlock` node
 with setup statements in `body` and the final rendered node in `render`.
-A `@{ ... }` that is a function's own body, as in `function Name() @{ ... }`,
-shares that function's scope. Any other `@{ ... }`, such as a child or a value,
-runs in a function of its own, so declare its variables with `const` or `let`:
-a `var` in it, or in a plain block or loop inside it, is an error, since it
-can't be read outside the block.
+A `@{ ... }` that is a component's or a function's own body, as in
+`component Name() @{ ... }`, shares its scope. Any other `@{ ... }`, such as a
+child or a value, runs in a function of its own, so declare its variables with
+`const` or `let`: a `var` in it, or in a plain block or loop inside it, is an
+error, since it can't be read outside the block.
 
 ```tsrx
-const Greeting = ({ name }: { name?: string }) => @{
+component Greeting(name?: string) @{
 	const message = name ? `Hello, ${name}` : 'Hello, stranger';
 
 	<div class="card">
 		<p>{message}</p>
 	</div>
-};
+}
 ```
 
 Static text is written as JSX text. Dynamic values and JavaScript expressions
@@ -763,11 +855,11 @@ Because TSRX is the default JSX expression language, `<div />` and `<>...</>`
 produce native TSRX values.
 
 ```tsrx
-const App = () => @{
+component App() @{
 	const title = <span class="title">Settings</span>;
 
 	<Card {title} />
-};
+}
 ```
 
 ```tsrx
@@ -781,19 +873,22 @@ const nativeTemplate = @{
 ### Text, escaped text, and raw HTML
 
 ```tsrx
-const Inbox = ({ name, count }: { name: string; count: number }) => <>
-	<p>Hello, {name}!</p>
-	<p>You have {count} unread messages</p>
-	<p>{count > 0 ? 'Check your inbox.' : 'All caught up.'}</p>
-</>;
+component Inbox(name: string, count: number) @{
+	<>
+		<p>Hello, {name}!</p>
+		<p>You have {count} unread messages</p>
+		<p>{count > 0 ? 'Check your inbox.' : 'All caught up.'}</p>
+	</>
+}
 ```
 
 Text expressions use normal `{expr}` syntax. Use each target framework's native
 raw HTML prop for trusted markup.
 
 ```tsrx
-const Article = ({ markup }: { markup: string }) =>
-	<article innerHTML={markup} />;
+component Article(markup: string) @{
+	<article innerHTML={markup} />
+}
 ```
 
 ### Comments between children
@@ -814,7 +909,7 @@ This differs from TSX, where `/* … */` and `//` lines between children are tex
 To show comment-like text, write the first `/` as `&#47;` or use a string:
 
 ```tsrx
-export function Samples() @{
+export component Samples() @{
 	<main>
 		<div>&#47;* something */</div> // renders /* something */
 		<div>{'// something'}</div> // renders // something
@@ -832,7 +927,7 @@ is text, not an expression container: `<script>{code}</script>` is a script
 whose text is `{code}`, as in an `.html` file.
 
 ```tsrx
-export function Page() @{
+export component Page() @{
 	<>
 		<script type="importmap">
 			{ "imports": { "app": "/app.js" } }
@@ -887,6 +982,22 @@ props, pass `children={...}` explicitly.
 <List children={items.map(renderItem)} />
 ```
 
+A `component` receives them through a parameter named `children`:
+
+```tsrx
+import type { ReactNode } from 'react';
+
+component Card(children?: ReactNode) @{
+	<section>{children}</section>
+}
+```
+
+Its type is the target's own type for what can be rendered: `ReactNode` on React,
+`ComponentChildren` on Preact, `Child` from `hono/jsx` on Hono, and `JSX.Element` on
+Solid. On Vue, `JSX.Element` from `vue-jsx-vapor` is one element, so add `string` for
+text and an array for several children. To accept only certain components, use
+`renders` (see "Render types").
+
 ### Several refs on one element
 
 An element takes one `ref`. To attach several, write a ref list: every target
@@ -910,7 +1021,7 @@ target compiler lowers the form to its own runtime helper.
 ```tsrx
 type Tag = 'section' | 'article';
 
-export function Panel({ as = 'section', title }: { as?: Tag; title: string }) @{
+export component Panel(title: string, as: Tag = 'section') @{
 	<{as} className="panel">
 		<h2>{title}</h2>
 	</{as}>
@@ -970,13 +1081,15 @@ body. A function inside the body keeps ordinary `var` scoping.
 ### `if` / `else if` / `else`
 
 ```tsrx
-const StatusBadge = ({ status }: { status: string }) => @if (status === 'active') {
-	<span class="badge active">Online</span>
-} @else if (status === 'idle') {
-	<span class="badge idle">Away</span>
-} @else {
-	<span class="badge">Offline</span>
-};
+component StatusBadge(status: string) @{
+	@if (status === 'active') {
+		<span class="badge active">Online</span>
+	} @else if (status === 'idle') {
+		<span class="badge idle">Away</span>
+	} @else {
+		<span class="badge">Offline</span>
+	}
+}
 ```
 
 A clause comes right after the block before it: `@else` after an `@if` block,
@@ -990,14 +1103,15 @@ write the words as text, write the `@` as `&#64;` (`&#64;else`).
 ### `for...of` with `index` and `key`
 
 ```tsrx
-const TodoList = ({ items }: { items: Todo[] }) =>
+component TodoList(items: Todo[]) @{
 	<ul>
 		@for (const item of items.filter((item) => !item.hidden); index i; key item.id) {
 			<li>{i + 1}. {item.text}</li>
 		} @empty {
 			<li>No todos</li>
 		}
-	</ul>;
+	</ul>
+}
 ```
 
 Regular `for`, `for...in`, `while`, and `do...while` are not template
@@ -1014,17 +1128,19 @@ the loop, and `using` loop variables are errors.
 ### `switch`
 
 ```tsrx
-const StatusMessage = ({ status }: { status: string }) => @switch (status) {
-	@case 'loading': {
-		<p>Loading...</p>
+component StatusMessage(status: string) @{
+	@switch (status) {
+		@case 'loading': {
+			<p>Loading...</p>
+		}
+		@case 'success': {
+			<p class="success">Done!</p>
+		}
+		@default: {
+			<p>Unknown status.</p>
+		}
 	}
-	@case 'success': {
-		<p class="success">Done!</p>
-	}
-	@default: {
-		<p>Unknown status.</p>
-	}
-};
+}
 ```
 
 Each `@case` and `@default` body is a `{...}` template block. Cases are
@@ -1040,13 +1156,15 @@ error. A `break` or `continue` in a case can only reach a loop, a `switch`
 ```tsrx
 const UserProfile = lazy(() => import('./UserProfile.tsrx'));
 
-export const App = () => @try {
-	<UserProfile id={1} />
-} @pending {
-	<p>Loading...</p>
-} @catch (e) {
-	<p>Something went wrong.</p>
-};
+export component App() @{
+	@try {
+		<UserProfile id={1} />
+	} @pending {
+		<p>Loading...</p>
+	} @catch (e) {
+		<p>Something went wrong.</p>
+	}
+}
 ```
 
 The `catch` binding is the thrown value as it is, which need not be an `Error`,
@@ -1058,14 +1176,16 @@ Calling `reset()` clears the error state and re-renders the children, which is
 useful for building retry UIs:
 
 ```tsrx
-export const RetryBoundary = () => @try {
-	<ComponentThatMightFail />
-} @catch (e, reset) {
-	<div>
-		<p>Error: {e instanceof Error ? e.message : String(e)}</p>
-		<button onClick={() => reset()}>Try again</button>
-	</div>
-};
+export component RetryBoundary() @{
+	@try {
+		<ComponentThatMightFail />
+	} @catch (e, reset) {
+		<div>
+			<p>Error: {e instanceof Error ? e.message : String(e)}</p>
+			<button onClick={() => reset()}>Try again</button>
+		</div>
+	}
+}
 ```
 
 Every target runs the body, `@pending` and `@catch` inside functions, so a
@@ -1084,12 +1204,13 @@ function of their own. A `{ ... }` in an element isn't inlined.
 
 ### Guard returns
 
-Use normal JavaScript `return` statements for true function exits. Inside TSRX
-directive blocks, direct branch children render into the current template
-instead of exiting the function.
+Use normal JavaScript `return` statements to leave a component or a function
+early. Inside TSRX directive blocks, direct branch children render into the
+current template instead of exiting the function. In a `component`, a guard has
+to return a value: write `return null;`, not `return;`.
 
 ```tsrx
-const Dashboard = ({ user }: { user: User | null }) => @{
+component Dashboard(user: User | null) @{
 	if (!user) {
 		return null;
 	}
@@ -1098,7 +1219,7 @@ const Dashboard = ({ user }: { user: User | null }) => @{
 		<h1>Welcome, {user.name}</h1>
 		<p>Here is your dashboard.</p>
 	</>
-};
+}
 ```
 
 ## Scoped Styles
@@ -1115,7 +1236,7 @@ runtime values: set them on an element with `style={{ '--name': value }}` and
 read them from static CSS with `var(--name)`.
 
 ```tsrx
-const Card = ({ tone }: { tone: string }) => @{
+component Card(tone: string) @{
 	<>
 		<div class="card" style={{ '--card-tone': tone }}>
 			<h2>Scoped title</h2>
@@ -1132,7 +1253,7 @@ const Card = ({ tone }: { tone: string }) => @{
 			}
 		</style>
 	</>
-};
+}
 ```
 
 `:global(...)` marks part of a selector as unscoped; see "Escape the scope with
@@ -1164,7 +1285,7 @@ fragment: `<><style>...</style><div /></>`.
   `/* (unused) ... */` comment.
 
 ```tsrx
-export function Panel() @{
+export component Panel() @{
 	<>
 		<style>
 			/* sibling scope A: this fragment's children list */
@@ -1209,7 +1330,7 @@ is `TSRX3009` and styles nothing. Wrap the block
 and its output in a fragment.
 
 ```tsrx
-function Note({ open }: { open: boolean }) @{
+component Note(open: boolean) @{
 	<div>
 		@if (open) {
 			// Error: two output nodes in one branch.
@@ -1223,7 +1344,7 @@ function Note({ open }: { open: boolean }) @{
 	</div>
 }
 
-function Note({ open }: { open: boolean }) @{
+component Note(open: boolean) @{
 	<div>
 		@if (open) {
 			// Works: one output node, a fragment holding the block and the <p>.
@@ -1269,7 +1390,7 @@ whether or not the branch ever renders, because CSS is static. Rules you want
 everywhere belong outside the branch.
 
 ```tsrx
-export function Status({ ready }: { ready: boolean }) @{
+export component Status(ready: boolean) @{
 	<>
 		<style>
 			.status {
@@ -1405,11 +1526,11 @@ JavaScript (`import './global.css'`), which the bundler adds to the page as is.
 | Page-wide rules (`body`, resets, fonts)                    | A `.css` file; a bare `:global(body)` works but hides a global sheet in a component |
 
 ```tsrx
-function Note({ class: className }: { class?: string }) @{
+component Note(class as className?: string) @{
 	<p class={'note ' + (className ?? '')}>...</p>
 }
 
-function Card() @{
+component Card() @{
 	// Preferred for a child you own: -> .note.<hash>
 	const theme = <style>
 		.note {
@@ -1420,7 +1541,7 @@ function Card() @{
 	<Note class={theme.note} />
 }
 
-function Article({ html }: { html: string }) @{
+component Article(html: string) @{
 	<>
 		<style>
 			/* For a child you cannot change: -> .body.<hash> { .footnote { ... } .caption { ... } } */
@@ -1450,7 +1571,7 @@ prefix the declared name with `-global-`. The compiler removes the prefix and
 adds no hash; references use the name without the prefix.
 
 ```tsrx
-function App() @{
+component App() @{
 	<>
 		<div class="parent"><Child /></div>
 		<style>
@@ -1471,7 +1592,7 @@ function App() @{
 	</>
 }
 
-function Child() @{
+component Child() @{
 	<>
 		<div class="child">Child content</div>
 		<style>
@@ -1518,12 +1639,14 @@ export const theme = <style>
 // theme.$class -> 'tsrx-1a2b3c4d'
 // theme.dark -> 'tsrx-1a2b3c4d dark'
 
-const Badge = ({ class: className }: { class?: string }) => (
+component Badge(class as className?: string) @{
 	<span class={'badge ' + (className ?? '')}>New</span>
-);
+}
 
-// Ripple, Preact, Solid, and Vue component props; React uses className.
-const App = () => <Badge class={theme.dark} />;
+// Preact, Solid, Vue, and Hono component props; React uses className.
+component App() @{
+	<Badge class={theme.dark} />
+}
 ```
 
 ### `apply` adds a theme to a whole scope
@@ -1572,7 +1695,7 @@ export const theme = <style apply={base}>
 // panel.tsrx
 import { theme } from './theme.tsrx';
 
-export function Panel() @{
+export component Panel() @{
 	<>
 		<style apply={theme}>
 			/* scope A; also stamps theme.$class on every element of A */
@@ -1597,7 +1720,7 @@ export function Panel() @{
 	</>
 }
 
-export function Card() @{
+export component Card() @{
 	<>
 		// Self-closed: applies the theme, declares no rules of its own.
 		<style apply={theme} />
@@ -1628,7 +1751,7 @@ Every element of `Panel` carries `A theme.$class`; the nested `div` carries
   element composes them there the way `apply={[a, b]}` does on a scope.
 
 ```tsrx
-function Card({ parentClass }: { parentClass: string }) @{
+component Card(parentClass: string) @{
 	<>
 		<style>
 			.local {
@@ -1641,7 +1764,7 @@ function Card({ parentClass }: { parentClass: string }) @{
 	</>
 }
 
-export function App() @{
+export component App() @{
 	const theme = <style>
 		div {
 			color: blue;
@@ -1698,22 +1821,23 @@ not to the component that contains the `@try`:
 - A body that uses `await` or `yield` stays in the component that contains it.
 
 React and Preact can also emit async component functions when template body
-`await` is supported by the target pipeline. An `await` in an `@for`, `@empty`,
+`await` is supported by the target pipeline. Write one as an `async function`,
+since `component` has no `async` form. An `await` in an `@for`, `@empty`,
 `@switch`, or `@if` body is awaited by that component, and a loop body finishes
 one item before it starts the next.
 
 ```tsrx
 import { useEffect, useState } from 'react';
 
-const PostItem = ({ post }: { post: Post }) => @{
+component PostItem(post: Post) @{
 	useEffect(() => {
 		console.log('viewed ' + post.title);
 	}, [post.title]);
 
 	<li>{post.title}</li>
-};
+}
 
-const UserProfile = ({ user, posts }: { user: User | null; posts: Post[] }) => @{
+component UserProfile(user: User | null, posts: Post[]) @{
 	const [tab, setTab] = useState('overview');
 
 	if (!user) {
@@ -1729,7 +1853,7 @@ const UserProfile = ({ user, posts }: { user: User | null; posts: Post[] }) => @
 			}
 		</ul>
 	</>
-};
+}
 ```
 
 ### Solid
@@ -1737,7 +1861,13 @@ const UserProfile = ({ user, posts }: { user: User | null; posts: Post[] }) => @
 `@if` lowers to `<Show>`, `@switch` lowers to `<Switch>/<Match>`, `@for` lowers
 to `<For>`, `@try/catch` lowers to Solid error primitives, and `@try/pending`
 lowers to loading primitives. As on every target, the `@catch` binding is the
-thrown value (`e.message`), not Solid's error accessor (`e()`). Read props as
+thrown value (`e.message`), not Solid's error accessor (`e()`).
+
+In a `component`, read a prop by its parameter's name. The compiler turns `title`
+into `props.title`, so each use gives the current value, also with a default, a
+destructured prop, or the rest parameter. Setup runs once, so a value it computes
+from a prop doesn't change: compute it in the template or in a function, as in
+`const total = () => price * count;`. In a function component, read props as
 `props.name` (or split them with `splitProps`) rather than destructuring them, so
 Solid's getter-based prop reactivity is preserved.
 
@@ -1764,6 +1894,11 @@ awaiting `@for` that is a template's only output is fine, and so is an awaiting
 host spread, which TSRX evaluates before the element. vue-jsx-vapor finds
 components by calls to `defineVaporComponent`, so a Vue module can't declare its
 own binding of that name (TSRX2032); importing it from `vue-jsx-vapor` is fine.
+
+The props of a `component` stay live on Vue: each use of a parameter gives the
+current value, also with a default, a destructured prop, or the rest parameter.
+Setup runs once, so a value it computes from a prop doesn't change. Compute it in
+the template or in a `computed`.
 
 A `@pending` body renders through a `TsrxPendingBody` component in the
 `Suspense` fallback, so it runs only while the `@try` body suspends, and a
@@ -1818,26 +1953,26 @@ and read what it returned in the branch. The branch then renders through a
 `TsrxScope`, which hydrates:
 
 ```tsx
-// Doesn't hydrate: useAttrs() runs in the branch, beside {props.name}.
-function Card(props: { on: boolean; name: string }) @{
+// Doesn't hydrate: useAttrs() runs in the branch, beside {name}.
+component Card(on: boolean, name: string) @{
   <p>
-    @if (props.on) {
-      const label = props.name + String(useAttrs().title ?? '');
+    @if (on) {
+      const label = name + String(useAttrs().title ?? '');
       <Badge {label} />
     }
-    {props.name}
+    {name}
   </p>
 }
 
 // Hydrates: useAttrs() runs in setup, and the branch reads its result.
-function Card(props: { on: boolean; name: string }) @{
+component Card(on: boolean, name: string) @{
   const attrs = useAttrs();
   <p>
-    @if (props.on) {
-      const label = props.name + String(attrs.title ?? '');
+    @if (on) {
+      const label = name + String(attrs.title ?? '');
       <Badge {label} />
     }
-    {props.name}
+    {name}
   </p>
 }
 ```
@@ -1866,11 +2001,11 @@ return in the body; register providers and lifecycle hooks in setup too:
 ```tsx
 // Renders "Ann none" for <Card name="Ann" tone="warm" />: useAttrs() in the
 // body returns the boundary's attrs.
-function Card(props: { name: string }) @{
+component Card(name: string) @{
   <section>
     @try {
       const tone = String(useAttrs().tone ?? 'none');
-      <h2>{props.name + ' ' + tone}</h2>
+      <h2>{name + ' ' + tone}</h2>
     } @catch (error) {
       <p>{'failed'}</p>
     }
@@ -1880,12 +2015,12 @@ function Card(props: { name: string }) @{
 
 ```tsx
 // Renders "Ann warm" for <Card name="Ann" tone="warm" />.
-function Card(props: { name: string }) @{
+component Card(name: string) @{
   const attrs = useAttrs();
   <section>
     @try {
       const tone = String(attrs.tone ?? 'none');
-      <h2>{props.name + ' ' + tone}</h2>
+      <h2>{name + ' ' + tone}</h2>
     } @catch (error) {
       <p>{'failed'}</p>
     }
@@ -1896,8 +2031,9 @@ function Card(props: { name: string }) @{
 ### Octane
 
 Octane compiles TSRX directly to DOM operations without a virtual DOM while
-keeping React-style function components and hooks. It supports TSRX control
-flow, scoped styles, client rendering, SSR, hydration, and Suspense. Octane
+keeping React-style function components and hooks. It doesn't compile `component`
+declarations yet, so write functions. It supports TSRX control flow, scoped
+styles, client rendering, SSR, hydration, and Suspense. Octane
 dependency arrays are compiler-inferred when omitted, hooks use stable call-site
 slots, and text inputs use native `onInput` for per-edit updates. File-local
 `module server { ... }` blocks define server functions; importing their named
@@ -1905,7 +2041,8 @@ exports from `'server'` produces RPC calls in client output.
 
 ### Ripple
 
-Ripple is both a compiler target and a runtime. See the Ripple llms.txt
+Ripple is both a compiler target and a runtime. It doesn't compile `component`
+declarations yet, so write its components as functions. See the Ripple llms.txt
 (https://www.ripple-ts.com/llms.txt) for `track()`, `effect()`, `mount()`,
 `hydrate()`, collection primitives, raw HTML props, context, portals, and
 transporting reactivity across function boundaries. Ripple also defines a
@@ -1926,7 +2063,7 @@ If you want unconstrained JavaScript-only control flow, put it in a plain nested
 function and call it from an event handler or expression.
 
 ```tsrx
-export const Counter = () => @{
+export component Counter() @{
 	let count = 0;
 	const increment = () => {
 		if (count >= 10) {
@@ -1936,13 +2073,13 @@ export const Counter = () => @{
 		}
 	};
 	<button onClick={increment}>Count: {count}</button>
-};
+}
 ```
 
 ### Scoped locals next to the JSX that uses them
 
 ```tsrx
-const Cart = ({ items }: { items: Item[] }) => @{
+component Cart(items: Item[]) @{
 	const subtotal = items.reduce((sum, item) => sum + item.price, 0);
 	const discount = subtotal > 100 ? 0.1 : 0;
 
@@ -1951,7 +2088,7 @@ const Cart = ({ items }: { items: Item[] }) => @{
 		<p>Subtotal: ${subtotal}</p>
 		<p>Save: ${(subtotal * discount).toFixed(2)}</p>
 	</div>
-};
+}
 ```
 
 ## TypeScript
@@ -1961,23 +2098,20 @@ imports are standard TS. The compiler preserves types end-to-end and emits
 framework-native TSX or target code.
 
 ```tsrx
-type Props<T> = {
-	items: T[];
-	render: (item: T) => any;
-};
-
-const List = <T,>({ items, render }: Props<T>) =>
+component List<T>(items: T[], render: (item: T) => any) @{
 	<ul>
-	@for (const item of items) {
-		<li>{render(item)}</li>
-	}
-	</ul>;
+		@for (const item of items) {
+			<li>{render(item)}</li>
+		}
+	</ul>
+}
 ```
 
-As in a `.tsx` file, a generic arrow function needs a trailing comma (`<T,>`), a
-constraint (`<T extends object>`), or a default (`<T = unknown>`) after its type
-parameter. A bare `<T>(x) => x` is an unclosed `<T>` tag, and the compiler's
-error asks for the comma.
+A `component` takes its type parameters after its name, as a function declaration
+does. As in a `.tsx` file, a generic arrow function needs a trailing comma
+(`<T,>`), a constraint (`<T extends object>`), or a default (`<T = unknown>`) after
+its type parameter. A bare `<T>(x) => x` is an unclosed `<T>` tag, and the
+compiler's error asks for the comma.
 
 ### Type checking
 
@@ -2028,9 +2162,17 @@ behind them: https://github.com/tsrx-org/tsrx/issues/136.
 
 | Feature                | Syntax                                                 |
 | ---------------------- | ------------------------------------------------------ |
-| Component function     | `function Name(props: T) { return <div />; }`          |
-| Multi-child component  | `function Name(...) @{ <>...</> }`                     |
-| Statement container    | `function Name(...) @{ ... }`                          |
+| Component              | `component Name(title: string) @{ <h1>{title}</h1> }`  |
+| Component with return  | `component Name(title: string) { return <h1 />; }`     |
+| Multi-child component  | `component Name(...) @{ <>...</> }`                    |
+| Statement container    | `component Name(...) @{ const x = 1; <p>{x}</p> }`     |
+| Optional or default    | `hint?: string`, `size: number = 20`                   |
+| Renamed prop           | `class as className?: string`                          |
+| Destructured prop      | `range as { min, max }: Range`                         |
+| All other props        | `...rest: InputProps` (last)                           |
+| Render type            | `renders Header`, `renders? Header`, `renders* Header` |
+| Ripple and Octane      | `function Name({ title }: { title: string }) @{ ... }` |
+| Component with `await` | `async function Name({ id }: { id: string }) @{ ... }` |
 | Native TSRX value      | `const v = <div>Hi</div>;`                            |
 | Native TSRX fragment   | `const v = <><span>Hi</span></>;`                     |
 | Text content           | `<p>literal</p>`, `<p>{expr}</p>`                     |

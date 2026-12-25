@@ -83,7 +83,7 @@ export async function generate_docs_index() {
 TSRX is a TypeScript language extension for authoring declarative UI in .tsrx files. It adds a small set of syntax forms on top of TypeScript, while letting each target compiler define the runtime semantics.
 
 Core ideas:
-- \`component\` is the recommended way to write a component, on a target whose release compiles it. None does yet, so write components as ordinary TypeScript functions for now. Use a JSX statement container, \`@{ ... }\`, when the function body is mostly TSRX setup plus one rendered output.
+- \`component\` is the recommended way to write a component: \`component Header(title: string) @{ <h1>{title}</h1> }\`. Each parameter is one prop. React, Preact, Solid, Vue, and Hono compile it. Ripple and Octane do not compile it yet, so write components as TypeScript functions there. Use a JSX statement container, \`@{ ... }\`, when the body is mostly TSRX setup plus one rendered output.
 - JSXElement, JSXFragment, JSXText, JSXExpressionContainer, attributes, and spreads use the standard JSX node family.
 - A mixed setup/template scope must finish with exactly one output node: a JSXElement, JSXFragment, or JSX control-flow expression. Wrap plain text, expression containers, or multiple siblings in a fragment.
 - Template control flow uses directive expressions: \`@if\`, \`@for\`, \`@switch\`, and \`@try\`; every directive body uses a \`{...}\` template block.
@@ -96,24 +96,98 @@ Source: website-tsrx/src/pages/specification.tsrx`,
 			slug: 'components',
 			title: 'Components',
 			use_cases:
-				'components, functions, props, authoring .tsrx files, jsx return syntax, component declarations, component keyword, renders types, TSRX4007',
+				'components, functions, props, children, authoring .tsrx files, jsx return syntax, component declarations, component keyword, function components, async components, forwardRef, renders types, TSRX4004, TSRX4005, TSRX4006, TSRX4007, TSRX4008, TSRX4009',
 			content: `# Components
 
-\`component\` declarations are the recommended way to write a component, on a target whose release compiles them. No released target does yet, so author UI as ordinary TypeScript functions for now. Components can return JSX directly, or use a JSX statement container when setup and output should live together.
+Write a component with the \`component\` keyword. Each parameter is one prop, with its type beside it. The body is a function's body: \`{ ... }\` with a \`return\`, or a JSX statement container, \`@{ ... }\`, when setup and output should live together.
 
-\`\`\`tsx
-export function Button({ label }: { label: string }) @{
-  <button>{label}</button>
+Check the target first. React, Preact, Solid, Vue, Hono, and Hono DOM compile \`component\`. Ripple and Octane do not compile it yet, so write functions there, as in "Function components" below.
+
+\`\`\`tsrx
+export component Button(label: string, onClick: () => void) @{
+  <button {onClick}>{label}</button>
 }
 \`\`\`
 
+Render it as an element, and pass its props by name, in any order: \`<Button label="Save" onClick={save} />\`.
+
 Inside \`@{ ... }\`, put any setup statements first and end with one rendered output node. No JavaScript setup can appear after that output.
 
-If a normal function body contains setup statements followed by bare TSRX output, add the missing \`@\` before the opening brace. Plain \`{ ... }\` is JavaScript; \`@{ ... }\` is the statement-container form.
+If a plain \`{ ... }\` body contains setup statements followed by bare TSRX output, add the missing \`@\` before the opening brace. Plain \`{ ... }\` is JavaScript; \`@{ ... }\` is the statement-container form.
 
-A \`component\` declaration lists its props as parameters, as in \`component Header(title: string) @{ <h1>{title}</h1> }\`, and \`renders\` types say what a component renders. TSRX parses and formats both, but React, Preact, Solid, Vue, and Hono report \`TSRX4007\` for them, and Ripple and Octane report a syntax error. Do not generate this syntax yet. Write a function component instead.
+## Props are parameters
 
-Once a target compiles \`component\`, function components stay there for compatibility and migration, and are not recommended for new code. Both forms can be used in one file, so do not convert existing components unless the user asks.
+\`\`\`tsrx
+component Field(
+  label: string, // a required prop
+  hint?: string, // an optional prop
+  size: number = 20, // a default, so a caller can leave it out
+  'aria-label' as ariaLabel?: string, // a name that isn't an identifier
+  range as { min, max }: Range, // destructured
+  ...rest: InputProps // every other prop
+) {
+  if (min > max) return null;
+
+  return <input title={hint ?? label} aria-label={ariaLabel} {size} {...rest} />;
+}
+\`\`\`
+
+- Never write a props object. \`component Field(props: FieldProps)\` compiles, but it declares one prop named \`props\`, and \`component Field({ label }: FieldProps)\` is the \`TSRX4005\` error. To keep an existing props type, collect every prop in a rest parameter: \`component Field(...props: FieldProps)\`.
+- Every parameter needs a type, also one with a default and the rest parameter (\`TSRX4005\`).
+- \`as\` gives a prop another name in the body: \`class as className?: string\` is the \`class\` prop, read as \`className\`. A string, a reserved word such as \`class\`, and a destructuring pattern need an \`as\`. The \`?\`, the type, and the default come after the new name.
+- \`...rest: T\` comes last. It holds the props that no other parameter names, and \`T\` is their type.
+- \`children\` is a prop like any other. A component that takes nested content has to declare it, with the target's own type for it, such as \`children?: ReactNode\` on React.
+- \`ref\` is a prop too, so there is no \`forwardRef\`. A component can take one only where the target passes it to components. React does from version 19, and Preact from version 11.
+- A component can't assign to a prop, and two parameters can't take the same prop (\`TSRX4005\`).
+- Type parameters come after the name: \`component List<T>(items: T[]) @{ ... }\`.
+
+## Rules a function doesn't have
+
+- Never call a component. \`Header()\` is a type error, so write \`<Header />\`.
+- Never declare one directly inside another component or a hook (\`TSRX4008\`). Declare it at module level and pass it what it needs as props.
+- There is no \`async component\` (\`TSRX4004\`), and \`await\` in a component is an error. A component that uses \`await\` has to be an \`async function\`, on a target that supports one: React, Preact, and Hono's server mode do.
+- A name is required and starts with a capital letter, and there is no return type (\`TSRX4004\`). There is no anonymous, arrow, or expression form.
+- Every path returns a value. To render nothing, \`return null;\`.
+- In a \`{ ... }\` body, output needs a \`return\`. An element left as a statement there is the \`TSRX2010\` error.
+- A component has no \`this\` (\`TSRX4009\`).
+- \`component\` and \`renders\` work in \`.tsrx\` files only, never in \`.ts\` or \`.tsx\` files.
+
+Some of these are type errors, which come from the type checker and not from a build, so run \`tsrx-tsc --noEmit\` as well.
+
+## Render types
+
+\`renders\` says what a component renders, or what a prop accepts:
+
+\`\`\`tsrx
+component Header(title: string) @{
+  <h1>{title}</h1>
+}
+
+component AccountHeader(name: string) renders Header @{
+  <Header title={name} />
+}
+
+component Page(header: renders Header, children: renders* Section) @{
+  <main>
+    {header}
+    {children}
+  </main>
+}
+\`\`\`
+
+- \`renders Header\` is one element of \`Header\`, or of a component that declares it renders \`Header\`. \`renders? Header\` also allows nothing. \`renders* Header\` allows any number, or none.
+- It goes in two places: after a component's parameters, with no colon, and in a type, such as a parameter's type or a type alias.
+- It takes the name of a \`component\`, a type parameter, \`'svg'\`, or a union of these in parentheses: \`renders (Header | Banner)\`. Anything else is the \`TSRX4006\` error. A function component's name is a type error.
+- A prop of type \`renders? Header\` or \`renders* Header\` can be empty, but the caller still has to pass it. Add a \`?\` to the prop to let a caller leave it out: \`children?: renders* Section\`.
+- Render types are only types. A build removes them, and the type checker checks them.
+
+## Function components
+
+A component can also be a function that returns TSRX: \`function Header({ title }: { title: string }) @{ <h1>{title}</h1> }\`. Function components are kept for compatibility and migration, and aren't recommended for new code. They keep working on every target. Both forms can be used in one file, so do not convert existing components unless the user asks.
+
+Three places still need a function: Ripple and Octane, which report \`component\` as \`TSRX4007\` or as a syntax error; a component that uses \`await\`; and \`.ts\` and \`.tsx\` files. For Ripple and Octane, write \`component Name(title: string) @{ ... }\` as \`function Name({ title }: { title: string }) @{ ... }\`, and leave out \`renders\`.
+
+If another target reports a syntax error at the word \`component\`, such as \`TS1434\`, the project's TSRX packages are older than the syntax. Update them.
 
 Source: website-tsrx/src/pages/specification.tsrx#components`,
 		},
@@ -126,8 +200,8 @@ Source: website-tsrx/src/pages/specification.tsrx#components`,
 
 Static text is JSXText and can be written directly between tags. Dynamic values use normal JSX expression containers.
 
-\`\`\`tsx
-function Greeting({ name }: { name: string }) @{
+\`\`\`tsrx
+component Greeting(name: string) @{
   <>
   <h1>Hello</h1>
   <p>{name}</p>
@@ -160,8 +234,8 @@ Source: website-tsrx/src/pages/specification.tsrx#templates, website-tsrx/src/pa
 
 TSRX uses JSX-shaped expression values. A single JSXElement can be assigned, passed, or returned directly. Use a JSXFragment when the value needs multiple children, or use a JSX statement container when setup needs to produce one final output.
 
-\`\`\`tsx
-function App() @{
+\`\`\`tsrx
+component App() @{
   const title = <span class="title">Settings</span>;
   const badge = (label: string) => @{
     const normalized = label.trim();
@@ -175,7 +249,7 @@ function App() @{
 
 \`@{ ... }\` is a JSX statement container. A normal JSX fragment, element body, or control-flow branch can also contain setup before output, but that scope must still end with one output node. Use a fragment when the output is text, an expression container, or multiple siblings.
 
-When generating code for a target that doesn't compile \`component\` declarations, which is every released target today, prefer \`function Component(props) @{ ... }\` for component bodies that need hooks, setup, guard returns, and final template output together. Do not silently drop the \`@\`; the compiler treats plain braces as a normal JavaScript function body.
+When generating code, prefer \`component Name(title: string) @{ ... }\` for component bodies that need hooks, setup, guard returns, and final template output together. On Ripple and Octane, which do not compile \`component\` yet, write \`function Name({ title }: { title: string }) @{ ... }\`. Do not silently drop the \`@\`; the compiler treats plain braces as a normal JavaScript function body.
 
 Specification grammar:
 
@@ -194,8 +268,8 @@ Source: website-tsrx/src/pages/specification.tsrx#expression-values`,
 
 Template control flow uses directive-prefixed expressions inside JSX children.
 
-\`\`\`tsx
-function List({ items }: { items: string[] }) @{
+\`\`\`tsrx
+component List(items: string[]) @{
   <>
   @if (items.length === 0) {
     <p>No items</p>
@@ -229,13 +303,13 @@ Source: website-tsrx/src/pages/features.tsrx#for`,
 
 A \`<style>\` block written as template content is a standalone block. It is a child of an element or fragment, and that children list is its sibling scope: the block styles its siblings and everything below them, and it never styles the element that contains it. The compiler rewrites every selector in the block to require a hash class: a class it adds to each element the block reaches, so the selectors match only there. Sibling blocks share one hash class; a nested children list with blocks of its own gets a hash class of its own. Every element gets the hash class of each scope around it, outer first. A \`<style>\` block is an output node, so in a \`@{ ... }\` or control-flow body wrap it with its output in a fragment (\`<><style>...</style><div /></>\`); a lone block there is an error. A block inside an \`@if\` or \`@for\` branch styles only the elements that branch renders. Its CSS is still always part of the file's stylesheet, whether or not the branch ever renders, because CSS is static. Raw CSS in \`<style>\` is TSRX template syntax: a block with CSS in it outside every \`@{ ... }\` and control-flow body is an error; in plain TSX write \`<style>{css}</style>\`, an ordinary element. A standalone block at module scope is an error: assign it instead.
 
-\`\`\`tsx
+\`\`\`tsrx
 ${style_scope_example}
 \`\`\`
 
 Assign a \`<style>\` block to get an object: \`$class\` (the block's hash class, preceded by the \`$class\` of every block it applies) plus one property per class name (\`styles.card\`). Every assigned block is a theme and keeps every selector, element and descendant selectors included: \`$class\` is an ordinary string that any JavaScript use can carry to an element. \`<style apply={theme} />\` adds \`theme.$class\` to every element of a scope, \`<style apply={theme}>...</style>\` also declares local rules that come after the theme's and so win at equal specificity, and \`class={theme.$class}\` adds it to one element. \`apply\` takes an identifier, a member expression, or an array of those, and every target must be an assigned block that is imported or declared before the applying block.
 
-\`\`\`tsx
+\`\`\`tsrx
 ${style_theme_example}
 \`\`\`
 
@@ -287,10 +361,10 @@ Source: website-tsrx/src/pages/specification.tsrx#server-profile`,
 
 Use the dynamic tag syntax \`<{expression}>\` when the element tag or component constructor is chosen at runtime. The expression can evaluate to a string tag name or a component value, and a non-self-closing element repeats the same expression in its closing tag: \`</{expression}>\`. No import is required; each target compiler lowers the form to its own runtime helper.
 
-\`\`\`tsx
+\`\`\`tsrx
 type Tag = 'section' | 'article';
 
-export function Panel({ as = 'section', title }: { as?: Tag; title: string }) @{
+export component Panel(title: string, as: Tag = 'section') @{
   <{as} className="panel">
     <h2>{title}</h2>
   </{as}>
@@ -299,7 +373,7 @@ export function Panel({ as = 'section', title }: { as?: Tag; title: string }) @{
 
 The tag expression can be a string tag name or a component value:
 
-\`\`\`tsx
+\`\`\`tsrx
 const Body = expanded ? ExpandedBody : CompactBody;
 
 <{Body} item={item} />
