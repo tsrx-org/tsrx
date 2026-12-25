@@ -86,10 +86,13 @@ export function lower_components(ast, filename = null, options = {}) {
 		for (const param of node.params) {
 			if (param.type === 'ComponentParameter') {
 				add_prop(param, props);
-			} else if (param.argument.type === 'ArrayPattern') {
-				error(TSRX_ERRORS.COMPONENT_REST_ARRAY, filename, param.argument, errors, comments);
+				continue;
+			}
+			const rest = without_default(param);
+			if (rest.argument.type === 'ArrayPattern') {
+				error(TSRX_ERRORS.COMPONENT_REST_ARRAY, filename, rest.argument, errors, comments);
 			} else {
-				add_rest(param, props);
+				add_rest(rest, props);
 			}
 		}
 		if (typeOnly && props.rest_type && props.members.length > 0) needs_rest_props = true;
@@ -160,7 +163,9 @@ export function lower_components(ast, filename = null, options = {}) {
 			TSDeclareFunction: visit_function,
 			TSTypeOperator(node, { next, path }) {
 				const type = /** @type {AST.TSTypeOperator} */ (next() ?? node);
-				return type.operator.startsWith('renders') ? lower_render_type(type, path, typeOnly) : type;
+				return type.operator.startsWith('renders')
+					? lower_render_type(type, [...path, node], typeOnly)
+					: type;
 			},
 		})
 	);
@@ -222,6 +227,20 @@ function add_prop({ name, local, shorthand }, { properties, members }) {
 	);
 	member.optional = !!optional || local !== binding;
 	members.push(member);
+}
+
+/**
+ * A rest parameter without its default, which the parser reported (TS1048). The
+ * parser put the type on the pattern the default is for.
+ *
+ * @param {AST.RestElement} rest
+ * @returns {AST.RestElement}
+ */
+function without_default(rest) {
+	if (rest.argument.type !== 'AssignmentPattern') return rest;
+	const { left } = rest.argument;
+	const { typeAnnotation } = /** @type {AST.Identifier} */ (left);
+	return /** @type {AST.RestElement} */ ({ ...rest, argument: without_type(left), typeAnnotation });
 }
 
 /**

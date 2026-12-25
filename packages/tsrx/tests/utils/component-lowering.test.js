@@ -173,6 +173,65 @@ describe('lowerComponents', () => {
 		expect(() => lower(source, { liveProps: LIVE_PROPS })).not.toThrow();
 	});
 
+	it.each([
+		['...{ a }: { a: string } = 1', '{ a }: { a: string }'],
+		['...rest: Rest = 1', 'rest: Rest'],
+		[
+			'b: number, ...{ a }: { a: string } = 1',
+			"{ b, a }: { b: number } & __TsrxRestProps<{ a: string }, 'b'>",
+		],
+		['b: number, ...rest?: Rest = 1', "{ b, ...rest }: { b: number } & __TsrxRestProps<Rest, 'b'>"],
+	])('leaves out the default of a rest parameter, an error already: `%s`', (params, printed) => {
+		/** @type {CompileError[]} */
+		const errors = [];
+		const source = `component A(${params}) { return null; }`;
+		const ast = parseModule(source, 'App.tsrx', { collect: true, errors });
+		const reported = errors.length;
+		const lowered = lowerComponents(ast, 'App.tsrx', { typeOnly: true, errors });
+		const { code } = print(/** @type {any} */ (lowered), tsx());
+		expect(code.replace(/\s+/g, ' ').replace(/\( | (?=\))/g, (space) => space.trim())).toContain(
+			`function A(${printed}) {`,
+		);
+		expect(errors).toHaveLength(reported);
+	});
+
+	it.each([
+		['an alias', 'type P<B> = renders B;', 'B'],
+		['`infer`', 'type P<T> = T extends Array<infer B> ? renders B : 1;', 'B'],
+		['`infer` with a bound', 'type P<T> = T extends [infer B extends C] ? [renders B] : 1;', 'B'],
+		[
+			'`infer`, of a union',
+			'type P<T> = T extends [infer B] ? renders (B | C) : 1;',
+			'B | typeof C',
+		],
+		['`infer`, where it is false', 'type P<T> = T extends [infer B] ? 1 : renders B;', 'typeof B'],
+		[
+			'`infer`, in what is tested',
+			'type P<T> = T extends [infer B, renders B] ? 1 : 2;',
+			'typeof B',
+		],
+		[
+			'`infer` of an outer condition',
+			'type P<T> = T extends [infer B] ? T extends 1 ? 1 : renders B : 1;',
+			'B',
+		],
+		[
+			'`infer` that a condition inside tests for',
+			'type P<T> = T extends (T extends [infer B] ? 1 : 2) ? renders B : 1;',
+			'typeof B',
+		],
+		[
+			'`infer` that a condition inside tests',
+			'type P<T> = T extends ([infer B] extends T ? 1 : 2) ? renders B : 1;',
+			'B',
+		],
+		['a mapped type', "type P = { [B in 'svg']: renders B };", 'B'],
+		['a type beside a mapped type', "type P = [{ [B in 'svg']: 1 }, renders B];", 'typeof B'],
+	])('names a type parameter as a type, and a component by its value: %s', (_, source, operand) => {
+		const code = lower(source, { typeOnly: true });
+		expect(/__Renders<([^>]+)>/.exec(code)?.[1]).toBe(operand);
+	});
+
 	it('collects its errors', () => {
 		const errors = /** @type {CompileError[]} */ ([]);
 		lower('component A(...[a]: P) { return a; } component B(...[b]: P) { return b; }', { errors });

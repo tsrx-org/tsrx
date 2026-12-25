@@ -9655,11 +9655,16 @@ export function TSRXPlugin(config) {
 			}
 
 			/**
-			 * Every parameter of a component has a type.
+			 * Every parameter of a component has a type. A rest parameter's is on its
+			 * pattern if it has a default (see `#readRestParameterDefault`).
 			 * @param {AST.Pattern} binding
 			 */
 			#checkComponentParameterType(binding) {
-				if (/** @type {{ typeAnnotation?: unknown }} */ (binding).typeAnnotation) return;
+				const typed =
+					binding.type === 'RestElement' && binding.argument.type === 'AssignmentPattern'
+						? binding.argument.left
+						: binding;
+				if (/** @type {{ typeAnnotation?: unknown }} */ (typed).typeAnnotation) return;
 				this.#raiseCheckerError(
 					/** @type {number} */ (binding.start),
 					TSRX_ERRORS.COMPONENT_PARAMETER_TYPE,
@@ -9678,6 +9683,8 @@ export function TSRXPlugin(config) {
 				if (operator === null) this.raise(this.start, TSRX_ERRORS.RENDERS_OPERAND);
 				const type = this.tsInType(() => this.#parseRendersType(operator));
 				if (this.type === tt.bitwiseOR) this.raise(this.start, TSRX_ERRORS.RENDERS_UNION);
+				// `parseFunctionBody` would read it as a return type.
+				if (this.type === tt.colon) this.unexpected();
 				return type;
 			}
 

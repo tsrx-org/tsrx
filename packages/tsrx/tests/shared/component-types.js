@@ -803,6 +803,17 @@ export type V1 = renders Plain; // ERROR TS2344 Plain
 type Alias = string;
 export type V2 = renders Alias; // ERROR TS2693 Alias
 export type V3 = renders MissingName; // ERROR TS2304 MissingName
+
+// A type parameter can be an operand: one of an alias, an infer or a mapped type.
+export type V4<T> = renders T; // ERROR TS2344 T
+export type V5<T> = T extends (infer U)[] ? renders U : never; // ERROR TS2344 U
+export type V6<T extends string> = { [K in T]: renders K }; // ERROR TS2344 K
+type Svgs = { [K in 'svg']: renders K };
+export const v1: Svgs = { svg: <Icon /> };
+export const v2: Svgs = { svg: <Bar /> }; // ERROR TS2322 svg
+type NoArray<T> = T extends (infer Foo)[] ? Foo : renders Foo;
+export const v3: NoArray<1> = <Baz />;
+export const v4: NoArray<1> = <Bar />; // ERROR TS2322 v4
 `;
 
 /**
