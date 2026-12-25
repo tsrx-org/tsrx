@@ -129,7 +129,7 @@ type __RendersType<T extends __TsrxContent> = T | (__TsrxElement & (__TsrxThroug
 type __RendersTypeMaybe<T extends __TsrxContent> = T | (__TsrxElement & (__TsrxThrough<T> | __TsrxEach<T> | __TsrxThrough<T | null> | __RenderedNothing)) | null | undefined | false;
 type __TsrxHas<T, W, D extends 0[] = []> = __TsrxIsAny<T> extends true ? false
 	: T extends W ? true
-	: T extends readonly (infer I)[] ? D['length'] extends 3 ? false : __TsrxHas<I, W, [...D, 0]> : false;
+	: T extends readonly (infer I)[] ? D['length'] extends 10 ? false : __TsrxHas<I, W, [...D, 0]> : false;
 type __TsrxTyped<T> = true extends __TsrxHas<T, { readonly __tsrx_rendered: unknown } | __RenderedNothing> ? true : false;
 type __TsrxWrong = { readonly __tsrx_wrong: true };
 type __TsrxUnlessWrong<K, R, T> = true extends __TsrxHas<K, __TsrxWrong> ? unknown extends R ? any : R : T;
@@ -196,7 +196,7 @@ const target_helpers = new Map();
  */
 function with_globals(source) {
 	return source.replace(
-		/(?<![\w.])(?:Array|ArrayLike|Exclude|Extract|InstanceType|Iterable|Omit|Pick|ReadonlyArray|Record)(?=<)/g,
+		/(?<![\w.])(?:Array|ArrayLike|Exclude|Extract|InstanceType|Iterable|NoInfer|Omit|Pick|ReadonlyArray|Record)(?=<)/g,
 		'globalThis.$&',
 	);
 }

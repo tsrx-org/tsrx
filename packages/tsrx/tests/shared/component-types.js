@@ -150,6 +150,10 @@ export const e8: renders* MenuItem = <>{nested}</>; // ERROR TS2322 e8
 export const e9: renders* (MenuItem | Bar) = <>{nested}</>;
 export const e10: renders* MenuItem = <>{even}</>; // ERROR TS2322 e10
 export const e11: renders* (MenuItem | Bar) = <>{even}</>;
+// A type that grows as it nests is no error where no render type is expected.
+type Grow<T> = T | Grow<T[]>[];
+declare const grow: Grow<string>;
+export const e14 = <>{grow}</>;
 // A list of anything fits each list around it.
 declare const loose: (renders MenuItem | any[])[];
 declare const looser: any[];
@@ -194,11 +198,12 @@ interface ReadonlyArray { own: 1 }
 type Exclude = 1;
 type Extract = 1;
 type InstanceType = 1;
+type NoInfer = 1;
 type Omit = 1;
 type Pick = 1;
 type Record = { id: string };
 
-export type Own = [Array, ArrayLike, Iterable, Node, ReadonlyArray, Exclude, Extract, InstanceType, Omit, Pick];
+export type Own = [Array, ArrayLike, Iterable, Node, ReadonlyArray, Exclude, Extract, InstanceType, NoInfer, Omit, Pick];
 export component Row(record: Record, ...rest: { id: string, record: 1 }) renders Foo @{ <Foo /> }
 export component Rows(children: renders* Row) @{ <b>{children}</b> }
 export component Generic<T extends renders Foo>(children: T) renders T { return children; }
@@ -206,6 +211,7 @@ export const a1 = <Rows><Row record={{ id: '' }} id="" /></Rows>;
 export const a2 = <Rows><Bar /></Rows>; // ERROR TS2322 <Bar
 export const a3 = <Menu><><MenuItem /></></Menu>;
 export const a4: renders Foo = <Generic><Foo /></Generic>;
+export const a5 = <Menu><><Bar /></></Menu>; // ERROR TS2322 <Bar
 `;
 
 /**
@@ -270,6 +276,9 @@ export const d8 = <Optional><><Foo /><Foo /></></Optional>; // ERROR TS2322 <>
 export const d9 = <One><>{anything}<Foo /></></One>; // ERROR TS2322 <>
 export const d10 = <One>@for (const x of xs) { <Foo /> }</One>; // ERROR TS2322 @for
 export const d11 = <One><>{anything}</></One>;
+// The same goes for blocks in blocks.
+export const d12 = <Menu>@for (const a of xs) { @for (const b of xs) { @for (const c of xs) { @for (const d of xs) { <Bar /> } } } }</Menu>; // ERROR TS2322 <Bar
+export const d13 = <Menu><>@for (const a of xs) { @for (const b of xs) { @for (const c of xs) { @for (const d of xs) { <MenuItem /> } } } }</></Menu>;
 `;
 
 /**
