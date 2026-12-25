@@ -804,30 +804,72 @@ type Alias = string;
 export type V2 = renders Alias; // ERROR TS2693 Alias
 export type V3 = renders MissingName; // ERROR TS2304 MissingName
 
-// A type parameter can be an operand: one of an alias, an infer or a mapped type.
-export type V4<T> = renders T; // ERROR TS2344 T
-export type V5<T> = T extends (infer U)[] ? renders U : never; // ERROR TS2344 U
-export type V6<T extends string> = { [K in T]: renders K }; // ERROR TS2344 K
-type Svgs = { [K in 'svg']: renders K };
-export const v1: Svgs = { svg: <Icon /> };
-export const v2: Svgs = { svg: <Bar /> }; // ERROR TS2322 svg
+// A type parameter is the type of an element, so what a component returns bounds it.
+export type V4<T extends Node> = renders T;
+export type V5<T> = renders T; // ERROR TS2344 T
+export type V6<T> = renders? T; // ERROR TS2344 T
+export type V7<T extends unknown> = renders T; // ERROR TS2344 T
+export type V8<T extends typeof Foo> = renders T; // ERROR TS2344 T
+export type V9<T extends string> = renders T;
+export type V10<T extends null> = renders? T;
+export type V11<T extends renders Foo> = renders T;
+export type V12<T extends renders* Foo> = renders T;
+export type V13<T extends Node, U extends Node> = renders (T | U);
+export type V14<T extends Node, U> = renders (T | U); // ERROR TS2344 T
+export type V15<T> = T extends (infer U)[] ? renders U : never; // ERROR TS2344 U
+export type V16<T> = T extends (infer U extends Node)[] ? renders U : never;
+export type V17<T extends string> = { [K in T]: renders K };
 type NoArray<T> = T extends (infer Foo)[] ? Foo : renders Foo;
-export const v3: NoArray<1> = <Baz />;
-export const v4: NoArray<1> = <Bar />; // ERROR TS2322 v4
+export const v1: NoArray<1> = <Baz />;
+export const v2: NoArray<1> = <Bar />; // ERROR TS2322 v2
+
+// A clause needs the same bound: each of these is an error in Flow too.
+export component W1<T>(children: T) renders T { return children; } // ERROR TS2344 T {
+export component W2<T>(children?: T) renders? T { return children; } // ERROR TS2344 T {
+export component W3<T extends unknown>(children: T) renders T @{ <>{children}</> } // ERROR TS2344 T @
+export component W4<T extends typeof Foo>(children: T) renders T { return children; } // ERROR TS2344 T {
+export component W5<T, U extends T>(children: U) renders U { return children; } // ERROR TS2344 U {
+export function outer<T>() {
+	component W6(children: T) renders T { return children; } // ERROR TS2344 T {
+	component W7(children?: T) renders? T { return children; } // ERROR TS2344 T {
+	return [W6, W7];
+}
+export component W8<T extends string>(children: T) renders T { return children; }
+export component W9<T extends null>(children: T) renders? T { return children; }
+export component W10<T extends renders* Foo>(children: T) renders T { return children; }
+export component W11<T extends Node = Node>(children: T) renders T @{ <>{children}</> }
+export component W12<T extends Node, U extends T>(children: U) renders U { return children; }
+export function bounded<T extends Node>() {
+	component W13(children: T) renders T { return children; }
+	return W13;
+}
+export default component W14<T>(children: T) renders T { return children; } // ERROR TS2344 T {
 `;
 
 /**
- * `renders T`, where `T` is the type of `children`.
+ * `renders T`, where `T` is the type of `children`, and elsewhere.
  */
 export const GENERIC_LIBRARY = `import type { Node } from './node.ts';
+import { Foo } from './library.tsrx';
 
 export component Box<T extends Node>(children: T) renders T @{ <>{children}</> }
 export component Outer<T extends Node>(children: T) renders T { return <Box>{children}</Box>; }
 export component Optional<T extends Node>(children?: T) renders? T @{ <>{children}</> }
+
+export type One<T extends Node> = renders T;
+export type Maybe<T extends Node> = renders? T;
+export type Either<T extends Node, U extends Node> = renders (T | U);
+export type Item<T> = T extends (infer U extends Node)[] ? renders U : never;
+export type Slots<T extends string> = { [K in T]: renders K };
+export interface Layout<T extends Node> { header: renders T; footer(value: renders? T): void }
+export component Frame<T extends Node>(header: renders T, footer?: renders? T) @{ <h1>{header}{footer}</h1> }
+export component FooFrame<T extends renders Foo>(header: renders T) @{ <h1>{header}</h1> }
+export function list<T extends Node>(item: renders T): T[] { return [item as T]; }
 `;
 
 export const GENERIC_CASES = `${IMPORTS}
-import { Box, Outer, Optional } from 'generic';
+import { Box, Outer, Optional, Frame, FooFrame, list } from 'generic';
+import type { One, Maybe, Either, Item, Slots, Layout } from 'generic';
 
 // render_types/poly.js and render_types/generic_provider.js
 export const a1: renders Foo = <Box><Foo /></Box>;
@@ -875,6 +917,87 @@ export const c1: renders Foo = <Good3 on><Foo /></Good3>;
 export const c2: renders Foo = <Good5 on><Foo /></Good5>; // ERROR TS2322 c2
 export const c3: renders? Foo = <Good5 on><Foo /></Good5>;
 export const c4: renders Box = <Box><Foo /></Box>;
+
+// Outside a clause, T is the type of an element too. Flow 0.353 gives each result.
+declare const on: boolean;
+declare const foos: (renders Foo)[];
+declare const bars: (renders Bar)[];
+export const d1: One<renders Foo> = <Foo />;
+export const d2: One<renders Foo> = <Baz />;
+export const d3: One<renders Foo> = <Bar />; // ERROR TS2322 d3
+export const d4: One<renders Foo> = <p />; // ERROR TS2322 d4
+export const d5: One<renders Foo> = null; // ERROR TS2322 d5
+export const d6: One<renders Foo> = foos; // ERROR TS2322 d6
+export const d7: One<renders? Foo> = <Foo />;
+export const d8: One<renders? Foo> = null;
+export const d9: One<renders? Foo> = <Bar />; // ERROR TS2322 d9
+export const d10: One<renders* Foo> = foos;
+export const d11: One<renders* Foo> = bars; // ERROR TS2322 d11
+export const d12: One<renders Foo | renders Bar> = <Bar />;
+export const d13: One<renders Foo | renders Bar> = <p />; // ERROR TS2322 d13
+export const d14: One<One<renders Foo>> = <Baz />;
+export const d15: One<One<renders Foo>> = <Bar />; // ERROR TS2322 d15
+export const d16: One<any> = <Bar />;
+
+// An element's type can be any of the target's.
+export const e1: One<Node> = <p />;
+export const e2: One<Node> = <Foo />;
+export const e3: One<string> = 'a';
+export const e4: One<string> = 1; // ERROR TS2322 e4
+export const e5: One<string> = <Foo />; // ERROR TS2322 e5
+export const e6: One<string | renders Foo> = 'a';
+export const e7: One<string | renders Foo> = <Bar />; // ERROR TS2322 e7
+export const e8: One<null> = null;
+export const e9: One<null> = <Foo />; // ERROR TS2322 e9
+export const e10: One<renders 'svg'> = <Icon />;
+export const e11: One<renders 'svg'> = <Bar />; // ERROR TS2322 e11
+export const e12: One<'svg'> = 'svg';
+export const e13: One<'svg'> = <Icon />; // ERROR TS2322 e13
+
+export const f1: Maybe<renders Foo> = <Baz />;
+export const f2: Maybe<renders Foo> = null;
+export const f3: Maybe<renders Foo> = undefined;
+export const f4: Maybe<renders Foo> = <Bar />; // ERROR TS2322 f4
+export const f5: Maybe<renders Foo> = foos; // ERROR TS2322 f5
+export const f6: Either<renders Foo, renders Bar> = <Baz />;
+export const f7: Either<renders Foo, renders Bar> = <p />; // ERROR TS2322 f7
+export const f8: Either<renders Foo, string> = 'a';
+export const f9: Either<renders Foo, string> = <Bar />; // ERROR TS2322 f9
+export const f10: Item<(renders Foo)[]> = <Baz />;
+export const f11: Item<(renders Foo)[]> = <Bar />; // ERROR TS2322 f11
+export const f12: Slots<'svg'> = { svg: 'svg' };
+export const f13: Slots<'svg'> = { svg: <Icon /> }; // ERROR TS2322 svg
+export const f14: Layout<renders Foo> = { header: <Foo />, footer() {} };
+export const f15: Layout<renders Foo> = { header: <Bar />, footer() {} }; // ERROR TS2322 header
+
+// An element that renders its children is one of what they are.
+export const g1: One<renders Foo> = <Box><Baz /></Box>;
+export const g2: One<renders Foo> = <Box><Bar /></Box>; // ERROR TS2322 g2
+export const g3: One<renders Foo> = <Box>{on ? <Foo /> : null}</Box>; // ERROR TS2322 g3
+export const g4: One<renders Foo | null> = <Box>{on ? <Foo /> : null}</Box>;
+export const g5: Maybe<renders Foo> = <Box>{on ? <Foo /> : null}</Box>;
+export const g6: Maybe<renders Foo> = <Optional />;
+export const g7: One<(renders Foo)[]> = <Box>{foos}</Box>;
+export const g8: One<string> = <Box>{'a'}</Box>;
+export const g9: One<string> = <Box>{1}</Box>; // ERROR TS2322 g9
+export const g10: One<string> = <Box><p /></Box>; // ERROR TS2322 g10
+export const g11: One<string> = <Box><Foo /></Box>; // ERROR TS2322 g11
+export const g12: One<string> = <Outer><Box>{'a'}</Box></Outer>;
+export const g13: One<string> = <Outer><Box>{1}</Box></Outer>; // ERROR TS2322 g13
+
+export const h1 = <Frame header={<Foo />} />;
+export const h2 = <Frame header={1} footer="a" />; // ERROR TS2322 footer
+export const h3 = <Frame<renders Foo> header={<Baz />} footer={null} />;
+export const h4 = <Frame<renders Foo> header={<Bar />} />; // ERROR TS2322 header
+export const h5 = <FooFrame header={<Baz />} />;
+export const h6 = <FooFrame header={<Bar />} />; // ERROR TS2322 header
+export const h7: (renders Foo)[] = list(<Baz />);
+export const h8: (renders Foo)[] = list(<Bar />); // ERROR TS2322 h8
+export component Frame1<T extends Node>(item: T) { return <Frame<T> header={item} />; }
+export component Frame2<T extends Node>(item: T) { return <Frame<T> header={<Box>{item}</Box>} />; }
+export component Frame3<T extends Node>(item: T) { return <Frame<T> header={<Foo />} />; } // ERROR TS2322 header
+export function widen<T extends Node>(item: renders T): Node { return item; }
+export function narrow<T extends Node>(item: renders T): T { return item; } // ERROR TS2322 return
 `;
 
 /** What a target's own components render: their children, or a fallback. */
@@ -1181,6 +1304,51 @@ export const COMPONENT_RULE_CASES = [
 		'a type parameter in a union',
 		'component A<T extends Node>(children: T) renders (T | B) { return children; }',
 		['TSRX4006', 'renders (T | B)'],
+	],
+	[
+		'`renders T` of a function around the component',
+		'function a<T extends Node>() { component A(children: T) renders T { return children; } return A; }',
+		null,
+	],
+	[
+		'`renders* T` of a function around the component',
+		'function a<T extends Node>() { component A(children: T) renders* T { return children; } return A; }',
+		['TSRX4006', 'renders* T'],
+	],
+	[
+		'type parameters outside a clause',
+		'type A<T extends Node, U extends Node> = { a: renders T; b(c: renders? U): renders (T | U) };',
+		null,
+	],
+	[
+		'`renders* T` outside a clause',
+		'type A<T extends Node> = renders* T;',
+		['TSRX4006', 'renders* T'],
+	],
+	[
+		'`renders* T` as the type of a prop',
+		'component A<T extends Node>(items: renders* T) { return <p>{items}</p>; }',
+		['TSRX4006', 'renders* T'],
+	],
+	[
+		'a type parameter in a union outside a clause',
+		'type A<T extends Node> = renders? (B | T);',
+		['TSRX4006', 'renders? (B | T)'],
+	],
+	[
+		"a type parameter in a union with 'svg'",
+		"type A<T extends Node> = renders ((T | 'svg'));",
+		['TSRX4006', "renders ((T | 'svg'))"],
+	],
+	[
+		'an inferred type in a union',
+		'type A<T> = T extends (infer U extends Node)[] ? renders (U | B) : null;',
+		['TSRX4006', 'renders (U | B)'],
+	],
+	[
+		'`renders* K` for the key of a mapped type',
+		'type A<T extends string> = { [K in T]: renders* K };',
+		['TSRX4006', 'renders* K'],
 	],
 	[
 		'a function that declares what it renders',

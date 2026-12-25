@@ -4,6 +4,7 @@
 /** @import { ComponentTypesPlatform, ComponentWrapper } from '../../types/jsx-platform' */
 
 import { walk } from 'zimmerframe';
+import { operand_names } from '../analyze/component-rules.js';
 import { should_preserve_jsx_tooling_comment } from '../comment-utils.js';
 import { parse_ordinary_module } from '../parse/parse-module.js';
 import { create_scopes, ScopeRoot } from '../scope.js';
@@ -28,6 +29,12 @@ const RENDER_TYPES = /** @type {Record<string, string>} */ ({
 	'renders*': '__RendersMany',
 });
 
+/** The same for `renders T`, where `T` is a type parameter: an element's type. */
+const TYPE_PARAMETER_TYPES = /** @type {Record<string, string>} */ ({
+	renders: '__RendersType',
+	'renders?': '__RendersTypeMaybe',
+});
+
 /** How many elements a component renders, by the operator of its clause. */
 const RENDER_COUNTS = /** @type {Record<string, 'one' | 'maybe' | 'many'>} */ ({
 	renders: 'one',
@@ -42,6 +49,9 @@ const RENDER_COUNTS = /** @type {Record<string, 'one' | 'maybe' | 'many'>} */ ({
  * for: the component's own key, then the ones its clause promises, each with
  * how many of it there are. `renders Header` asks for `Header`'s key, so an
  * element of a component that `renders Header` has it too.
+ *
+ * What is no component's has the key `content`, for its kind: `string`, or
+ * `object` for a target's own element.
  *
  * A key is a string, and no type here is an interface, so TypeScript can write
  * out the type of an element in the declaration file of another module, where
@@ -72,7 +82,7 @@ type __TsrxComponent<K extends string, N extends __TsrxCount = 'one', R extends 
 };
 type __TsrxIsAny<T> = 0 extends 1 & T ? true : false;
 type __TsrxMost<A, B> = A extends unknown ? 'many' extends A | B ? 'many' : 'maybe' extends A | B ? 'maybe' : 'one' : never;
-type __TsrxCounted<R, N> = R extends unknown ? { readonly [K in keyof R]: __TsrxMost<R[K], N> } : never;
+type __TsrxCounted<R, N> = R extends unknown ? { readonly [K in keyof R]: K extends 'content' ? R[K] : __TsrxMost<R[K], N> } : never;
 type __TsrxKeys<C, N, S = never> = __TsrxIsAny<C> extends true ? any
 	: C extends 'svg' ? { readonly svg: N }
 	: C extends { readonly key: infer K extends string; readonly renders: readonly [infer M, infer R] }
@@ -94,9 +104,13 @@ type __RendersMany<C extends __TsrxRenderable, U = undefined> = (__TsrxElement &
 type __TsrxOf<T, N, S = never> = T extends null | undefined | false | __RenderedNothing ? never
 	: T extends { readonly __tsrx_rendered: infer R } ? __TsrxCounted<R, N>
 	: T extends readonly (infer I)[] ? (<G>() => G extends T ? 1 : 2) extends S ? never : __TsrxOf<I, 'many', S | (<G>() => G extends T ? 1 : 2)>
-	: {};
+	: { readonly content: T extends string ? string : T extends number ? number : T extends bigint ? bigint : T extends boolean ? boolean : object };
 type __TsrxLeast<T> = Extract<T, null | undefined | false> extends never ? 'one' : 'maybe';
 type __TsrxThrough<T> = [__TsrxOf<T, 'one'>] extends [never] ? __RenderedNothing : { readonly __tsrx_rendered: __TsrxOf<T, __TsrxLeast<T>> };
+type __TsrxNotComponent<N> = N extends unknown ? object extends N ? N & { readonly __tsrx?: never } : N : never;
+type __TsrxContent = __TsrxNotComponent<__TsrxNode> | void;
+type __RendersType<T extends __TsrxContent> = T | (__TsrxElement & __TsrxThrough<T>);
+type __RendersTypeMaybe<T extends __TsrxContent> = T | (__TsrxElement & (__TsrxThrough<T> | __TsrxThrough<T | null> | __RenderedNothing)) | null | undefined | false;
 type __TsrxHas<T, D extends 0[] = []> = T extends { readonly __tsrx_rendered: unknown } | __RenderedNothing ? true
 	: T extends readonly (infer I)[] ? D['length'] extends 3 ? false : __TsrxHas<I, [...D, 0]> : false;
 type __TsrxTyped<T> = __TsrxIsAny<T> extends true ? false : true extends __TsrxHas<T> ? true : false;
@@ -120,6 +134,7 @@ declare function __tsrx_through<const C, E, const K>(component: C, element: E, c
 declare function __tsrx_fragment<E, const K>(element: E, children: K): __TsrxTyped<K> extends true ? __TsrxElement & __TsrxThrough<K> : E;
 declare function __tsrx_result<const T>(value: T): T extends (...args: never) => infer R ? R : T;
 type __TsrxChildren<N> = __TsrxElement & { readonly __tsrx_rendered: { readonly children: N } };
+type __TsrxClause<T extends __TsrxContent> = T;
 type __TsrxPasses<T> = T | __TsrxChildren<'one'> | (__TsrxElement & __TsrxThrough<T>);
 type __TsrxPassesMaybe<T> = T | __TsrxChildren<'one' | 'maybe'> | (__TsrxElement & (__TsrxThrough<T> | __RenderedNothing)) | null | undefined | false;
 declare function __tsrx_provider<const C>(context: C): C extends __TsrxContext ? C : C extends { readonly Provider: infer P } ? P : unknown;
@@ -189,27 +204,18 @@ function helper_declarations(platform, names) {
 }
 
 /**
- * What replaces a `renders` type. In a build it is `unknown`, and a clause has
- * none. In the type-only output it is one of the helper types, which names a
- * component's value (`typeof Header`).
+ * What replaces a `renders` type in the type-only output: one of the helper
+ * types, which names a component's value (`typeof Header`), or a type parameter.
  *
  * @param {AST.TSTypeOperator} type
- * @param {AST.Node[]} path with the authored type itself last
- * @param {boolean} type_only
+ * @param {Set<string>} type_parameters the names of those in scope
+ * @param {boolean} is_clause whether it is a component's clause, where a `T` has
+ * `declare` pass the children's type along
  * @returns {AST.TypeNode}
  */
-export function lower_render_type(type, path, type_only) {
-	return type_only
-		? render_type(/** @type {any} */ (type), type_parameter_names(path))
-		: b.ts_keyword_type('unknown');
-}
-
-/**
- * @param {AST.TSTypeOperator & { operator: string }} type
- * @param {Set<string>} type_parameters
- */
-function render_type(type, type_parameters) {
-	const name = b.id(RENDER_TYPES[type.operator]);
+export function lower_render_type(type, type_parameters, is_clause) {
+	const takes_type = !is_clause && operand_names(type).some((name) => type_parameters.has(name));
+	const name = b.id((takes_type ? TYPE_PARAMETER_TYPES : RENDER_TYPES)[type.operator]);
 	const operand = operand_type(/** @type {AST.TypeNode} */ (type.typeAnnotation), type_parameters);
 	const reference = b.ts_type_reference(name, b.ts_type_parameter_instantiation([operand]));
 	if (has_location(type)) b.set_location(reference, type);
@@ -274,7 +280,7 @@ function named_operand(operand) {
  *
  * @param {AST.Node[]} path
  */
-function type_parameter_names(path) {
+export function type_parameter_names(path) {
 	/** @type {Set<string>} */
 	const names = new Set();
 	/** @param {any} param */
@@ -628,16 +634,21 @@ class ComponentTypes {
 				),
 			);
 
+		// What a component that renders its children as they are returns. The name
+		// adds nothing to a `T` but the bound that a `renders T` elsewhere has.
+		const content =
+			through &&
+			b.ts_type_reference(b.id('__TsrxClause'), b.ts_type_parameter_instantiation([operand]));
 		const authored = platform.ref ? fn.params.map(checked_ref) : fn.params;
 		const typed = {
 			...fn,
 			params: platform.binding ? authored : [this_param(), ...authored],
 			returnType: b.ts_type_annotation(
-				through
+				content
 					? operator === 'renders'
-						? operand
+						? content
 						: b.ts_union_type([
-								operand,
+								content,
 								b.ts_keyword_type('null'),
 								b.ts_literal_type(b.literal(false)),
 							])

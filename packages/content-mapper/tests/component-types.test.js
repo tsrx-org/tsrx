@@ -265,4 +265,26 @@ describe.each(Object.keys(TARGETS))('component types on %s', (target) => {
 			expect(compare(cases, result.output).wrong).toEqual([]);
 		},
 	);
+
+	// TypeScript can't name `Hidden` in `page.tsrx`'s declarations (TS4023).
+	it.runIf(target === 'react').each(/** @type {const} */ (['native', 'classic']))(
+		'leave the type of a child out of the declarations %s emits',
+		(tsc) => {
+			const files = {
+				'box.tsrx': [
+					"import type { ReactElement } from 'react';",
+					"import type { Node } from './node.ts';",
+					'interface Hidden extends ReactElement { hidden: true }',
+					'export declare function hidden(): Hidden;',
+					'export component Box<T extends Node>(children: T) renders T @{ <>{children}</> }',
+				].join('\n'),
+				'page.tsrx': [
+					"import { Box, hidden } from './box.tsrx';",
+					'export const page = <Box>{hidden()}</Box>;',
+				].join('\n'),
+			};
+			const options = { declaration: true, emitDeclarationOnly: true, outDir: 'dist' };
+			expect(check(target, tsc, files, options).output.trim()).toBe('');
+		},
+	);
 });

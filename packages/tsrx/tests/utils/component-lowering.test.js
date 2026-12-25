@@ -196,40 +196,61 @@ describe('lowerComponents', () => {
 	});
 
 	it.each([
-		['an alias', 'type P<B> = renders B;', 'B'],
-		['`infer`', 'type P<T> = T extends Array<infer B> ? renders B : 1;', 'B'],
-		['`infer` with a bound', 'type P<T> = T extends [infer B extends C] ? [renders B] : 1;', 'B'],
+		['an alias', 'type P<B> = renders B;', '__RendersType<B>'],
+		['an alias, with `renders?`', 'type P<B> = renders? B;', '__RendersTypeMaybe<B>'],
+		['`infer`', 'type P<T> = T extends Array<infer B> ? renders B : 1;', '__RendersType<B>'],
+		[
+			'`infer` with a bound',
+			'type P<T> = T extends [infer B extends C] ? [renders B] : 1;',
+			'__RendersType<B>',
+		],
 		[
 			'`infer`, of a union',
-			'type P<T> = T extends [infer B] ? renders (B | C) : 1;',
-			'B | typeof C',
+			'type P<T> = T extends [infer B] ? renders (B | T) : 1;',
+			'__RendersType<B | T>',
 		],
-		['`infer`, where it is false', 'type P<T> = T extends [infer B] ? 1 : renders B;', 'typeof B'],
+		[
+			'`infer`, where it is false',
+			'type P<T> = T extends [infer B] ? 1 : renders B;',
+			'__Renders<typeof B>',
+		],
 		[
 			'`infer`, in what is tested',
 			'type P<T> = T extends [infer B, renders B] ? 1 : 2;',
-			'typeof B',
+			'__Renders<typeof B>',
 		],
 		[
 			'`infer` of an outer condition',
 			'type P<T> = T extends [infer B] ? T extends 1 ? 1 : renders B : 1;',
-			'B',
+			'__RendersType<B>',
 		],
 		[
 			'`infer` that a condition inside tests for',
 			'type P<T> = T extends (T extends [infer B] ? 1 : 2) ? renders B : 1;',
-			'typeof B',
+			'__Renders<typeof B>',
 		],
 		[
 			'`infer` that a condition inside tests',
 			'type P<T> = T extends ([infer B] extends T ? 1 : 2) ? renders B : 1;',
-			'B',
+			'__RendersType<B>',
 		],
-		['a mapped type', "type P = { [B in 'svg']: renders B };", 'B'],
-		['a type beside a mapped type', "type P = [{ [B in 'svg']: 1 }, renders B];", 'typeof B'],
-	])('names a type parameter as a type, and a component by its value: %s', (_, source, operand) => {
-		const code = lower(source, { typeOnly: true });
-		expect(/__Renders<([^>]+)>/.exec(code)?.[1]).toBe(operand);
+		['a mapped type', "type P = { [B in 'svg']: renders B };", '__RendersType<B>'],
+		[
+			'a type beside a mapped type',
+			"type P = [{ [B in 'svg']: 1 }, renders B];",
+			'__Renders<typeof B>',
+		],
+	])('names a type parameter as a type, and a component by its value: %s', (_, source, type) => {
+		expect(/__Renders\w*<[^>]+>/.exec(lower(source, { typeOnly: true }))?.[0]).toBe(type);
+	});
+
+	it.each(['renders* T', 'renders (T | Foo)'])('checks no more of `%s`, an error', (type) => {
+		/** @type {CompileError[]} */
+		const errors = [];
+		const code = lower(`type P<T> = ${type};`, { typeOnly: true, errors });
+		expect(errors).toMatchObject([{ code: 'TSRX4006', pos: 12 }]);
+		expect(code).toContain(' = any;');
+		expect(lower(`type P<T> = ${type};`, { errors })).toContain(' = unknown;');
 	});
 
 	it('collects its errors', () => {
