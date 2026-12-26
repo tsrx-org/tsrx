@@ -1,5 +1,45 @@
 # @tsrx/vue
 
+## 0.7.8
+
+### Patch Changes
+
+- [#1669](https://github.com/tsrx-org/tsrx/pull/1669)
+  [`2b4a90d`](https://github.com/tsrx-org/tsrx/commit/2b4a90dee1263eb581eb3a283be7c935a00a2ea6)
+  Thanks [@trueadm](https://github.com/trueadm)! - Report the error for text a
+  component doesn't take as a child (TS2747) on the text. TypeScript 7 put it on
+  an unrelated line when the text came after another child, and `tsrx-tsc` and
+  editors with TypeScript 5.9 put it at the end of an arrow function's body:
+
+  ```tsx
+  component Menu(children: renders* MenuItem) @{ <ul>{children}</ul> }
+
+  <Menu><MenuItem />text</Menu>;
+  items.map(() => <Menu>text</Menu>);
+  ```
+
+- [#1671](https://github.com/tsrx-org/tsrx/pull/1671)
+  [`5629d36`](https://github.com/tsrx-org/tsrx/commit/5629d36d3840a6e8c1a3bc09e30f73f834cbbce2)
+  Thanks [@trueadm](https://github.com/trueadm)! - Report an error in a Vue
+  component's type parameter once, where it is written. In editors, `tsrx-tsc` and
+  TypeScript 7, it was reported two or three times, some of them at a wrong place:
+
+  ```tsx
+  export component List<
+  	T extends Missing,
+  >(items: T[]) @{ <ul /> }
+  ```
+
+  A `// @ts-expect-error` above a type parameter now covers its error on Vue. A
+  `const` type parameter is no longer an error there, and one that nothing uses is
+  reported with `noUnusedParameters`.
+
+- Updated dependencies
+  [[`2b4a90d`](https://github.com/tsrx-org/tsrx/commit/2b4a90dee1263eb581eb3a283be7c935a00a2ea6),
+  [`3833c34`](https://github.com/tsrx-org/tsrx/commit/3833c34a15a44d064a0581f62e16d01525bbecd6),
+  [`5629d36`](https://github.com/tsrx-org/tsrx/commit/5629d36d3840a6e8c1a3bc09e30f73f834cbbce2)]:
+  - @tsrx/core@0.13.7
+
 ## 0.7.7
 
 ### Patch Changes
