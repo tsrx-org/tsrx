@@ -79,6 +79,32 @@ const regex_name_escape = /\\u(?:\{([\da-fA-F]+)\}|([\da-fA-F]{4}))/g;
 /** A fragment's `<>`, with any whitespace or comments between its `<` and `>`. */
 const regex_opening_fragment = /^<(?:\s|\/\*[\s\S]*?\*\/|\/\/.*)*>$/;
 const EXPORT_KEYWORD = 'export';
+/** The word a type starts with, or its first character. An escape prints as another. */
+const regex_type_start = /[\p{ID_Continue}$]+|[^\\]/uy;
+/**
+ * Types of more than one token. A type literal and an import type have
+ * mappings of their own.
+ */
+const COMPOUND_TYPES = new Set([
+	'TSArrayType',
+	'TSConditionalType',
+	'TSConstructorType',
+	'TSFunctionType',
+	'TSIndexedAccessType',
+	'TSInferType',
+	'TSIntersectionType',
+	'TSMappedType',
+	'TSNamedTupleMember',
+	'TSOptionalType',
+	'TSParenthesizedType',
+	'TSQualifiedName',
+	'TSRestType',
+	'TSTupleType',
+	'TSTypeOperator',
+	'TSTypePredicate',
+	'TSTypeQuery',
+	'TSUnionType',
+]);
 const BLOCK_DECLARATION_TYPES = new Set([
 	'FunctionDeclaration',
 	'ClassDeclaration',
@@ -1154,6 +1180,73 @@ export function convert_source_map_to_mappings(
 	}
 
 	/**
+	 * The text a type is printed with at its start.
+	 * @param {AST.NodeWithLocation} node
+	 * @returns {string}
+	 */
+	function type_start_text(node) {
+		const { types } = /** @type {{ types?: AST.NodeWithLocation[] }} */ (
+			/** @type {unknown} */ (node)
+		);
+		// The printer leaves out the `|` before a union's first type.
+		const start = /[|&]/.test(source[node.start]) && types?.[0] ? types[0].start : node.start;
+		regex_type_start.lastIndex = start;
+		return regex_type_start.exec(source)?.[0] ?? '';
+	}
+
+	/**
+	 * Map a type of more than one token for errors TypeScript reports on all of it
+	 * (TS2536 on `T['x']`): its start and its end as the points of one mapping (see
+	 * {@link push_points_mapping}). Its last token can be one that nothing maps,
+	 * as the `]` here, and Volar drops an error unless both of its ends map.
+	 * @param {AST.Node} node
+	 * @returns {void}
+	 */
+	function push_type_mapping(node) {
+		if (has_location(node)) push_points_mapping(node, type_start_text(node));
+	}
+
+	/**
+	 * Map a list of type parameters or type arguments, for diagnostics only: its
+	 * start, the start and the end of each type in it, and its end, as the points
+	 * of one mapping (see {@link push_points_mapping}). TypeScript reports on one
+	 * type (TS2344), on all the arguments (TS2558) and on the whole list (TS6205),
+	 * and each starts and ends at one of these. A mapping over the list would map
+	 * by offset, and the printer writes a list over several lines on one.
+	 *
+	 * The TypeScript 7 content mapper drops points. It gets the list and each type
+	 * in it as spans with no Volar feature, and maps the tokens in them first.
+	 * @param {AST.TSTypeParameterDeclaration | AST.TSTypeParameterInstantiation} node
+	 * @returns {void}
+	 */
+	function push_type_list_mappings(node) {
+		const list = has_location(node) && declaration_mapping(node, '<');
+		if (!list) return;
+		const spans = [list];
+		for (const type of node.params) {
+			const span = has_location(type) && declaration_mapping(type, type_start_text(type));
+			if (span) spans.push(span);
+		}
+		for (const span of spans) mappings.push({ ...span, data: { customData: {} } });
+
+		const points = spans
+			.flatMap(
+				({ sourceOffsets: [at], generatedOffsets: [generated], lengths, generatedLengths }) => [
+					{ at, generated },
+					{ at: at + lengths[0], generated: generated + generatedLengths[0] },
+				],
+			)
+			.sort((a, b) => a.at - b.at);
+		mappings.push({
+			sourceOffsets: points.map(({ at }) => at),
+			generatedOffsets: points.map(({ generated }) => generated),
+			lengths: points.map(() => 0),
+			generatedLengths: points.map(() => 0),
+			data: list.data,
+		});
+	}
+
+	/**
 	 * Map a literal for errors TypeScript reports on all of it (TS2344 on the
 	 * `{}` of `g<{}>()`, TS2322 on the `[]` of `[ {}, [] ]`), which the printer
 	 * respaces. A mapping over the whole literal would also map every position
@@ -1219,9 +1312,10 @@ export function convert_source_map_to_mappings(
 
 	/**
 	 * Map a type member TypeScript reports on as a whole (TS2374 on a duplicate
-	 * index signature) the same way: its start and its end as the points of one
-	 * diagnostics-only mapping, and its first token for TypeScript 7. The printer
-	 * writes a `;` after each member, which TypeScript counts in the member.
+	 * index signature, TS7010 on a method without a return type) the same way: its
+	 * start and its end as the points of one diagnostics-only mapping, and its
+	 * first token for TypeScript 7, unless that is its name, which maps itself. The
+	 * printer writes a `;` after each member, which TypeScript counts in the member.
 	 * @param {AST.Node} node
 	 * @returns {void}
 	 */
@@ -1233,7 +1327,9 @@ export function convert_source_map_to_mappings(
 		const mapping = push_points_mapping(node, text);
 		if (!mapping) return;
 		if (generated_code[mapping.generatedOffsets[1]] === ';') mapping.generatedOffsets[1]++;
-		push_position_only_token(first, text);
+		if (/** @type {{ key?: AST.Node }} */ (node).key?.start !== node.start) {
+			push_position_only_token(first, text);
+		}
 	}
 
 	/**
@@ -1558,9 +1654,10 @@ export function convert_source_map_to_mappings(
 
 	/**
 	 * Map the modifiers of a class member or a parameter property, which the
-	 * printer writes in the source's order (see `member_modifiers`). TypeScript
-	 * reports an error in their combination at one of them: TS1243 at `async`
-	 * in `abstract async m()`, TS1029 at `static` in `accessor static x`.
+	 * printer writes in the source's order (see `member_modifiers`), or of a type
+	 * parameter. TypeScript reports an error in their combination at one of them:
+	 * TS1243 at `async` in `abstract async m()`, TS1029 at `static` in
+	 * `accessor static x`, TS1274 at the `in` of a function's `<in T>`.
 	 * @param {AST.Node} node
 	 * @returns {void}
 	 */
@@ -2044,6 +2141,7 @@ export function convert_source_map_to_mappings(
 			add_line_comments_mapping(node);
 			add_preserved_comment_mappings(node);
 			add_preserved_comment_mappings(node.metadata?.comments_from);
+			if (COMPOUND_TYPES.has(node.type)) push_type_mapping(node);
 			if (node.metadata?.wraps_child) push_wrapped_child_mapping(node);
 			if (node.metadata?.maps_errors) push_type_query_mapping(node);
 			if (node.metadata?.maps_ends !== undefined) {
@@ -3381,6 +3479,7 @@ export function convert_source_map_to_mappings(
 				// type that is not an array), which starts at the `...`.
 				if (node.type === 'RestElement' && has_location(node)) {
 					push_source_keyword_token('...', node.start, node);
+					push_points_mapping(node, '...');
 				}
 				// TypeScript reports some errors on a whole spread (TS2698 on
 				// `{ ...value }` when the value is not an object), so it maps like a
@@ -3625,12 +3724,7 @@ export function convert_source_map_to_mappings(
 				node.type === 'TSTypeParameterInstantiation' ||
 				node.type === 'TSTypeParameterDeclaration'
 			) {
-				if (has_location(node)) {
-					// The name before the `<` ends where it starts, and can be printed
-					// apart from it: Vue's `const Box: … = …(function <T>(…) …)`.
-					const mapping = declaration_mapping(node, '<');
-					if (mapping) mappings.push(mapping);
-				}
+				push_type_list_mappings(node);
 				// Generic type parameters - visit to collect type variable names
 				if (node.params) {
 					for (const param of node.params) {
@@ -3640,6 +3734,7 @@ export function convert_source_map_to_mappings(
 				return;
 			} else if (node.type === 'TSTypeParameter') {
 				// Type parameter like T in <T> or key in mapped types
+				push_modifier_tokens(node);
 				visit(node.name);
 				if (node.constraint) {
 					visit(node.constraint);
@@ -3665,6 +3760,7 @@ export function convert_source_map_to_mappings(
 				// but we fixed in the analyzer to typeArguments.
 
 				if (node.typeArguments) {
+					push_type_mapping(node);
 					visit(node.typeArguments);
 				}
 				return;
@@ -3761,6 +3857,7 @@ export function convert_source_map_to_mappings(
 				}
 				return;
 			} else if (node.type === 'TSMethodSignature') {
+				push_member_mappings(node);
 				// Method signature in type
 				if (node.key) {
 					visit(node.key);
@@ -3815,6 +3912,7 @@ export function convert_source_map_to_mappings(
 				node.type === 'TSCallSignatureDeclaration' ||
 				node.type === 'TSConstructSignatureDeclaration'
 			) {
+				push_member_mappings(node);
 				// Call or construct signature
 				if (node.typeParameters) {
 					visit(node.typeParameters);
@@ -3899,6 +3997,8 @@ export function convert_source_map_to_mappings(
 			} else if (node.type === 'TSLiteralType') {
 				// Literal type: "foo" | 123 | true
 				if (node.literal) {
+					// `-1` and a template have more than one token
+					if (node.literal.type !== 'Literal') push_type_mapping(node);
 					visit(node.literal);
 				}
 				return;
@@ -3908,6 +4008,7 @@ export function convert_source_map_to_mappings(
 					visit(node.expression);
 				}
 				if (node.typeParameters) {
+					push_type_mapping(node);
 					visit(node.typeParameters);
 				}
 				return;

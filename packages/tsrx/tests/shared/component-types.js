@@ -1120,6 +1120,120 @@ export function f1(k: string) {
 }
 `;
 
+/**
+ * Errors on a type of more than one token, and in a list of type parameters or
+ * type arguments. The output writes a list on one line, however the author
+ * wrote it, and each error starts where the type does in the source.
+ */
+export const COMPOUND_TYPE_CASES = `
+export function a1<
+	A extends string,
+	B extends string,
+	C extends string,
+	D extends string,
+	E extends string,
+	F extends string,
+	G extends string,
+	H extends string,
+	U extends A['x'], // ERROR TS2536 A['x']
+	W extends A['x'][], // ERROR TS2536 A['x']
+	X extends A['x'] | number, // ERROR TS2536 A['x']
+	Y extends { a: A['x'] }, // ERROR TS2536 A['x']
+	Z = A['x'], // ERROR TS2536 A['x']
+>(a: A, b: U) {}
+export type A2<A extends string> = A['x']; // ERROR TS2536 A['x']
+
+// Every place a list can be in
+export type B1<
+	A extends string,
+	B extends A['x'], // ERROR TS2536 A['x']
+> = B;
+export interface B2<
+	A extends string,
+	B extends A['x'], // ERROR TS2536 A['x']
+> {
+	method<
+		C extends A['x'], // ERROR TS2536 A['x']
+	>(c: C): void;
+	a: <
+		C extends A['x'], // ERROR TS2536 A['x']
+	>(c: C) => void;
+}
+export class B3<
+	A extends string,
+	B extends A['x'], // ERROR TS2536 A['x']
+> {
+	b?: B;
+	method<
+		C extends A['x'], // ERROR TS2536 A['x']
+	>(c: C) {}
+}
+export const b4 = <
+	A extends string,
+	B extends A['x'], // ERROR TS2536 A['x']
+>(a: A, b: B) => {};
+type Two<A extends string, B extends string> = [A, B];
+export type B5 = Two<
+	string,
+	string[] // ERROR TS2344 string[]
+>;
+export type B6 = Two<
+	string[], // ERROR TS2344 string[]
+	string
+>;
+declare function two<A extends string, B extends string>(): void;
+two<
+	string,
+	[string] // ERROR TS2344 [string]
+>();
+two<
+	string, // ERROR TS2558 string
+	string,
+	string[]
+>();
+declare class Base<A extends string, B extends string> {}
+export class B7 extends Base<
+	string,
+	{ a: string } // ERROR TS2344 {
+> {}
+
+// Every type, in a list and out of one
+export type C1<
+	A = keyof string['x'], // ERROR TS2339 'x'
+	B = (typeof missing1)[], // ERROR TS2304 missing1
+	C = [a: string, ...b: string], // ERROR TS2574 ...b
+	D = { [K in string[]]: K }, // ERROR TS2322 string[]
+	E = Two<string, string | number>, // ERROR TS2344 string | number
+	F = Two<string, 'a' & 1 | (() => void)>, // ERROR TS2344 'a' & 1
+	G = Two<string, new () => string>, // ERROR TS2344 new
+	H = Two<string, -1>, // ERROR TS2344 -1
+	I = Two<string, A extends string ? 1 : 2>, // ERROR TS2344 A extends
+	J = Two<string>, // ERROR TS2314 Two<string>
+> = [A, B, C, D, E, F, G, H, I, J];
+export let c2: [a: string, ...b: string]; // ERROR TS2574 ...b
+export let c3: { [K in string[]]: K }; // ERROR TS2322 string[]
+export let c4: Two<string>; // ERROR TS2314 Two<string>
+export let c5: Two<string, -1>; // ERROR TS2344 -1
+export component C6<A extends string>(
+	a: A['x'], // ERROR TS2536 A['x']
+	b: { c: A['x'] }, // ERROR TS2536 A['x']
+	...rest: { d: Two<string> } // ERROR TS2314 Two<string>
+) @{
+	<p />
+}
+export const c7 = <C6<
+	string[] // ERROR TS2344 string[]
+> a="" b={{ c: '' }} d={['', '']} />;
+
+// Members in a list
+export type D1<
+	A = { b() }, // ERROR TS7010 b
+	B = { (): string; () }, // ERROR TS7020 ()
+	C = { new () }, // ERROR TS7013 new
+	D = { e(a: string, ...b: string): void }, // ERROR TS2370 ...b
+> = [A, B, C, D];
+`;
+
 /** Components declared in a function, which have no declaration of their own to merge with. */
 export const NESTED_CASES = `import { Bar, MenuItem } from 'library';
 

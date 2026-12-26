@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
 	COMPONENT_LIBRARY,
+	COMPOUND_TYPE_CASES,
 	CLAUSE_CASES,
 	CYCLE_CASES,
 	CYCLE_LIBRARY,
@@ -174,6 +175,7 @@ describe.each(Object.keys(TARGETS))('component types on %s', (target) => {
 	const cases = Object.fromEntries(
 		Object.entries({
 			plain: PLAIN_CASES,
+			'compound-types': COMPOUND_TYPE_CASES,
 			'render-types': RENDER_TYPE_CASES,
 			slots: SLOT_CASES,
 			layouts: LAYOUT_CASES,
@@ -265,6 +267,52 @@ describe.each(Object.keys(TARGETS))('component types on %s', (target) => {
 				].join('\n'),
 			};
 			const { output } = check(target, tsc, files, { noEmit: true });
+			expect(compare(files, output).wrong).toEqual([]);
+		},
+	);
+
+	it.each(/** @type {const} */ (['native', 'classic']))(
+		'have errors where a list of type parameters has them, in %s',
+		(tsc) => {
+			/** @type {Record<string, string>} */
+			const files = {
+				'unused.tsrx': `
+export function all< // ERROR TS6205 <
+	T,
+	U,
+>() {}
+export function one<
+	T,
+	U extends string[], // ERROR TS6196|TS6133 U
+>(a: T) {
+	return a;
+}
+export type Inferred<T> = T extends (infer U)[] ? 1 : 2; // ERROR TS6196 U) / TS6133 infer
+`,
+			};
+			// TypeScript 7 stops at a modifier that can't be there.
+			if (tsc === 'classic') {
+				files['modifiers.tsrx'] = `
+export function modifiers<
+	T extends string,
+	in U, // ERROR TS1274 in
+>(a: T, b: U) {
+	return [a, b];
+}
+`;
+			}
+			files['component.tsrx'] = `
+export component Box<
+	A extends string,
+	B extends A['x'], // ERROR TS2536 A['x']
+	C extends { a: A['x'] }, // ERROR TS2536 A['x']
+	D extends B[],
+	E = A['x'], // ERROR TS2536 A['x']
+>(a: A, b: B, c: C, d: D, e: E) @{
+	<p title={String([a, b, c, d, e])} />
+}
+`;
+			const { output } = check(target, tsc, files, { noEmit: true, noUnusedParameters: true });
 			expect(compare(files, output).wrong).toEqual([]);
 		},
 	);
