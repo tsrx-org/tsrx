@@ -9,7 +9,7 @@ import { error, is_error_suppress_comment } from '../../errors.js';
 import { DIAGNOSTIC_CODES, TS_ERRORS, TSRX_ERRORS } from '../../diagnostics.js';
 import {
 	get_statement_keyword_node,
-	is_template_value_position,
+	is_combined_expression_position,
 } from '../../analyze/validation.js';
 import { analyze_css } from '../../analyze/css-analyze.js';
 import {
@@ -330,34 +330,6 @@ function is_render_output_value_slot(parent, key) {
 			return key === 'arguments';
 		default:
 			return false;
-	}
-}
-
-/**
- * A `<> … </>` is combined INTO a surrounding expression (an operator operand, a
- * conditional branch, an array element, a template-literal hole) — as opposed to
- * being the sole value of a render-output slot, where its single-child collapse
- * is invisible because the value is only rendered. In a combined position the
- * collapse is NOT invisible: a fragment is always a truthy element, but its
- * collapsed content may be falsy, so `<>{0}</> || 'x'` (renders `0`) must not turn
- * into `0 || 'x'` (renders `'x'`). Keep the fragment in these positions.
- * @param {AST.Node | null | undefined} parent
- * @param {AST.Node} child
- * @returns {boolean}
- */
-function is_combined_expression_position(parent, child) {
-	if (!parent || !is_template_value_position(parent, child)) return false;
-	switch (parent.type) {
-		// Sole-value render-output slots: the collapse is invisible, keep it.
-		case 'VariableDeclarator':
-			return parent.init !== child;
-		case 'AssignmentExpression':
-			return parent.right !== child;
-		case 'CallExpression':
-		case 'NewExpression':
-			return !parent.arguments.some((argument) => argument === child);
-		default:
-			return true;
 	}
 }
 
@@ -959,6 +931,10 @@ export function createJsxTransform(platform) {
 
 		const { css, cssHash } = render_css_result(stylesheets);
 
+		if (transform_context.typeOnly) {
+			const directives = transform_context.comments?.filter(is_ts_suppression_directive);
+			printed_program.metadata = { ...printed_program.metadata, directives };
+		}
 		return { ast: printed_program, code: result.code, map: result.map, css, cssHash };
 	}
 

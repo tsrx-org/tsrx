@@ -150,6 +150,10 @@ export const e8: renders* MenuItem = <>{nested}</>; // ERROR TS2322 e8
 export const e9: renders* (MenuItem | Bar) = <>{nested}</>;
 export const e10: renders* MenuItem = <>{even}</>; // ERROR TS2322 e10
 export const e11: renders* (MenuItem | Bar) = <>{even}</>;
+// A type that grows as it nests is no error where no render type is expected.
+type Grow<T> = T | Grow<T[]>[];
+declare const grow: Grow<string>;
+export const e14 = <>{grow}</>;
 // A list of anything fits each list around it.
 declare const loose: (renders MenuItem | any[])[];
 declare const looser: any[];
@@ -178,6 +182,53 @@ export const g5 = <App />;
 export function Slot({ slot }: { slot?: renders Foo }) { return <p>{slot}</p>; }
 export const g6 = <Slot slot={<Foo />} />;
 export const g7 = <Slot slot={<Bar />} />; // ERROR TS2322 slot
+
+// An element, or code that ends with one, that TypeScript reports as a whole
+export const i1: renders* Foo = [<Bar />]; // ERROR TS2322 <Bar
+export const i2: renders* Foo = [<Foo />, <Bar></Bar>, <Foo />]; // ERROR TS2322 <Bar
+export const i3: renders* Foo = [[<Bar />]]; // ERROR TS2322 <Bar
+export const i4: (renders Foo)[] = [<Submenu><Submenu /></Submenu>]; // ERROR TS2322 <Submenu
+export const i5: [string, renders Foo] = ['', <svg />]; // ERROR TS2322 <svg
+export const i6: renders* Foo = [<><Bar /></>]; // ERROR TS2322 <>
+export const i7: renders* Foo = [@if (on) { <Bar /> }]; // ERROR TS2322 @if
+export const i8: renders* Foo = [on ? <Foo /> : <Bar />]; // ERROR TS2322 on
+export const i9: (renders Foo)[] = [on && <Bar />]; // ERROR TS2322 on
+export const i10: (() => renders Foo)[] = [() => <Bar />]; // ERROR TS2322 <Bar
+export const i11: { f: () => renders Foo } = { f: () => <Bar /> }; // ERROR TS2322 <Bar
+export const i12: { a: renders Foo }[] = [{ a: <Bar /> }]; // ERROR TS2322 a
+export const i13: renders* Foo = [
+	<Foo />,
+	// @ts-expect-error
+	<Bar />,
+	<Bar />, // ERROR TS2322 <Bar
+];
+export const i14: (renders Foo | false)[] = [
+	on && ( // ERROR TS2322 on
+		<Bar />
+	),
+	on ? ( // ERROR TS2322 on
+		<Foo />
+	) : (
+		<Bar />
+	),
+	on && (<Foo />),
+	on && (<Bar />), // ERROR TS2322 on
+	on ? <Foo /> : ((<Bar />)), // ERROR TS2322 on
+];
+export const i15: renders* Foo = [on && (<><Bar /></>)]; // ERROR TS2322 on
+export const i16: renders* Foo = [on && (@if (on) { <Bar /> })]; // ERROR TS2322 on
+export const i17: (() => renders Foo)[] = [() => (<Bar />)]; // ERROR TS2322 (
+export const i18: (renders Foo | null)[] = [(<Bar />) || null]; // ERROR TS2322 (
+export const i19: { a: renders Foo | false }[] = [{ a: on && (<Bar />) }]; // ERROR TS2322 a
+
+// A failed satisfies, which TypeScript reports on the keyword
+export const j1 = <Foo /> satisfies renders Foo;
+export const j2 = <Bar /> satisfies renders Foo; // ERROR TS1360 satisfies
+export const j3 = [<Bar></Bar> satisfies renders Foo]; // ERROR TS1360 satisfies
+export const j4 = <><Bar /></> satisfies renders Foo; // ERROR TS1360 satisfies
+export const j5 = @if (on) { <Bar /> } satisfies renders Foo; // ERROR TS1360 satisfies
+// @ts-expect-error
+export const j6 = <Bar /> satisfies renders Foo;
 `;
 
 /**
@@ -194,11 +245,12 @@ interface ReadonlyArray { own: 1 }
 type Exclude = 1;
 type Extract = 1;
 type InstanceType = 1;
+type NoInfer = 1;
 type Omit = 1;
 type Pick = 1;
 type Record = { id: string };
 
-export type Own = [Array, ArrayLike, Iterable, Node, ReadonlyArray, Exclude, Extract, InstanceType, Omit, Pick];
+export type Own = [Array, ArrayLike, Iterable, Node, ReadonlyArray, Exclude, Extract, InstanceType, NoInfer, Omit, Pick];
 export component Row(record: Record, ...rest: { id: string, record: 1 }) renders Foo @{ <Foo /> }
 export component Rows(children: renders* Row) @{ <b>{children}</b> }
 export component Generic<T extends renders Foo>(children: T) renders T { return children; }
@@ -206,6 +258,7 @@ export const a1 = <Rows><Row record={{ id: '' }} id="" /></Rows>;
 export const a2 = <Rows><Bar /></Rows>; // ERROR TS2322 <Bar
 export const a3 = <Menu><><MenuItem /></></Menu>;
 export const a4: renders Foo = <Generic><Foo /></Generic>;
+export const a5 = <Menu><><Bar /></></Menu>; // ERROR TS2322 <Bar
 `;
 
 /**
@@ -246,6 +299,11 @@ export const b88 = [1].map(() => <Menu>@ text</Menu>); // ERROR TS2747 @ text
 export const b9 = <Menu>{[1, 2].map(() => <MenuItem />)}</Menu>;
 export const b10 = <Menu>{[1, 2].map(() => <Bar />)}</Menu>; // ERROR TS2322 {
 export const b11 = <Menu></Menu>;
+export const b12 = <Menu>{[<MenuItem />, [<Bar />]]}</Menu>; // ERROR TS2322 <Bar
+export const b13 = <Menu><MenuItem />{[<Bar />, <MenuItem />]}</Menu>; // ERROR TS2322 <Bar
+
+function List(props: { items: (renders MenuItem)[] }) { return <ul>{props.items}</ul>; }
+export const c1 = <List items={[<MenuItem />, <Bar />]} />; // ERROR TS2322 <Bar
 
 export function Blocks({ on, xs, k }: { on: boolean; xs: string[]; k: number }) @{
 	<>
@@ -263,6 +321,29 @@ export function Blocks({ on, xs, k }: { on: boolean; xs: string[]; k: number }) 
 		<Menu>@ a > b</Menu>{/* ERROR TS2747 @ a > b */}
 	</>
 }
+
+// What is wrong in a fragment or a block is an error once, and not on the whole too.
+component One(children: renders Foo) @{ <p>{children}</p> }
+component Optional(children?: renders Foo) @{ <p>{children}</p> }
+declare const on: boolean;
+declare const xs: string[];
+declare const anything: any;
+export const d1 = <Optional><><Bar /></></Optional>; // ERROR TS2322 <Bar
+export const d2 = <Optional><><Bar /><Foo /></></Optional>; // ERROR TS2322 <Bar
+export const d3 = <Optional><><><Bar /></></></Optional>; // ERROR TS2322 <Bar
+export const d4 = <Optional><>{on && <Bar />}</></Optional>; // ERROR TS2322 {on
+export const d5 = <Optional>@if (on) { <><Bar /></> } @else { <Foo /> }</Optional>; // ERROR TS2322 <Bar
+export const d6 = <Optional>@for (const x of xs) { <Bar /> }</Optional>; // ERROR TS2322 <Bar
+export const d7 = <One><><Bar /><Foo /></></One>; // ERROR TS2322 <Bar
+export component Clause(on: boolean) renders? Foo @{ <><Bar /><Foo /></> } // ERROR TS2322 <Bar
+// The whole is still an error when each fits and there are too many, and an \`any\` counts too.
+export const d8 = <Optional><><Foo /><Foo /></></Optional>; // ERROR TS2322 <>
+export const d9 = <One><>{anything}<Foo /></></One>; // ERROR TS2322 <>
+export const d10 = <One>@for (const x of xs) { <Foo /> }</One>; // ERROR TS2322 @for
+export const d11 = <One><>{anything}</></One>;
+// The same goes for blocks in blocks.
+export const d12 = <Menu>@for (const a of xs) { @for (const b of xs) { @for (const c of xs) { @for (const d of xs) { <Bar /> } } } }</Menu>; // ERROR TS2322 <Bar
+export const d13 = <Menu><>@for (const a of xs) { @for (const b of xs) { @for (const c of xs) { @for (const d of xs) { <MenuItem /> } } } }</></Menu>;
 `;
 
 /**
@@ -314,6 +395,12 @@ export component Layouts(on: boolean, xs: string[]) @{
 			}
 			<p />{/* ERROR TS2322 <p */}
 		</Optional>
+		<Optional>
+			<>
+				<Bar />{/* ERROR TS2322 <Bar */}
+			</>
+			<p />{/* ERROR TS2322 <p */}
+		</Optional>
 	</>
 }
 
@@ -334,6 +421,15 @@ export function Blocks({ on }: { on: boolean }) @{
 		}
 	</Panel>
 }
+// A block in an object or an array is in a fragment.
+const held = { header: @if (true) { <MenuItem /> } };
+const fragment = <>a</>;
+export const c6: renders? MenuItem = held.header;
+export const c7: renders MenuItem = held.header; // ERROR TS2322 c7
+export const c8: typeof fragment = held.header;
+export const c9: renders* MenuItem = [@for (const x of ['a']) { <MenuItem /> }, @if (true) { <MenuItem /> }];
+// An error in the value of a \`@switch\` is reported once.
+export const c10 = ['a'].map((x) => @switch (x.nope) { @case 1: { <MenuItem /> } }); // ERROR TS2339 nope
 `;
 
 /**
@@ -345,6 +441,7 @@ import type { Node } from './node.ts';
 
 component Item(label: string) @{ <li>{label}</li> }
 component One(children: renders MenuItem) @{ <ul>{children}</ul> }
+component Optional(children?: renders MenuItem) @{ <ul>{children}</ul> }
 component Menu(children: renders* MenuItem) @{ <ul>{children}</ul> }
 component Any(children: unknown) @{ <ul>{children as any}</ul> }
 function Plain(props: { children?: any }) @{ <ul>{props.children}</ul> }
@@ -355,6 +452,19 @@ export component Suppressed(on: boolean) @{
 			{/* @ts-expect-error */}
 			<Bar />
 		</One>
+		<Optional>
+			<>
+				{/* @ts-expect-error */}
+				<Bar />
+			</>
+		</Optional>
+		<Optional>
+			<>{/* ERROR TS2322 <> */}
+				{/* @ts-ignore */}
+				<MenuItem />
+				<MenuItem />
+			</>
+		</Optional>
 		<Menu>
 			{/* @ts-expect-error */}
 			<Bar />
@@ -682,6 +792,275 @@ export function Returned(props: { on: boolean }) {
 }
 `;
 
+/**
+ * Comments in the middle of a statement. Each covers the line after it, and the
+ * lines around that one report their errors, as in `.tsx`.
+ */
+export const SUPPRESSED_LINE_CASES = `import { Bar, Foo } from 'library';
+
+declare const n: number;
+declare function join(...parts: string[]): { a(x: string): { b(x: string): string } };
+function Item(props: { label: string; title?: string; id?: string }) @{ <li>{props.label}</li> }
+
+// The value before a satisfies or an as
+export const a1 =
+	// @ts-expect-error
+	<Bar /> satisfies renders Foo;
+export const a2 = (
+	// @ts-expect-error
+	<Bar></Bar> satisfies renders Foo
+);
+export const a3 = [
+	// @ts-expect-error
+	<Bar /> satisfies renders Foo,
+	n satisfies string, // ERROR TS1360 satisfies
+];
+export const a4 =
+	// @ts-expect-error
+	n satisfies string;
+export const a5 =
+	// @ts-expect-error
+	n as string;
+export function a6() {
+	return (
+		/* @ts-expect-error */
+		n satisfies string
+	);
+}
+
+// Other operands, and the members after a line break
+export const b1 = n
+	// @ts-expect-error
+	+ n.b1
+	+ n.b2; // ERROR TS2339 b2
+export const b2 = n > 1
+	// @ts-expect-error
+	? n.b1
+	: n.b2; // ERROR TS2339 b2
+export const b3 = join()
+	.a('')
+	// @ts-expect-error
+	.b(1)
+	.b3; // ERROR TS2339 b3
+export const b4 = \`\${
+	// @ts-expect-error
+	n.b1
+} \${n.b2}\`; // ERROR TS2339 b2
+
+// Arguments, items and properties
+export const c1 = join(
+	n.c0, // ERROR TS2339 c0
+	// @ts-expect-error
+	1,
+	n.c1, // ERROR TS2339 c1
+);
+export const c2 = [
+	// @ts-expect-error
+	n.c1, n.c2,
+	n.c3, // ERROR TS2339 c3
+];
+export const c3 = {
+	a:
+		// @ts-expect-error
+		n.c1,
+	b: n.c2, // ERROR TS2339 c2
+	// @ts-expect-error
+	...n.c3,
+};
+export const c4 = async () =>
+	// @ts-expect-error
+	await n.c1;
+
+// Several members on the line
+export const c5 = {
+	// @ts-expect-error
+	a: n.c1, b: n.c2,
+	c: n.c3, // ERROR TS2339 c3
+};
+export type C6 = {
+	// @ts-expect-error
+	a: Missing1; b: Missing2 };
+export const c7 = 1,
+	// @ts-expect-error
+	c8 = n.c1, c9 = n.c2,
+	c10 = n.c3; // ERROR TS2339 c3
+export const c11 = {
+	// @ts-expect-error
+	a: [n.c1,
+		// @ts-expect-error
+		n.c2], b: n.c3,
+	c: n.c4, // ERROR TS2339 c4
+};
+export class C12 {
+	// @ts-expect-error
+	a?: [Missing1,
+		// @ts-expect-error
+		Missing2]; b?: Missing3;
+	c?: Missing4; // ERROR TS2304 Missing4
+}
+
+// Types and parameters
+export type D1 =
+	// @ts-expect-error
+	| Missing1
+	| Missing2; // ERROR TS2304 Missing2
+export function d2(
+	a: Missing1, // ERROR TS2304 Missing1
+	// @ts-expect-error
+	b: Missing2,
+	c: Missing3, // ERROR TS2304 Missing3
+) {}
+export interface D3
+	// @ts-expect-error
+	extends Missing1 {
+	a: Missing2; // ERROR TS2304 Missing2
+}
+export component D4(
+	a: Missing1, // ERROR TS2304 Missing1
+	// @ts-expect-error
+	b: Missing2,
+	// @ts-expect-error
+	c: Missing3,
+	d: Missing4, // ERROR TS2304 Missing4
+	// @ts-expect-error // ERROR TS2578
+	e: string,
+) @{
+	<p />
+}
+export component D5(
+	a: Missing1, // ERROR TS2304 Missing1
+	// @ts-expect-error
+	b as { x }: Missing2,
+	// @ts-expect-error
+	...rest: Missing3
+) @{
+	<p />
+}
+export component D6(
+	a: Missing1, // ERROR TS2304 Missing1
+	// @ts-expect-error
+	b: Missing2,
+	// @ts-expect-error
+	...{ x }: Missing3
+) @{
+	<p />
+}
+export component D7(
+	// @ts-expect-error
+	...{ x }: Missing1
+) @{
+	<p />
+}
+export component D8(
+	a: Missing1, // ERROR TS2304 Missing1
+	// @ts-expect-error
+	b: Missing2, ...rest: Missing3
+) @{
+	<p />
+}
+export component D9(
+	a: string,
+	// @ts-expect-error // ERROR TS2578
+	...rest:
+		Missing1 // ERROR TS2304 Missing1
+) @{
+	<p />
+}
+
+// Attributes, values and the heads of blocks
+export const e1 = <Item
+	label="a"
+	// @ts-expect-error
+	title={1}
+	id={2} // ERROR TS2322 id
+/>;
+export const e2 = <Item
+	label={
+		// @ts-expect-error
+		n.e1
+	}
+	id={n.e2} // ERROR TS2339 e2
+/>;
+export function E3(props: { on: boolean; xs: string[] }) @{
+	<ul>
+		{
+			// @ts-expect-error
+			n.e1
+		}
+		@if (
+			// @ts-expect-error
+			n.e2
+		) {
+			<li title={n.e3} /> // ERROR TS2339 e3
+		}
+		@for (const x of
+			// @ts-expect-error
+			n.e4 as unknown as string[]
+		) {
+			<li title={n.e5} /> // ERROR TS2339 e5
+		}
+		@switch (props.on) {
+			// @ts-expect-error
+			@case n.e6: { <li /> }
+			@default: { <li title={n.e7} /> } // ERROR TS2339 e7
+		}
+	</ul>
+}
+export function E4(props: { on: string; xs: { id: string }[] }) @{
+	<ul>
+		@switch (props.on) {
+			// @ts-expect-error
+			@case n.e1: {
+				// @ts-expect-error
+				<li title={n.e2} />
+			}
+			// @ts-expect-error
+			@case n.e3: {
+				const title = n.e4; // ERROR TS2339 e4
+				// @ts-expect-error
+				<li title={n.e5} />
+			}
+		}
+		@for (const { nope } // ERROR TS2339 nope
+			// @ts-expect-error
+			of n.e6 as unknown as typeof props.xs) {
+			<li title={nope} />
+		}
+		@for (const x of props.xs;
+			// @ts-expect-error // ERROR TS2578
+			index i;
+			key n.e7) { // ERROR TS2339 e7
+			<li />
+		}
+	</ul>
+}
+
+export function E5() @{
+	// @ts-expect-error // ERROR TS2578
+	const Inner = (props: { a?: string }) => (
+		<li title={props.b} /> // ERROR TS2339 b
+	);
+	<Inner />
+}
+
+// Statements in the middle of others
+export function f1(k: string) {
+	if (
+		// @ts-expect-error
+		n.f1 &&
+		n.f2 // ERROR TS2339 f2
+	) return 1;
+	for (const x of
+		// @ts-expect-error
+		n
+	) return x;
+	throw (
+		// @ts-expect-error
+		n.f3
+	);
+}
+`;
+
 /** Components declared in a function, which have no declaration of their own to merge with. */
 export const NESTED_CASES = `import { Bar, MenuItem } from 'library';
 
@@ -702,6 +1081,59 @@ export function create() {
 const { Inner, Other } = create();
 export const o1: renders MenuItem = <Inner />;
 export const o2: renders MenuItem = <Other />; // ERROR TS2322 o2
+`;
+
+/**
+ * A module without `component` or `renders`. It has an import, which can ask for
+ * a render type, so what its fragments and blocks render is worked out too. That
+ * can't change their type, or the errors in them.
+ */
+export const PLAIN_CASES = `import type { Node } from './node.ts';
+
+function Title(props: { text: string }) @{ <h1>{props.text}</h1> }
+declare const on: boolean;
+declare const kind: number;
+declare const xs: string[];
+declare const anything: any;
+
+// A fragment of an \`any\` is still an element.
+export const a1: number = <>{anything}</>; // ERROR TS2322 a1
+export const a2: number = @if (on) { <>{anything}</> }; // ERROR TS2322 a2
+export const a3 = <Title text={<>{anything.name}</>} />; // ERROR TS2322 text
+export const a4: Node = <>{anything}</>;
+
+// A block in an object, an array or a class is in a fragment, so it is never null or a list.
+const fragment = <>a</>;
+type Fragment = typeof fragment;
+const held = { a: @if (on) { <p /> }, b: @switch (kind) { @case 1: { <p /> } }, c: @for (const x of xs) { <p /> } };
+export const b1: { a: Fragment, b: Fragment, c: Fragment } = held;
+export const b2: Fragment[] = [@if (on) { <p /> }, @switch (kind) { @case 1: { <p /> } }, @for (const x of xs) { <p /> }];
+export const b3: Fragment = on ? @if (on) { <p /> } : <i />;
+export class Held { block = @if (on) { <p /> }; read(): Fragment { return this.block; } }
+
+// An error in a callback is reported once, where it is.
+export function List(props: { rows: { id: string }[] }) @{
+	<ul>
+		{props.rows.map((row) => (
+			<>{row.nope}</> // ERROR TS2339 nope
+		))}
+		{props.rows.map((row) => (
+			@switch (row.nope) { @case 1: { <li /> } } // ERROR TS2339 nope
+		))}
+		{props.rows.map((row) => (
+			// @ts-expect-error
+			@switch (row.nope) { @case 1: { <li /> } }
+		))}
+		{props.rows.map((row) => (
+			// @ts-expect-error
+			<>{row.nope}</>
+		))}
+		{props.rows.map((row) => {
+			const id: number = row.id; // ERROR TS2322 id
+			return @if (row.id) { <>{row.nope}</> } @else { <Title text="" /> }; // ERROR TS2339 nope
+		})}
+	</ul>
+}
 `;
 
 /**
@@ -759,6 +1191,32 @@ export component Conditional(on: boolean) renders (Foo | Bar) {
 export component WrongArm(on: boolean) renders Foo {
 	return on ? <Foo /> : <Bar />; // ERROR TS2322 <Bar
 }
+// Where undefined isn't a value the clause takes, the type-only output asserts each arm.
+export component RightArms(on: boolean, foo: renders Foo) renders? Foo { return on ? <Foo /> : foo; }
+export component FirstArm(on: boolean) renders? Foo {
+	return on ? <Bar /> : null; // ERROR TS2322 <Bar
+}
+export component SecondArm(on: boolean) renders? Foo {
+	return on ? null : <Bar />; // ERROR TS2322 <Bar
+}
+export component ListArm(on: boolean) renders* Foo {
+	return on ? <Foo /> : [<Bar />]; // ERROR TS2322 [
+}
+export component ValueArm(on: boolean, bar: renders Bar) renders? Foo {
+	return on ? <Foo /> : bar; // ERROR TS2322 bar
+}
+export component NestedArm(on: boolean, bar: renders Bar) renders? Foo {
+	return on ? null : (on ? <Foo /> : bar); // ERROR TS2322 bar
+}
+export component AnyArm(on: boolean) {
+	return on ? null : Symbol(); // ERROR TS2322 Symbol
+}
+export component SuppressedArm(on: boolean) renders? Foo {
+	return on
+		? <Foo />
+		// @ts-expect-error
+		: <Bar />;
+}
 export component Passed(header: renders Foo) renders Foo { return header; }
 export component Local() renders Foo { const kept = <Baz />; return kept; }
 export component Wrapped() renders Foo @{ <><Baz /></> }
@@ -809,6 +1267,25 @@ export component Tree(depth: number) @{ <ul><Tree depth={depth - 1} /></ul> }
 
 // component_syntax/exhaust.js
 export component NoReturn() { } // ERROR TS2355 NoReturn
+export component ClauseNoReturn() renders Foo { } // ERROR TS2355 ClauseNoReturn
+export component ClauseHalf(on: boolean) renders (Foo | Bar) { // ERROR TS2366 ClauseHalf
+	if (on) return <Foo />;
+}
+export component MaybeNoReturn() renders? 'svg' { } // ERROR TS2355 MaybeNoReturn
+export component MaybeHalf(on: boolean) renders? Foo { // ERROR TS2366 MaybeHalf
+	if (on) return null;
+}
+export component ListNoReturn() renders* Foo { } // ERROR TS2355 ListNoReturn
+export component ListHalf(on: boolean) renders* Foo { // ERROR TS2366 ListHalf
+	if (on) return [<Foo />];
+}
+export component PassNoReturn<T extends renders? Foo>(children: T) renders T { } // ERROR TS2355 T
+export component PassMaybe<T extends renders? Foo>(children: T) renders? T { } // ERROR TS2355 T
+export component PassHalf<T extends renders? Foo>(children: T, on: boolean) renders? T { // ERROR TS2366 T
+	if (on) return children;
+}
+// @ts-expect-error
+export component Unreturned() renders Foo { }
 export component Throws() { throw new Error(); }
 export component HalfThrows(on: boolean) { // ERROR TS2355 HalfThrows
 	if (on) {
@@ -845,30 +1322,77 @@ type Alias = string;
 export type V2 = renders Alias; // ERROR TS2693 Alias
 export type V3 = renders MissingName; // ERROR TS2304 MissingName
 
-// A type parameter can be an operand: one of an alias, an infer or a mapped type.
-export type V4<T> = renders T; // ERROR TS2344 T
-export type V5<T> = T extends (infer U)[] ? renders U : never; // ERROR TS2344 U
-export type V6<T extends string> = { [K in T]: renders K }; // ERROR TS2344 K
-type Svgs = { [K in 'svg']: renders K };
-export const v1: Svgs = { svg: <Icon /> };
-export const v2: Svgs = { svg: <Bar /> }; // ERROR TS2322 svg
+// A type parameter is the type of an element, so what a component returns bounds it.
+export type V4<T extends Node> = renders T;
+export type V5<T> = renders T; // ERROR TS2344 T
+export type V6<T> = renders? T; // ERROR TS2344 T
+export type V7<T extends unknown> = renders T; // ERROR TS2344 T
+export type V8<T extends typeof Foo> = renders T; // ERROR TS2344 T
+export type V9<T extends string> = renders T;
+export type V10<T extends null> = renders? T;
+export type V11<T extends renders Foo> = renders T;
+export type V12<T extends renders* Foo> = renders T;
+export type V13<T extends Node, U extends Node> = renders (T | U);
+export type V14<T extends Node, U> = renders (T | U); // ERROR TS2344 T
+export type V15<T> = T extends (infer U)[] ? renders U : never; // ERROR TS2344 U
+export type V16<T> = T extends (infer U extends Node)[] ? renders U : never;
+export type V17<T extends string> = { [K in T]: renders K };
 type NoArray<T> = T extends (infer Foo)[] ? Foo : renders Foo;
-export const v3: NoArray<1> = <Baz />;
-export const v4: NoArray<1> = <Bar />; // ERROR TS2322 v4
+export const v1: NoArray<1> = <Baz />;
+export const v2: NoArray<1> = <Bar />; // ERROR TS2322 v2
+
+// A clause needs the same bound: each of these is an error in Flow too.
+export component W1<T>(children: T) renders T { return children; } // ERROR TS2344 T {
+export component W2<T>(children?: T) renders? T { return children; } // ERROR TS2344 T {
+export component W3<T extends unknown>(children: T) renders T @{ <>{children}</> } // ERROR TS2344 T @
+export component W4<T extends typeof Foo>(children: T) renders T { return children; } // ERROR TS2344 T {
+export component W5<T, U extends T>(children: U) renders U { return children; } // ERROR TS2344 U {
+export function outer<T>() {
+	component W6(children: T) renders T { return children; } // ERROR TS2344 T {
+	component W7(children?: T) renders? T { return children; } // ERROR TS2344 T {
+	return [W6, W7];
+}
+export component W8<T extends string>(children: T) renders T { return children; }
+export component W9<T extends null>(children: T) renders? T { return children; }
+export component W10<T extends renders* Foo>(children: T) renders T { return children; }
+export component W11<T extends Node = Node>(children: T) renders T @{ <>{children}</> }
+export component W12<T extends Node, U extends T>(children: U) renders U { return children; }
+export function bounded<T extends Node>() {
+	component W13(children: T) renders T { return children; }
+	return W13;
+}
+// A component that doesn't always return is reported at the clause.
+export component W15<T extends Node>(children: T) renders T { } // ERROR TS2355 T {
+export component W16<T extends Node>(children: T, on: boolean) renders T { // ERROR TS2366 T {
+	if (on) { return children; }
+}
+export default component W14<T>(children: T) renders T { return children; } // ERROR TS2344 T {
 `;
 
 /**
- * `renders T`, where `T` is the type of `children`.
+ * `renders T`, where `T` is the type of `children`, and elsewhere.
  */
 export const GENERIC_LIBRARY = `import type { Node } from './node.ts';
+import { Foo } from './library.tsrx';
 
 export component Box<T extends Node>(children: T) renders T @{ <>{children}</> }
 export component Outer<T extends Node>(children: T) renders T { return <Box>{children}</Box>; }
 export component Optional<T extends Node>(children?: T) renders? T @{ <>{children}</> }
+
+export type One<T extends Node> = renders T;
+export type Maybe<T extends Node> = renders? T;
+export type Either<T extends Node, U extends Node> = renders (T | U);
+export type Item<T> = T extends (infer U extends Node)[] ? renders U : never;
+export type Slots<T extends string> = { [K in T]: renders K };
+export interface Layout<T extends Node> { header: renders T; footer(value: renders? T): void }
+export component Frame<T extends Node>(header: renders T, footer?: renders? T) @{ <h1>{header}{footer}</h1> }
+export component FooFrame<T extends renders Foo>(header: renders T) @{ <h1>{header}</h1> }
+export function list<T extends Node>(item: renders T): T[] { return [item as T]; }
 `;
 
 export const GENERIC_CASES = `${IMPORTS}
-import { Box, Outer, Optional } from 'generic';
+import { Box, Outer, Optional, Frame, FooFrame, list } from 'generic';
+import type { One, Maybe, Either, Item, Slots, Layout } from 'generic';
 
 // render_types/poly.js and render_types/generic_provider.js
 export const a1: renders Foo = <Box><Foo /></Box>;
@@ -911,17 +1435,217 @@ export component Bad4<T extends Node>(children: T, on: boolean) renders T @{
 export component Bad5<T extends Node>(children: T) renders T { return <Box><Foo /></Box>; } // ERROR TS2322 <Box
 export component Bad6<T extends Node>(children?: T) renders T { return <>{children}</>; } // ERROR TS2322 {
 export component Bad7<T extends Node>(children: T) renders T { return 'text'; } // ERROR TS2322 return
+export component Bad8<T extends Node>(children: T) renders T { return <>text</>; } // ERROR TS2322 text
 
 export const c1: renders Foo = <Good3 on><Foo /></Good3>;
 export const c2: renders Foo = <Good5 on><Foo /></Good5>; // ERROR TS2322 c2
 export const c3: renders? Foo = <Good5 on><Foo /></Good5>;
 export const c4: renders Box = <Box><Foo /></Box>;
+
+// Outside a clause, T is the type of an element too. Flow 0.353 gives each result.
+declare const on: boolean;
+declare const foos: (renders Foo)[];
+declare const bars: (renders Bar)[];
+export const d1: One<renders Foo> = <Foo />;
+export const d2: One<renders Foo> = <Baz />;
+export const d3: One<renders Foo> = <Bar />; // ERROR TS2322 d3
+export const d4: One<renders Foo> = <p />; // ERROR TS2322 d4
+export const d5: One<renders Foo> = null; // ERROR TS2322 d5
+export const d6: One<renders Foo> = foos; // ERROR TS2322 d6
+export const d7: One<renders? Foo> = <Foo />;
+export const d8: One<renders? Foo> = null;
+export const d9: One<renders? Foo> = <Bar />; // ERROR TS2322 d9
+export const d10: One<renders* Foo> = foos;
+export const d11: One<renders* Foo> = bars; // ERROR TS2322 d11
+export const d12: One<renders Foo | renders Bar> = <Bar />;
+export const d13: One<renders Foo | renders Bar> = <p />; // ERROR TS2322 d13
+export const d14: One<One<renders Foo>> = <Baz />;
+export const d15: One<One<renders Foo>> = <Bar />; // ERROR TS2322 d15
+export const d16: One<any> = <Bar />;
+
+// An element's type can be any of the target's.
+export const e1: One<Node> = <p />;
+export const e2: One<Node> = <Foo />;
+export const e3: One<string> = 'a';
+export const e4: One<string> = 1; // ERROR TS2322 e4
+export const e5: One<string> = <Foo />; // ERROR TS2322 e5
+export const e6: One<string | renders Foo> = 'a';
+export const e7: One<string | renders Foo> = <Bar />; // ERROR TS2322 e7
+export const e8: One<null> = null;
+export const e9: One<null> = <Foo />; // ERROR TS2322 e9
+export const e10: One<renders 'svg'> = <Icon />;
+export const e11: One<renders 'svg'> = <Bar />; // ERROR TS2322 e11
+export const e12: One<'svg'> = 'svg';
+export const e13: One<'svg'> = <Icon />; // ERROR TS2322 e13
+
+export const f1: Maybe<renders Foo> = <Baz />;
+export const f2: Maybe<renders Foo> = null;
+export const f3: Maybe<renders Foo> = undefined;
+export const f4: Maybe<renders Foo> = <Bar />; // ERROR TS2322 f4
+export const f5: Maybe<renders Foo> = foos; // ERROR TS2322 f5
+export const f6: Either<renders Foo, renders Bar> = <Baz />;
+export const f7: Either<renders Foo, renders Bar> = <p />; // ERROR TS2322 f7
+export const f8: Either<renders Foo, string> = 'a';
+export const f9: Either<renders Foo, string> = <Bar />; // ERROR TS2322 f9
+export const f10: Item<(renders Foo)[]> = <Baz />;
+export const f11: Item<(renders Foo)[]> = <Bar />; // ERROR TS2322 f11
+export const f12: Slots<'svg'> = { svg: 'svg' };
+export const f13: Slots<'svg'> = { svg: <Icon /> }; // ERROR TS2322 svg
+export const f14: Layout<renders Foo> = { header: <Foo />, footer() {} };
+export const f15: Layout<renders Foo> = { header: <Bar />, footer() {} }; // ERROR TS2322 header
+
+// An element that renders its children is one of what they are.
+export const g1: One<renders Foo> = <Box><Baz /></Box>;
+export const g2: One<renders Foo> = <Box><Bar /></Box>; // ERROR TS2322 g2
+export const g3: One<renders Foo> = <Box>{on ? <Foo /> : null}</Box>; // ERROR TS2322 g3
+export const g4: One<renders Foo | null> = <Box>{on ? <Foo /> : null}</Box>;
+export const g5: Maybe<renders Foo> = <Box>{on ? <Foo /> : null}</Box>;
+export const g6: Maybe<renders Foo> = <Optional />;
+export const g7: One<(renders Foo)[]> = <Box>{foos}</Box>;
+export const g8: One<string> = <Box>{'a'}</Box>;
+export const g9: One<string> = <Box>{1}</Box>; // ERROR TS2322 g9
+export const g10: One<string> = <Box><p /></Box>; // ERROR TS2322 g10
+export const g11: One<string> = <Box><Foo /></Box>; // ERROR TS2322 g11
+export const g12: One<string> = <Outer><Box>{'a'}</Box></Outer>;
+export const g13: One<string> = <Outer><Box>{1}</Box></Outer>; // ERROR TS2322 g13
+export const g14: One<string> = <Box>{'a'}{'b'}</Box>; // ERROR TS2322 g14
+export const g15: One<string[]> = <Box>{'a'}{'b'}</Box>;
+export const g16: One<string | null> = <Box>{'a'}</Box>;
+export const g17: One<string | null> = <Box>{null}</Box>;
+export const g18: One<string> = <Box>{on ? 'a' : null}</Box>; // ERROR TS2322 g18
+
+// So is a fragment, whatever its children are.
+declare const text: string;
+export const i1: One<string> = <>{'a'}</>;
+export const i2: One<string> = <>{text}</>;
+export const i3: One<string> = <>a</>;
+export const i4: One<string> = <>{1}</>; // ERROR TS2322 i4
+export const i5: One<string> = <><p /></>; // ERROR TS2322 i5
+export const i6: One<string> = <><Foo /></>; // ERROR TS2322 i6
+export const i7: One<string> = <></>; // ERROR TS2322 i7
+export const i8: One<string> = <>{'a'}{'b'}</>; // ERROR TS2322 i8
+export const i9: One<string[]> = <>{'a'}{'b'}</>;
+export const i10: One<string[]> = <>{'a'}{1}</>; // ERROR TS2322 i10
+export const i11: One<'a'> = <>{'a'}</>;
+export const i12: One<'a'> = <>{'b'}</>; // ERROR TS2322 i12
+export const i13: One<string> = <>{on ? 'a' : 'b'}</>;
+export const i14: One<string> = <>{on ? 'a' : 1}</>; // ERROR TS2322 i14
+export const i15: One<string | number> = <>{on ? 'a' : 1}</>;
+export const i16: One<string> = <>{on ? 'a' : null}</>; // ERROR TS2322 i16
+export const i17: One<string | null> = <>{on ? 'a' : null}</>;
+export const i18: One<string | null> = <>{'a'}</>;
+export const i19: One<null> = <>{null}</>;
+export const i20: Maybe<string> = <>{'a'}</>;
+export const i21: Maybe<string> = <>{on ? 'a' : null}</>;
+export const i22: Maybe<string> = <></>;
+export const i23: Maybe<string> = <>{1}</>; // ERROR TS2322 i23
+export const i24: One<string> = <><>{'a'}</></>;
+export const i25: One<string> = <><>{1}</></>; // ERROR TS2322 i25
+export const i26: One<string> = <Box><>{'a'}</></Box>;
+export const i27: One<string> = <Box><>{1}</></Box>; // ERROR TS2322 i27
+export const i28: One<string> = <><Box>{'a'}</Box></>;
+export const i29: One<string> = <><Box>{1}</Box></>; // ERROR TS2322 i29
+export const i30: One<string | renders Foo> = <>{'a'}</>;
+export const i31: One<string | renders Foo> = <><Baz /></>;
+export const i32: One<string | renders Foo> = <>{'a'}<Foo /></>; // ERROR TS2322 i32
+export const i33: One<string> = on ? <>{'a'}</> : <>{'b'}</>;
+export const i34: One<string> = <>@if (on) { <>{'a'}</> } @else { <>{'b'}</> }</>;
+export const i35: One<string> = <>@if (on) { <>{'a'}</> } @else { <>{1}</> }</>; // ERROR TS2322 i35
+export const i36: One<Node> = <>{'a'}</>;
+export const i37: renders Foo = <>{'a'}</>; // ERROR TS2322 i37
+export const i38: renders Foo = <>{1}</>; // ERROR TS2322 i38
+export const i39: renders Foo = <Box><>{'a'}</></Box>; // ERROR TS2322 i39
+export const i40: renders? Foo = <></>;
+export const i41: renders? Foo = <>{null}</>;
+export const i42: renders? Foo = <>{'a'}</>; // ERROR TS2322 i42
+export const i43: renders* Foo = <>{'a'}<Foo /></>; // ERROR TS2322 i43
+export const i44: string = <>{'a'}</>; // ERROR TS2322 i44
+export const i45 = <Frame<string> header={<>{'a'}</>} footer={<></>} />;
+export const i46 = <Frame<string> header={<>{1}</>} />; // ERROR TS2322 header
+export function i47(): One<string> { return <>{text}</>; }
+export function i48(): One<string> { return <>{1}</>; } // ERROR TS2322 return
+export const i49: One<string> = @if (on) { <>{'a'}</> } @else { <>b</> };
+export const i50: One<string> = @if (on) { <>{'a'}</> }; // ERROR TS2322 i50
+export const i51: Maybe<string> = @if (on) { <>{'a'}</> };
+export const i52: One<string[]> = @for (const item of [text]) { <>{item}</> };
+export const i53: One<string[]> = @for (const item of [1, 2]) { <>{item}</> }; // ERROR TS2322 i53
+export const i54 = <Frame<string> header={@if (on) { <>{'a'}</> } @else { <>b</> }} />;
+export const i55 = <Frame<string> header={@if (on) { <>{'a'}</> } @else { <>{1}</> }} />; // ERROR TS2322 header
+
+// A function that isn't a component can have a render type for its children.
+function Text(props: { children?: One<string> }) @{ <p>{props.children}</p> }
+function Any(props: { children?: Node }) @{ <p>{props.children}</p> }
+export const j1 = <Text><>a</></Text>;
+export const j2 = <Text>{<>a</>}</Text>;
+export const j3 = <Text><>{'a'}</></Text>;
+export const j4 = <Text>@if (on) { <>a</> } @else { <>b</> }</Text>;
+export const j5 = <Any><>a</><p /></Any>;
+
+// The type inferred for T is the element's, not that of what it renders.
+const listed = list(<>a</>);
+const boxed = list(<Box>{'a'}</Box>);
+export const j6: Node[] = [...listed, ...boxed];
+export const j7: string[] = listed; // ERROR TS2322 j7
+export const j8: string[] = boxed; // ERROR TS2322 j8
+
+// Where the children are an array, what is in a fragment can be one of its items.
+component Texts(children: One<string[]>) @{ <p>{children}</p> }
+component Items(children: One<One<string>[]>) @{ <p>{children}</p> }
+component Foos(children: One<(renders Foo)[]>) @{ <p>{children}</p> }
+function Strings(props: { children?: One<string[]> }) @{ <p>{props.children}</p> }
+export const k1 = <Texts><>{'a'}{'b'}</></Texts>;
+export const k2 = <Texts><><>{'a'}{'b'}</></></Texts>;
+export const k3 = <Texts><>{'a'}{1}</></Texts>; // ERROR TS2322 {1}
+export const k4 = <Texts><>a</></Texts>; // ERROR TS2322 <>
+export const k5 = <Texts>@for (const item of [text]) { <>{item}</> }</Texts>;
+export const k6 = <Foos><><Foo /><Baz /></></Foos>;
+export const k7 = <Foos><><Foo /><Bar /></></Foos>; // ERROR TS2322 <Bar
+export const k8 = <Foos><><Foo /></></Foos>; // ERROR TS2322 <>
+export const k9 = <Foos><>{on && <Foo />}<Foo /></></Foos>; // ERROR TS2322 {on
+export const k10 = <Strings><>{'a'}{'b'}</></Strings>;
+// An element that renders a string is no string, so only a render type takes it as an item.
+export const k11 = <Texts><>{'a'}<Box>{'b'}</Box></></Texts>; // ERROR TS2322 <Box
+export const k12 = <Items><>{'a'}<Box>{'b'}</Box></></Items>;
+export const k13 = <Items><>{'a'}<Box>{1}</Box></></Items>; // ERROR TS2322 <Box
+export const k14 = <Foos><><Box><Foo /></Box><Baz /></></Foos>;
+export const k15 = <Texts>@for (const item of [text]) { <>{1}</> }</Texts>; // ERROR TS2322 {1}
+
+// Without a render type to fit, a fragment is any other element: these compiled before.
+declare function use<T>(value: T): [T, (value: T) => void];
+export function plain() {
+	let content = <>{text}</>;
+	if (on) content = <p />;
+	let block = <>@if (on) { <>a</> }</>;
+	block = <p />;
+	let branch = @if (on) { <>a</> } @else { <>b</> };
+	branch = <p />;
+	let empty = <><></></>;
+	empty = <p />;
+	const [state, set] = use(<>a</>);
+	set(<p />);
+	return [content, block, branch, empty, state];
+}
+
+export const h1 = <Frame header={<Foo />} />;
+export const h2 = <Frame header={1} footer="a" />; // ERROR TS2322 footer
+export const h3 = <Frame<renders Foo> header={<Baz />} footer={null} />;
+export const h4 = <Frame<renders Foo> header={<Bar />} />; // ERROR TS2322 header
+export const h5 = <FooFrame header={<Baz />} />;
+export const h6 = <FooFrame header={<Bar />} />; // ERROR TS2322 header
+export const h7: (renders Foo)[] = list(<Baz />);
+export const h8: (renders Foo)[] = list(<Bar />); // ERROR TS2322 h8
+export component Frame1<T extends Node>(item: T) { return <Frame<T> header={item} />; }
+export component Frame2<T extends Node>(item: T) { return <Frame<T> header={<Box>{item}</Box>} />; }
+export component Frame3<T extends Node>(item: T) { return <Frame<T> header={<Foo />} />; } // ERROR TS2322 header
+export function widen<T extends Node>(item: renders T): Node { return item; }
+export function narrow<T extends Node>(item: renders T): T { return item; } // ERROR TS2322 return
 `;
 
 /** What a target's own components render: their children, or a fallback. */
 export const WRAPPER_CASES = {
 	react: `import { Activity, createContext, Fragment, lazy, memo, Profiler, StrictMode, Suspense } from 'react';
 import type { ComponentType } from 'react';
+import type { One } from 'generic';
 import { Bar, Baz, Foo, Menu, MenuItem } from 'library';
 import * as Library from 'library';
 
@@ -953,6 +1677,15 @@ export const b8 = <Menu><Suspense><MenuItem />{on && <MenuItem />}</Suspense></M
 export const b9 = <Menu><Profiler id="a" onRender={() => {}}><MenuItem /></Profiler></Menu>;
 export const b10 = <Menu><Activity mode="hidden"><MenuItem /></Activity></Menu>;
 export const b11 = <Menu><StrictMode><MenuItem /></StrictMode></Menu>; // ERROR TS2322 <StrictMode
+export const t1: One<string> = <Fragment>{'a'}</Fragment>;
+export const t2: One<string> = <Fragment>{1}</Fragment>; // ERROR TS2322 t2
+export const t3: One<string> = <Context.Provider value={1}>{'a'}</Context.Provider>; // ERROR TS2322 t3
+export const t4: One<string> = <Suspense fallback="b">{'a'}</Suspense>;
+export const t5: One<string> = <Suspense fallback={1}>{'a'}</Suspense>; // ERROR TS2322 t5
+function Text(props: { children: One<string> }) @{ <p>{props.children}</p> }
+export const t6 = <Text><>{'a'}</></Text>;
+export const t7 = <Text><>{1}</></Text>; // ERROR TS2322 {1}
+export const t8 = <Text>@if (Math.random() > 0.5) { <>a</> } @else { <>{1}</> }</Text>; // ERROR TS2322 {1}
 export const c1 = <Menu><Anything /></Menu>;
 export const c2 = <Menu><Unknown /></Menu>; // ERROR TS2322 <Unknown
 export const c3 = <Menu><Anything><Bar /></Anything></Menu>;
@@ -960,6 +1693,7 @@ export const c4: ComponentType<{}> = MenuItem;
 `,
 	preact: `import { createContext, Fragment } from 'preact';
 import { lazy, memo, Suspense } from 'preact/compat';
+import type { One } from 'generic';
 import { Bar, Baz, Foo, Menu, MenuItem } from 'library';
 
 declare const Anything: any;
@@ -978,9 +1712,19 @@ export const b3 = <Menu><Context.Provider value={1}><MenuItem /></Context.Provid
 export const b4 = <Menu><Context.Provider value={1}><Bar /></Context.Provider></Menu>; // ERROR TS2322 <Context
 export const b6 = <Menu><Suspense fallback={<MenuItem />}><MenuItem /></Suspense></Menu>;
 export const b7 = <Menu><Suspense fallback={<Bar />}><MenuItem /></Suspense></Menu>; // ERROR TS2322 <Suspense
+export const t1: One<string> = <Fragment>{'a'}</Fragment>;
+export const t2: One<string> = <Fragment>{1}</Fragment>; // ERROR TS2322 t2
+export const t3: One<string> = <Context.Provider value={1}>{'a'}</Context.Provider>; // ERROR TS2322 t3
+export const t4: One<string> = <Suspense fallback="b">{'a'}</Suspense>;
+export const t5: One<string> = <Suspense fallback={1}>{'a'}</Suspense>; // ERROR TS2322 t5
+function Text(props: { children: One<string> }) @{ <p>{props.children}</p> }
+export const t6 = <Text><>{'a'}</></Text>;
+export const t7 = <Text><>{1}</></Text>; // ERROR TS2322 {1}
+export const t8 = <Text>@if (Math.random() > 0.5) { <>a</> } @else { <>{1}</> }</Text>; // ERROR TS2322 {1}
 export const c1 = <Menu><Anything /></Menu>;
 `,
 	solid: `import { createContext, Errored, For, lazy, Loading, Match, Show, Switch } from 'solid-js';
+import type { One } from 'generic';
 import { Bar, Foo, Menu, MenuItem } from 'library';
 
 declare const Anything: any;
@@ -1001,9 +1745,17 @@ export const b12: renders Foo = <Show when={on} fallback={<Foo />}><Foo /></Show
 export const b13 = <Menu><For each={[1]}>{() => <MenuItem />}</For></Menu>;
 export const b14 = <Menu><For each={[1]}>{() => <Bar />}</For></Menu>; // ERROR TS2322 <For
 export const b15 = <Menu><Switch><Match when={on}><MenuItem /></Match></Switch></Menu>;
+export const t3: One<string> = <Context value={1}>{'a'}</Context>; // ERROR TS2322 t3
+export const t4: One<string> = <Loading fallback="b">{'a'}</Loading>;
+export const t5: One<string> = <Loading fallback={1}>{'a'}</Loading>; // ERROR TS2322 t5
+function Text(props: { children: One<string> }) @{ <p>{props.children}</p> }
+export const t6 = <Text><>{'a'}</></Text>;
+export const t7 = <Text><>{1}</></Text>; // ERROR TS2322 {1}
+export const t8 = <Text>@if (Math.random() > 0.5) { <>a</> } @else { <>{1}</> }</Text>; // ERROR TS2322 {1}
 export const c1 = <Menu><Anything /></Menu>;
 `,
 	vue: `import { Fragment, KeepAlive } from 'vue';
+import type { One } from 'generic';
 import { Bar, Menu, MenuItem } from 'library';
 
 declare const Anything: any;
@@ -1012,9 +1764,13 @@ export const b1 = <Menu><Fragment><MenuItem /></Fragment></Menu>;
 export const b2 = <Menu><Fragment><Bar /></Fragment></Menu>; // ERROR TS2322 <Fragment
 export const b3 = <Menu><KeepAlive><MenuItem /></KeepAlive></Menu>;
 export const b4 = <Menu><KeepAlive><Bar /></KeepAlive></Menu>; // ERROR TS2322 <KeepAlive
+export const t1: One<string> = <Fragment>{'a'}</Fragment>;
+export const t2: One<string> = <Fragment>{1}</Fragment>; // ERROR TS2322 t2
+export const t4: One<string> = <KeepAlive>{'a'}</KeepAlive>;
 export const c1 = <Menu><Anything /></Menu>;
 `,
 	hono: `import { createContext, ErrorBoundary, Fragment, memo, Suspense } from 'hono/jsx';
+import type { One } from 'generic';
 import { Bar, Baz, Foo, Menu, MenuItem } from 'library';
 
 declare const Anything: any;
@@ -1032,6 +1788,15 @@ export const b4 = <Menu><Context.Provider value={1}><Bar /></Context.Provider></
 export const b6 = <Menu><Suspense fallback={<MenuItem />}><MenuItem /></Suspense></Menu>;
 export const b7 = <Menu><Suspense fallback={<Bar />}><MenuItem /></Suspense></Menu>; // ERROR TS2322 <Suspense
 export const b8 = <Menu><ErrorBoundary fallback={<Bar />}><MenuItem /></ErrorBoundary></Menu>; // ERROR TS2322 <ErrorBoundary
+export const t1: One<string> = <Fragment>{'a'}</Fragment>;
+export const t2: One<string> = <Fragment>{1}</Fragment>; // ERROR TS2322 t2
+export const t3: One<string> = <Context.Provider value={1}>{'a'}</Context.Provider>; // ERROR TS2322 t3
+export const t4: One<string> = <Suspense fallback="b">{'a'}</Suspense>;
+export const t5: One<string> = <Suspense fallback={1}>{'a'}</Suspense>; // ERROR TS2322 t5
+function Text(props: { children: One<string> }) @{ <p>{props.children}</p> }
+export const t6 = <Text><>{'a'}</></Text>;
+export const t7 = <Text><>{1}</></Text>; // ERROR TS2322 {1}
+export const t8 = <Text>@if (Math.random() > 0.5) { <>a</> } @else { <>{1}</> }</Text>; // ERROR TS2322 {1}
 export const c1 = <Menu><Anything /></Menu>;
 `,
 };
@@ -1222,6 +1987,51 @@ export const COMPONENT_RULE_CASES = [
 		'a type parameter in a union',
 		'component A<T extends Node>(children: T) renders (T | B) { return children; }',
 		['TSRX4006', 'renders (T | B)'],
+	],
+	[
+		'`renders T` of a function around the component',
+		'function a<T extends Node>() { component A(children: T) renders T { return children; } return A; }',
+		null,
+	],
+	[
+		'`renders* T` of a function around the component',
+		'function a<T extends Node>() { component A(children: T) renders* T { return children; } return A; }',
+		['TSRX4006', 'renders* T'],
+	],
+	[
+		'type parameters outside a clause',
+		'type A<T extends Node, U extends Node> = { a: renders T; b(c: renders? U): renders (T | U) };',
+		null,
+	],
+	[
+		'`renders* T` outside a clause',
+		'type A<T extends Node> = renders* T;',
+		['TSRX4006', 'renders* T'],
+	],
+	[
+		'`renders* T` as the type of a prop',
+		'component A<T extends Node>(items: renders* T) { return <p>{items}</p>; }',
+		['TSRX4006', 'renders* T'],
+	],
+	[
+		'a type parameter in a union outside a clause',
+		'type A<T extends Node> = renders? (B | T);',
+		['TSRX4006', 'renders? (B | T)'],
+	],
+	[
+		"a type parameter in a union with 'svg'",
+		"type A<T extends Node> = renders ((T | 'svg'));",
+		['TSRX4006', "renders ((T | 'svg'))"],
+	],
+	[
+		'an inferred type in a union',
+		'type A<T> = T extends (infer U extends Node)[] ? renders (U | B) : null;',
+		['TSRX4006', 'renders (U | B)'],
+	],
+	[
+		'`renders* K` for the key of a mapped type',
+		'type A<T extends string> = { [K in T]: renders* K };',
+		['TSRX4006', 'renders* K'],
 	],
 	[
 		'a function that declares what it renders',

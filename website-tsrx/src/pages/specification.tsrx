@@ -845,7 +845,7 @@ const TSRX_ERROR_CODES = [
 	'          component header() @{ <h1 /> }',
 	'TSRX4005  A component parameter needs a type. (also a pattern or a name that needs `as`, a second prop of the same name, an array for the other props, or an assignment to a prop)',
 	'          component Header(title) @{ <h1>{title}</h1> }',
-	"TSRX4006  'renders' takes a component's name, a type parameter, 'svg', or a union of these in parentheses. (also a type parameter that isn't the type of `children`, or a function's return type)",
+	"TSRX4006  'renders' takes a component's name, a type parameter, 'svg', or a union of these in parentheses. (also a type parameter after 'renders*', beside a component, or, in a clause, that isn't the type of `children`; or a function's return type)",
 	"          component Header() renders 'div' @{ <div /> }",
 	"TSRX4007  This target doesn't compile `component` declarations yet. (or 'renders' types)",
 	'          component Header() @{ <h1 /> }  (on a target that has no support for them)',
@@ -1423,6 +1423,15 @@ export function SpecificationPage() @{
 									parentheses.
 								</li>
 								<li>
+									A type parameter is the type of an element, not a component. In a clause and
+									anywhere else, it needs a constraint that is a type the host can render. In{' '}
+									<code class="inline-code">{'type Slot<T extends Node> = renders T'}</code>, a{' '}
+									<code class="inline-code">{'Slot<renders Header>'}</code> is a{' '}
+									<code class="inline-code">renders Header</code>. A type parameter can't follow{' '}
+									<code class="inline-code">renders*</code>, and a union that has one can only have
+									type parameters.
+								</li>
+								<li>
 									After the <code class="inline-code">extends</code> of a conditional type, a{' '}
 									<code class="inline-code">?</code> belongs to the condition:{' '}
 									<code class="inline-code">X extends renders? A : B</code> tests for a type named{' '}
@@ -1463,6 +1472,9 @@ export function SpecificationPage() @{
 									<code class="inline-code">T</code> is the type of the{' '}
 									<code class="inline-code">children</code> parameter, says that the component
 									renders its children: an element of it renders whatever its children do.
+									Elsewhere, <code class="inline-code">renders T</code> is a{' '}
+									<code class="inline-code">T</code>, or an element of such a component, a fragment,
+									or a block, whose content is a <code class="inline-code">T</code>.
 								</li>
 								<li>
 									A host lists its own components that render their children, such as{' '}
@@ -2224,8 +2236,9 @@ export function SpecificationPage() @{
 									An operand of <code class="inline-code">renders</code> other than those in 4.2.2
 									is <code class="inline-code">TSRX4006</code>, and so is a union without
 									parentheses after a component's parameters, a clause that takes a type parameter
-									other than the type of <code class="inline-code">children</code>, and a render
-									type as the return type of a function.
+									other than the type of <code class="inline-code">children</code>, a type parameter
+									after <code class="inline-code">renders*</code> or in a union with anything else,
+									and a render type as the return type of a function.
 								</li>
 								<li>
 									An implementation that parses component declarations or render types but doesn't
@@ -2243,7 +2256,9 @@ export function SpecificationPage() @{
 									<code class="inline-code">TS2684</code>), a path that returns nothing (
 									<code class="inline-code">TS2355</code>, <code class="inline-code">TS2366</code>
 									), a chain that leads back to its own component (
-									<code class="inline-code">TS2344</code>), and a{' '}
+									<code class="inline-code">TS2344</code>), a type parameter after{' '}
+									<code class="inline-code">renders</code> that can be a type the host doesn't
+									render (<code class="inline-code">TS2344</code>), and a{' '}
 									<code class="inline-code">ref</code> prop the host doesn't pass (
 									<code class="inline-code">TS2344</code>). On Vue, where a component is a value and
 									not a function, a call is <code class="inline-code">TS2348</code>, and such a

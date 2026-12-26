@@ -52,14 +52,12 @@ export function is_component_this(path) {
  * type.
  *
  * @param {AST.ComponentDeclaration} node
+ * @param {Set<string>} type_parameters the names of those in scope
  */
-export function check_children_clause({ params, rendersType, typeParameters }) {
-	const names = new Set(typeParameters?.params.map(({ name }) => type_parameter_name(name)));
-	const operand = rendersType?.typeAnnotation && without_parentheses(rendersType.typeAnnotation);
-	if (!operand || names.size === 0) return null;
-	const used = (operand.type === 'TSUnionType' ? operand.types : [operand])
-		.map((type) => reference_name(without_parentheses(type)))
-		.find((name) => name !== null && names.has(name));
+export function check_children_clause({ params, rendersType }, type_parameters) {
+	if (!rendersType) return null;
+	const operands = operand_names(rendersType);
+	const used = operands.find((name) => type_parameters.has(name));
 	if (!used) return null;
 	const children = params.find(
 		(param) =>
@@ -67,11 +65,29 @@ export function check_children_clause({ params, rendersType, typeParameters }) {
 			(param.name.type === 'Identifier' ? param.name.name : param.name.value) === 'children',
 	);
 	const type = children && parameter_type(/** @type {AST.ComponentParameter} */ (children));
-	return operand.type === 'TSUnionType' ||
+	return operands.length > 1 ||
 		/** @type {string} */ (rendersType.operator) === 'renders*' ||
 		!type ||
 		reference_name(without_parentheses(type)) !== used
 		? TSRX_ERRORS.RENDERS_TYPE_PARAMETER(used)
+		: null;
+}
+
+/**
+ * Outside a component's clause, `renders T` is an element that renders what a
+ * `T` does. That leaves nothing for `renders*`, or a component beside it, to
+ * say, and Flow has no such type either.
+ *
+ * @param {AST.TSTypeOperator} type a `renders` type
+ * @param {Set<string>} type_parameters the names of those in scope
+ */
+export function check_type_parameter_operand(type, type_parameters) {
+	const operands = operand_names(type);
+	const used = operands.find((name) => type_parameters.has(name));
+	if (!used) return null;
+	const is_many = /** @type {string} */ (type.operator) === 'renders*';
+	return is_many || !operands.every((name) => type_parameters.has(name))
+		? TSRX_ERRORS.RENDERS_TYPE_PARAMETER_OPERAND(used)
 		: null;
 }
 
@@ -146,12 +162,23 @@ function without_parentheses(type) {
 function reference_name(type) {
 	return type.type === 'TSTypeReference' && type.typeName.type === 'Identifier'
 		? type.typeName.name
-		: null;
+		: '';
 }
 
-/** @param {string | AST.Identifier} name */
-function type_parameter_name(name) {
-	return typeof name === 'string' ? name : name.name;
+/**
+ * The name of each operand of a `renders` type, empty for one that is no name,
+ * such as `'svg'` or `UI.Header`.
+ *
+ * @param {AST.TSTypeOperator} type
+ * @returns {string[]}
+ */
+export function operand_names(type) {
+	/** @param {AST.TypeNode} operand @returns {string[]} */
+	const names = (operand) => {
+		const inner = without_parentheses(operand);
+		return inner.type === 'TSUnionType' ? inner.types.flatMap(names) : [reference_name(inner)];
+	};
+	return names(/** @type {AST.TypeNode} */ (type.typeAnnotation));
 }
 
 /**

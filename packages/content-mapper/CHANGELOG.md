@@ -1,5 +1,52 @@
 # @tsrx/content-mapper
 
+## 0.1.8
+
+### Patch Changes
+
+- [#1654](https://github.com/tsrx-org/tsrx/pull/1654)
+  [`2424ae6`](https://github.com/tsrx-org/tsrx/commit/2424ae69b22f827f57eb89c7b129a431ed702167)
+  Thanks [@trueadm](https://github.com/trueadm)! - Type check `component`
+  declarations and the render types `renders`, `renders?` and `renders*`
+  ([#1648](https://github.com/tsrx-org/tsrx/issues/1648)), in editors, `tsrx-tsc`
+  and TypeScript 7:
+
+  ```tsx
+  component MenuItem(label: string) @{ <li>{label}</li> }
+  component DangerItem() renders MenuItem @{ <MenuItem label="Delete" /> }
+
+  component Menu(children: renders* MenuItem) @{ <ul>{children}</ul> }
+
+  <Menu>
+  	<DangerItem />
+  	{/* error: a <p> isn't a MenuItem */}
+  	<p />
+  </Menu>
+  ```
+
+  A component also can't be called, declared inside another component or a hook,
+  use `this`, or assign to its props, and every path through it has to return. A
+  `ref` prop needs React 19 or Preact 11.
+
+- [#1656](https://github.com/tsrx-org/tsrx/pull/1656)
+  [`7f35b46`](https://github.com/tsrx-org/tsrx/commit/7f35b46c347ed552b14c56691167b6b8ff094a06)
+  Thanks [@trueadm](https://github.com/trueadm)! - Fix `@ts-expect-error` and
+  `@ts-ignore` in templates, in editors, `tsrx-tsc` and TypeScript 7. Each now
+  covers the next line and no other:
+
+  ```tsx
+  <List>
+    {/* @ts-expect-error */}
+    <Item label={1} />
+    <Item label={2} /> {/* no longer hidden by the comment above */}
+    @if (open){' '}
+    {
+      // @ts-expect-error -- no longer ignored in a block
+      <Item label={3} />
+    }
+  </List>
+  ```
+
 ## 0.1.7
 
 ### Patch Changes

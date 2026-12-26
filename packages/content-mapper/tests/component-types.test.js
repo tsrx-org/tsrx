@@ -12,10 +12,12 @@ import {
 	NESTED_CASES,
 	NO_EXPORT_CASES,
 	OWN_NAMES_CASES,
+	PLAIN_CASES,
 	RENDER_TYPE_CASES,
 	SLOT_CASES,
 	SUPPRESSED_CASES,
 	SUPPRESSED_FUNCTION_CASES,
+	SUPPRESSED_LINE_CASES,
 	WRAPPER_CASES,
 } from '../../tsrx/tests/shared/component-types.js';
 import {
@@ -170,12 +172,14 @@ function compare(files, output) {
 describe.each(Object.keys(TARGETS))('component types on %s', (target) => {
 	const cases = Object.fromEntries(
 		Object.entries({
+			plain: PLAIN_CASES,
 			'render-types': RENDER_TYPE_CASES,
 			slots: SLOT_CASES,
 			layouts: LAYOUT_CASES,
 			nested: NESTED_CASES,
 			suppressed: SUPPRESSED_CASES,
 			'suppressed-functions': SUPPRESSED_FUNCTION_CASES,
+			'suppressed-lines': SUPPRESSED_LINE_CASES,
 			'no-export': NO_EXPORT_CASES,
 			clauses: CLAUSE_CASES,
 			generics: GENERIC_CASES,
@@ -263,6 +267,28 @@ describe.each(Object.keys(TARGETS))('component types on %s', (target) => {
 			);
 			const result = check(target, tsc, { ...declarations, ...cases }, { noEmit: true });
 			expect(compare(cases, result.output).wrong).toEqual([]);
+		},
+	);
+
+	// TypeScript can't name `Hidden` in `page.tsrx`'s declarations (TS4023).
+	it.runIf(target === 'react').each(/** @type {const} */ (['native', 'classic']))(
+		'leave the type of a child out of the declarations %s emits',
+		(tsc) => {
+			const files = {
+				'box.tsrx': [
+					"import type { ReactElement } from 'react';",
+					"import type { Node } from './node.ts';",
+					'interface Hidden extends ReactElement { hidden: true }',
+					'export declare function hidden(): Hidden;',
+					'export component Box<T extends Node>(children: T) renders T @{ <>{children}</> }',
+				].join('\n'),
+				'page.tsrx': [
+					"import { Box, hidden } from './box.tsrx';",
+					'export const page = <Box>{hidden()}</Box>;',
+				].join('\n'),
+			};
+			const options = { declaration: true, emitDeclarationOnly: true, outDir: 'dist' };
+			expect(check(target, tsc, files, options).output.trim()).toBe('');
 		},
 	);
 });

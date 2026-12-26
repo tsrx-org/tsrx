@@ -1,5 +1,74 @@
 # @tsrx/react
 
+## 0.5.23
+
+### Patch Changes
+
+- [#1653](https://github.com/tsrx-org/tsrx/pull/1653)
+  [`5ac92e4`](https://github.com/tsrx-org/tsrx/commit/5ac92e4e85fb91fdc24263069e6fcc3fe10febb3)
+  Thanks [@trueadm](https://github.com/trueadm)! - Compile `component`
+  declarations to function components
+  ([#1648](https://github.com/tsrx-org/tsrx/issues/1648)). Each parameter is a
+  prop:
+
+  ```tsx
+  component Field(label: string, size: number = 20, 'aria-label' as name?: string) {
+  	return <input title={label} aria-label={name} {size} />;
+  }
+  ```
+
+  On Solid and Vue, defaults, renamed props, patterns and `...rest` stay live.
+
+- [#1654](https://github.com/tsrx-org/tsrx/pull/1654)
+  [`2424ae6`](https://github.com/tsrx-org/tsrx/commit/2424ae69b22f827f57eb89c7b129a431ed702167)
+  Thanks [@trueadm](https://github.com/trueadm)! - Type check `component`
+  declarations and the render types `renders`, `renders?` and `renders*`
+  ([#1648](https://github.com/tsrx-org/tsrx/issues/1648)), in editors, `tsrx-tsc`
+  and TypeScript 7:
+
+  ```tsx
+  component MenuItem(label: string) @{ <li>{label}</li> }
+  component DangerItem() renders MenuItem @{ <MenuItem label="Delete" /> }
+
+  component Menu(children: renders* MenuItem) @{ <ul>{children}</ul> }
+
+  <Menu>
+  	<DangerItem />
+  	{/* error: a <p> isn't a MenuItem */}
+  	<p />
+  </Menu>
+  ```
+
+  A component also can't be called, declared inside another component or a hook,
+  use `this`, or assign to its props, and every path through it has to return. A
+  `ref` prop needs React 19 or Preact 11.
+
+- [#1656](https://github.com/tsrx-org/tsrx/pull/1656)
+  [`7f35b46`](https://github.com/tsrx-org/tsrx/commit/7f35b46c347ed552b14c56691167b6b8ff094a06)
+  Thanks [@trueadm](https://github.com/trueadm)! - Fix `@ts-expect-error` and
+  `@ts-ignore` in templates, in editors, `tsrx-tsc` and TypeScript 7. Each now
+  covers the next line and no other:
+
+  ```tsx
+  <List>
+    {/* @ts-expect-error */}
+    <Item label={1} />
+    <Item label={2} /> {/* no longer hidden by the comment above */}
+    @if (open){' '}
+    {
+      // @ts-expect-error -- no longer ignored in a block
+      <Item label={3} />
+    }
+  </List>
+  ```
+
+- Updated dependencies
+  [[`5ac92e4`](https://github.com/tsrx-org/tsrx/commit/5ac92e4e85fb91fdc24263069e6fcc3fe10febb3),
+  [`38f3130`](https://github.com/tsrx-org/tsrx/commit/38f31308dff3258c16d1ca333b43f22b88cac47b),
+  [`2424ae6`](https://github.com/tsrx-org/tsrx/commit/2424ae69b22f827f57eb89c7b129a431ed702167),
+  [`7f35b46`](https://github.com/tsrx-org/tsrx/commit/7f35b46c347ed552b14c56691167b6b8ff094a06)]:
+  - @tsrx/core@0.13.5
+
 ## 0.5.22
 
 ### Patch Changes

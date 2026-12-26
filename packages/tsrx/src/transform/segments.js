@@ -23,7 +23,7 @@
 
 import * as acorn from 'acorn';
 import { walk } from 'zimmerframe';
-import { unchecked_marker_line } from './jsx/helpers.js';
+import { covered_span, unchecked_marker_line } from './jsx/helpers.js';
 import {
 	build_src_to_gen_map,
 	get_generated_position,
@@ -474,10 +474,14 @@ export function convert_source_map_to_mappings(
 		errors.length > 0,
 	);
 
-	/** @param {number} column */
-	const markers = (column) =>
-		(src_to_gen_map.get(`${unchecked_marker_line(source)}:${column}`) ?? []).map(
-			({ line, column }) => loc_to_offset(line, column, gen_line_offsets),
+	const marker_line = unchecked_marker_line(source);
+	/**
+	 * @param {number} column
+	 * @param {number} [line]
+	 */
+	const markers = (column, line = marker_line) =>
+		(src_to_gen_map.get(`${line}:${column}`) ?? []).map(({ line, column }) =>
+			loc_to_offset(line, column, gen_line_offsets),
 		);
 	const uncheckedRanges = unchecked_ranges(markers(0), markers(1), markers(2), markers(3));
 
@@ -510,10 +514,22 @@ export function convert_source_map_to_mappings(
 	 * would otherwise be reported on the author's code. A node counts as the
 	 * author's when the source has one of the same type and span, and its
 	 * callee or wrapped expression matches too.
+	 *
+	 * What is in the author's parentheses can be a node the compiler put around
+	 * authored code (see {@link covered_span}), as in `on && (<Bar />)`. That code
+	 * prints longer than it is, so only the parentheses are mapped.
 	 * @param {AST.Node} node
 	 * @param {AST.Node} inner the callee or the wrapped expression
 	 */
 	function push_authored_span_mapping(node, inner) {
+		const covers = covered_span(inner);
+		if (covers) {
+			const authored = has_location(node) ? authored_span_nodes.get(span_key(node)) : undefined;
+			if (authored?.endsWith(`:${covers.start}:${covers.end}`)) {
+				push_literal_mappings(node, '(', ')');
+			}
+			return;
+		}
 		if (
 			!has_location(node) ||
 			!has_location(inner) ||
@@ -999,6 +1015,80 @@ export function convert_source_map_to_mappings(
 			generatedOffsets: [start],
 			generatedLengths: [1],
 			data: { customData: {} },
+		});
+	}
+
+	/**
+	 * Map the start and the end of each node the compiler put around authored code
+	 * (see {@link covered_span}) to that code's, as the points of one mapping (see
+	 * {@link push_points_mapping}). Volar drops an error unless both of its ends
+	 * map, and code that ends with such a node ends where it does: `[<Bar />]`,
+	 * `[() => <Bar />]`. The TypeScript 7 mapper needs text to map instead: a call
+	 * has its callee, and the `(` and `!` of `(value)!` get a mapping with no Volar
+	 * feature.
+	 * @returns {void}
+	 */
+	function push_cover_mappings() {
+		const start_line = marker_line + 1;
+		/** @type {Array<{ source: number, generated: number, is_start: boolean }>} */
+		const points = [];
+		for (const [key, positions] of src_to_gen_map) {
+			const line = Number.parseInt(key);
+			if (line < start_line) continue;
+			const at = Number(key.slice(key.indexOf(':') + 1));
+			for (const { line: generated_line, column } of positions) {
+				const generated = loc_to_offset(generated_line, column, gen_line_offsets);
+				points.push({ source: at, generated, is_start: line === start_line });
+			}
+		}
+		points.sort((a, b) => a.generated - b.generated);
+		/** @type {typeof points} */
+		const starts = [];
+		for (const point of points) {
+			if (point.is_start) {
+				starts.push(point);
+				continue;
+			}
+			const start = starts.pop();
+			if (!start) continue;
+			mappings.push({
+				sourceOffsets: [start.source, point.source],
+				generatedOffsets: [start.generated, point.generated],
+				lengths: [0, 0],
+				generatedLengths: [0, 0],
+				data: { ...mapping_data_verify_only, customData: {} },
+			});
+			if (generated_code[start.generated] !== '(') continue;
+			const length = point.source - start.source;
+			mappings.push({
+				sourceOffsets: [start.source, start.source],
+				generatedOffsets: [start.generated, point.generated - 1],
+				lengths: [length, length],
+				generatedLengths: [1, 1],
+				data: { customData: {} },
+			});
+		}
+	}
+
+	/**
+	 * Map the keyword after a node the compiler put around authored code. esrap
+	 * locates a keyword only after a node with a location, which such a node lacks.
+	 * @param {string} text
+	 * @param {number} end where the authored code ends
+	 * @returns {void}
+	 */
+	function push_keyword_after_cover(text, end) {
+		const keyword = find_source_token(source_tokens, text, end, 'after');
+		const cover_end = markers(end, marker_line + 2).find((offset) =>
+			generated_code.startsWith(` ${text} `, offset),
+		);
+		if (!keyword || cover_end === undefined) return;
+		mappings.push({
+			sourceOffsets: [keyword.start],
+			generatedOffsets: [cover_end + 1],
+			lengths: [text.length],
+			generatedLengths: [text.length],
+			data: { ...mapping_data, customData: {} },
 		});
 	}
 
@@ -1633,7 +1723,7 @@ export function convert_source_map_to_mappings(
 	}
 
 	/**
-	 * @param {AST.Node | null | undefined} node
+	 * @param {Partial<Pick<AST.Node, 'leadingComments' | 'trailingComments' | 'innerComments' | 'comments'>> | null | undefined} node
 	 * @returns {void}
 	 */
 	function add_preserved_comment_mappings(node) {
@@ -3506,12 +3596,13 @@ export function convert_source_map_to_mappings(
 					visit(node.expression);
 				}
 				// TypeScript reports a failed check (TS1360) on the `satisfies` keyword.
-				if (
-					node.type === 'TSSatisfiesExpression' &&
-					has_location(node) &&
-					has_location(node.expression)
-				) {
-					push_source_keyword_token('satisfies', node.expression.end, node);
+				if (node.type === 'TSSatisfiesExpression' && has_location(node)) {
+					const covers = covered_span(node.expression);
+					if (covers) {
+						push_keyword_after_cover('satisfies', covers.end);
+					} else if (has_location(node.expression)) {
+						push_source_keyword_token('satisfies', node.expression.end, node);
+					}
 				}
 				if (node.typeAnnotation) {
 					visit(node.typeAnnotation);
@@ -4107,6 +4198,8 @@ export function convert_source_map_to_mappings(
 		},
 	});
 
+	add_preserved_comment_mappings({ comments: ast.metadata?.directives });
+
 	for (const token of tokens) {
 		if (token.generatedLoc) continue;
 		const key = token_key(token);
@@ -4156,6 +4249,7 @@ export function convert_source_map_to_mappings(
 		});
 	}
 
+	push_cover_mappings();
 	add_diagnostic_mappings(
 		mappings,
 		errors,

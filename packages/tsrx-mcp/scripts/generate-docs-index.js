@@ -177,7 +177,9 @@ component Page(header: renders Header, children: renders* Section) @{
 
 - \`renders Header\` is one element of \`Header\`, or of a component that declares it renders \`Header\`. \`renders? Header\` also allows nothing. \`renders* Header\` allows any number, or none.
 - It goes in two places: after a component's parameters, with no colon, and in a type, such as a parameter's type or a type alias.
-- It takes the name of a \`component\`, a type parameter, \`'svg'\`, or a union of these in parentheses: \`renders (Header | Banner)\`. Anything else is the \`TSRX4006\` error. A function component's name is a type error.
+- It takes the name of a \`component\`, \`'svg'\`, or a union of these in parentheses: \`renders (Header | Banner)\`. It also takes a type parameter. Anything else is the \`TSRX4006\` error. A function component's name is a type error.
+- A type parameter stands for the type of an element, not for a component. It needs a bound that the target can render, or it is a type error (\`TS2344\`): \`component Box<T extends ReactNode>(children: T) renders T\`. It can't follow \`renders*\`, and it can only be in a union with other type parameters (\`TSRX4006\`).
+- After a component's parameters, a type parameter has to be alone, and be the type of \`children\` (\`TSRX4006\`). The component then renders its children as they are.
 - A prop of type \`renders? Header\` or \`renders* Header\` can be empty, but the caller still has to pass it. Add a \`?\` to the prop to let a caller leave it out: \`children?: renders* Section\`.
 - Render types are only types. A build removes them, and the type checker checks them.
 

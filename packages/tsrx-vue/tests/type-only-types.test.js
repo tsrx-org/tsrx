@@ -224,6 +224,32 @@ describe('@tsrx/vue type-only output type-checks', () => {
 		expect(type_only_diagnostics(source)).toEqual([]);
 	});
 
+	// `VaporFor`'s own type gives these rows the array's members, or leaves them unresolved.
+	it.each([
+		['a type parameter', '<Item extends Row>', 'Item'],
+		['a `Record`', '', 'Record<string, string>'],
+		['a type with an index signature', '', 'Row & { [name: string]: string }'],
+	])('types the rows of an @for over a list of %s', (_name, type_parameters, item) => {
+		const app = (read) => `type Row = { id: string };
+		export function App${type_parameters}(props: { items: Array<${item}>; show: (item: ${item}) => string }) @{
+			<ul>
+				@for (const item of props.items) {
+					<li>{props.show(item)}{item.id.${read}}</li>
+				}
+				@for (const item of props.items; index i; key item.id.${read}) {
+					<li>{props.show(item)}{item.id.${read}}{i.toFixed()}</li>
+				}
+				@for (const item of props.items; key item) {
+					<li>{item.id.${read}}</li>
+				}
+			</ul>
+		}`;
+		expect(type_only_diagnostics(app('length'))).toEqual([]);
+		expect(type_only_diagnostics(app('nope'))).toEqual(
+			Array(4).fill("TS2339: Property 'nope' does not exist on type 'string'."),
+		);
+	});
+
 	it('checks a class in an element with scoped styles as in any other', () => {
 		const app = (style) => `function Part(props: { class: { red: boolean } }) @{
 			<p>{String(props.class.red)}</p>

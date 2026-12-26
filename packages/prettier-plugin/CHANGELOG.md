@@ -1,5 +1,21 @@
 # @tsrx/prettier-plugin
 
+## 0.7.30
+
+### Patch Changes
+
+- [#1650](https://github.com/tsrx-org/tsrx/pull/1650)
+  [`38f3130`](https://github.com/tsrx-org/tsrx/commit/38f31308dff3258c16d1ca333b43f22b88cac47b)
+  Thanks [@trueadm](https://github.com/trueadm)! - Parse and format `component`
+  declarations, and the render types `renders`, `renders?` and `renders*`, in
+  `.tsrx` files ([#1648](https://github.com/tsrx-org/tsrx/issues/1648)).
+- Updated dependencies
+  [[`5ac92e4`](https://github.com/tsrx-org/tsrx/commit/5ac92e4e85fb91fdc24263069e6fcc3fe10febb3),
+  [`38f3130`](https://github.com/tsrx-org/tsrx/commit/38f31308dff3258c16d1ca333b43f22b88cac47b),
+  [`2424ae6`](https://github.com/tsrx-org/tsrx/commit/2424ae69b22f827f57eb89c7b129a431ed702167),
+  [`7f35b46`](https://github.com/tsrx-org/tsrx/commit/7f35b46c347ed552b14c56691167b6b8ff094a06)]:
+  - @tsrx/core@0.13.5
+
 ## 0.7.29
 
 ### Patch Changes

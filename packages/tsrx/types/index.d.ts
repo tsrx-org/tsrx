@@ -204,12 +204,30 @@ export interface BaseNodeMetaData {
 	 * need: the name of the helper it's written with, or `''` for none.
 	 */
 	maps_ends?: string;
+	/**
+	 * On a type-only node the compiler puts around authored code, or on the callee
+	 * of such a call: the span of that code, where errors on the node land.
+	 */
+	covers?: { start: number; end: number };
 	/** On the container of a child that a type-only helper wraps. */
 	wraps_child?: boolean;
+	/** On the type that what a `renders T` component returns is checked against. */
+	returned?: boolean;
 	/** On what the compiler made of a template node, the node whose directive leads it. */
 	comments_from?: AST.Node;
 	/** On a program, the types its components use, printed after its last statement. */
 	declarations?: string;
+	/**
+	 * On a printed program, its TypeScript directives. The printer finds the place
+	 * of one by the line it covers, so no printed node needs to have it.
+	 */
+	directives?: AST.CommentWithLocation[];
+	/**
+	 * On the name of a component's parameter where it prints apart from its type:
+	 * a TypeScript directive over the parameter goes over the type, which has the
+	 * parameter's errors.
+	 */
+	directive_over_type?: true;
 	/**
 	 * On a declaration after modifiers that a collecting parse reads, for each
 	 * modifier the tree leaves out, the error TypeScript reports for it once the
