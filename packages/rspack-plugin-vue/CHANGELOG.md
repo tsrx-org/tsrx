@@ -1,5 +1,15 @@
 # @tsrx/rspack-plugin-vue
 
+## 0.1.31
+
+### Patch Changes
+
+- Updated dependencies
+  [[`3b0e6fe`](https://github.com/tsrx-org/tsrx/commit/3b0e6fe0a5d6924d454268e937766a6486c188e3),
+  [`f9540a7`](https://github.com/tsrx-org/tsrx/commit/f9540a7004dcbeb1982b79302344035d4bbd1291)]:
+  - @tsrx/core@0.13.6
+  - @tsrx/vue@0.7.7
+
 ## 0.1.30
 
 ### Patch Changes

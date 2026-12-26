@@ -36,7 +36,7 @@ export function BlogPage() @{
 					<h1>Blog</h1>
 					<section class="post-list" aria-label="Blog posts">
 						<article class="post-preview">
-							<p class="post-date">December 23, 2026</p>
+							<p class="post-date">December 26, 2026</p>
 							<h2>
 								<a href="/blog/bringing-back-component">Bringing back component</a>
 							</h2>

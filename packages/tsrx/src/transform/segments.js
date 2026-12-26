@@ -45,10 +45,20 @@ import {
 	format_comment,
 	get_line_comments_after,
 } from '../comment-utils.js';
-import { child_nodes, has_location, is_organized_import } from '../utils/ast.js';
+import {
+	child_nodes,
+	has_location,
+	is_layout_whitespace,
+	is_organized_import,
+} from '../utils/ast.js';
 import { regex_whitespace, regex_whitespaces_strict } from '../utils/patterns.js';
 import { get_source_tokens } from '../parse/source-tokens.js';
-import { member_modifiers, prints_both_names, regex_jsx_text_escaped } from './jsx/helpers.js';
+import {
+	escape_jsx_text,
+	member_modifiers,
+	prints_both_names,
+	regex_jsx_text_escaped,
+} from './jsx/helpers.js';
 import { DIAGNOSTIC_CODES } from '../diagnostics.js';
 
 const RETURN_KEYWORD = 'return';
@@ -1246,11 +1256,12 @@ export function convert_source_map_to_mappings(
 	 * @param {AST.SourceLocation | null | undefined} loc
 	 * @param {string} text
 	 * @param {Partial<CodeMapping['data']>} [data]
+	 * @param {string} [written] The token in the source, if `text` differs from it.
 	 * @returns {void}
 	 */
-	function push_printed_token(loc, text, data = mapping_data) {
+	function push_printed_token(loc, text, data = mapping_data, written = text) {
 		if (!loc || generated_offset_for_text(loc.start, text) === undefined) return;
-		tokens.push({ source: text, generated: text, loc, metadata: {}, mappingData: data });
+		tokens.push({ source: written, generated: text, loc, metadata: {}, mappingData: data });
 	}
 
 	/**
@@ -2400,7 +2411,7 @@ export function convert_source_map_to_mappings(
 				// matches the node's text as written, giving a well-formed same-length mapping. TSRX
 				// prints that text verbatim in to_ts, except for the characters JSX text can't hold,
 				// which it writes as character references (`escape_jsx_text`), so the token stops
-				// before the first of them. Other text stays unmapped.
+				// before the first of them.
 				const text = node.raw;
 				if (node.loc && typeof text === 'string' && text.trimStart().startsWith('@')) {
 					const escaped_at = text.search(regex_jsx_text_escaped);
@@ -2412,6 +2423,11 @@ export function convert_source_map_to_mappings(
 						metadata: {},
 						mappingData: mapping_data_completion_only,
 					});
+				}
+				// TypeScript reports text its element doesn't take on all of it (TS2747), so map
+				// the whole text for diagnostics. Whitespace that renders nothing has no errors.
+				if (typeof text === 'string' && !is_layout_whitespace(node)) {
+					push_printed_token(node.loc, escape_jsx_text(text), mapping_data_verify_only, text);
 				}
 				return;
 			} else if (node.type === 'JSXCodeBlock') {

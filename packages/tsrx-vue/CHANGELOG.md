@@ -1,5 +1,42 @@
 # @tsrx/vue
 
+## 0.7.7
+
+### Patch Changes
+
+- [#1663](https://github.com/tsrx-org/tsrx/pull/1663)
+  [`3b0e6fe`](https://github.com/tsrx-org/tsrx/commit/3b0e6fe0a5d6924d454268e937766a6486c188e3)
+  Thanks [@trueadm](https://github.com/trueadm)! - Fix `@ts-expect-error` and
+  `@ts-ignore` in the middle of a statement, in editors, `tsrx-tsc` and
+  TypeScript 7. They had no effect there, and now cover the next line as in a
+  `.tsx` file:
+
+  ```tsx
+  const size =
+    // @ts-expect-error
+    parse(input) satisfies Size;
+
+  <Item
+    // @ts-expect-error
+    label={1}
+    size={size}
+  />;
+  ```
+
+  A `@ts-expect-error` that had no effect before can now be reported as unused.
+
+- [#1664](https://github.com/tsrx-org/tsrx/pull/1664)
+  [`f9540a7`](https://github.com/tsrx-org/tsrx/commit/f9540a7004dcbeb1982b79302344035d4bbd1291)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - Type the rows of a Vue
+  `@for` over a list of dictionaries, such as `Record<string, string>[]`, or of a
+  type parameter, such as `T[]`. Reading a property of the row was reported as an
+  error.
+- Updated dependencies
+  [[`3b0e6fe`](https://github.com/tsrx-org/tsrx/commit/3b0e6fe0a5d6924d454268e937766a6486c188e3),
+  [`f9540a7`](https://github.com/tsrx-org/tsrx/commit/f9540a7004dcbeb1982b79302344035d4bbd1291)]:
+  - @tsrx/core@0.13.6
+  - @tsrx/vue-runtime@0.3.8
+
 ## 0.7.6
 
 ### Patch Changes
