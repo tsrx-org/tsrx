@@ -302,8 +302,8 @@ export function tsx_with_ts_locations(
 	}
 
 	/**
-	 * The nodes that a directive leads in the middle of the statement or member
-	 * that is being printed, which lays out their lines.
+	 * The nodes that a directive leads in the middle of the statement that is being
+	 * printed, which lays out their lines.
 	 * @type {AST.Node[]}
 	 */
 	let led_nodes = [];
@@ -342,8 +342,7 @@ export function tsx_with_ts_locations(
 	};
 
 	/**
-	 * Whether a directive can cover a line of a statement or a member after its
-	 * first.
+	 * Whether a directive can cover a line of a statement after its first.
 	 * @param {AST.Node} node
 	 */
 	const holds_directives = (node) => {
@@ -1136,11 +1135,11 @@ export function tsx_with_ts_locations(
 			const owner = has_directives ? get_directive_owner(node) : null;
 			const is_statement = !owner && preserve_owner_comments && is_comment_owner(node);
 			let covered = is_statement && write_leading_comments(node, context);
-			if (!owner && write_line_directives(node, context)) {
-				if (is_statement) covered = true;
-				else led_nodes.push(node);
+			if (!owner && write_line_directives(node, context)) covered = true;
+			if (covered && (!is_statement || shares_line(node))) {
+				led_nodes.push(node);
+				covered = false;
 			}
-			if (covered && shares_line(node)) led_nodes.push(node);
 			// esrap's `_` maps the start and end of every located node. A program's
 			// start would map the source's first character to an import a target
 			// adds before the first statement.

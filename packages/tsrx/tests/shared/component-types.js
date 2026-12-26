@@ -761,6 +761,20 @@ export const c7 = 1,
 	// @ts-expect-error
 	c8 = n.c1, c9 = n.c2,
 	c10 = n.c3; // ERROR TS2339 c3
+export const c11 = {
+	// @ts-expect-error
+	a: [n.c1,
+		// @ts-expect-error
+		n.c2], b: n.c3,
+	c: n.c4, // ERROR TS2339 c4
+};
+export class C12 {
+	// @ts-expect-error
+	a?: [Missing1,
+		// @ts-expect-error
+		Missing2]; b?: Missing3;
+	c?: Missing4; // ERROR TS2304 Missing4
+}
 
 // Types and parameters
 export type D1 =
