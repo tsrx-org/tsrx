@@ -1,5 +1,16 @@
 # @tsrx/vue-runtime
 
+## 0.3.8
+
+### Patch Changes
+
+- [#1664](https://github.com/tsrx-org/tsrx/pull/1664)
+  [`f9540a7`](https://github.com/tsrx-org/tsrx/commit/f9540a7004dcbeb1982b79302344035d4bbd1291)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - Type the rows of a Vue
+  `@for` over a list of dictionaries, such as `Record<string, string>[]`, or of a
+  type parameter, such as `T[]`. Reading a property of the row was reported as an
+  error.
+
 ## 0.3.7
 
 ### Patch Changes

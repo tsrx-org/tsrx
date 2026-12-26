@@ -1,5 +1,30 @@
 # @tsrx/content-mapper
 
+## 0.1.9
+
+### Patch Changes
+
+- [#1663](https://github.com/tsrx-org/tsrx/pull/1663)
+  [`3b0e6fe`](https://github.com/tsrx-org/tsrx/commit/3b0e6fe0a5d6924d454268e937766a6486c188e3)
+  Thanks [@trueadm](https://github.com/trueadm)! - Fix `@ts-expect-error` and
+  `@ts-ignore` in the middle of a statement, in editors, `tsrx-tsc` and
+  TypeScript 7. They had no effect there, and now cover the next line as in a
+  `.tsx` file:
+
+  ```tsx
+  const size =
+    // @ts-expect-error
+    parse(input) satisfies Size;
+
+  <Item
+    // @ts-expect-error
+    label={1}
+    size={size}
+  />;
+  ```
+
+  A `@ts-expect-error` that had no effect before can now be reported as unused.
+
 ## 0.1.8
 
 ### Patch Changes
