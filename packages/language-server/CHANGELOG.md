@@ -1,5 +1,14 @@
 # @tsrx/language-server
 
+## 0.7.31
+
+### Patch Changes
+
+- Updated dependencies
+  [[`3b0e6fe`](https://github.com/tsrx-org/tsrx/commit/3b0e6fe0a5d6924d454268e937766a6486c188e3)]:
+  - @tsrx/core@0.13.6
+  - @tsrx/typescript-plugin@0.7.31
+
 ## 0.7.30
 
 ### Patch Changes
