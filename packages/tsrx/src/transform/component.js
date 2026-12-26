@@ -8,11 +8,12 @@ import { parse_ordinary_module } from '../parse/parse-module.js';
 import * as b from '../utils/builders.js';
 import { check_prop_assignments, read_props_live, unique_names } from './component-props.js';
 import { clone_ast_node, clone_identifier } from './jsx/ast-builders.js';
-import { lower_render_type } from './component-types.js';
+import { lower_render_type, type_parameter_names } from './component-types.js';
 import {
 	check_children_clause,
 	check_component_place,
 	check_function_return,
+	check_type_parameter_operand,
 	is_component_this,
 } from '../analyze/component-rules.js';
 import { insert_after_directives } from './jsx/index.js';
@@ -138,7 +139,10 @@ export function lower_components(ast, filename = null, options = {}) {
 		walk(/** @type {AST.Node} */ (ast), null, {
 			ComponentDeclaration(node, { next, path }) {
 				report(check_component_place(node, path), node.id);
-				if (node.rendersType) report(check_children_clause(node), node.rendersType);
+				if (node.rendersType) {
+					const type_parameters = type_parameter_names([...path, node]);
+					report(check_children_clause(node, type_parameters), node.rendersType);
+				}
 				return to_function(/** @type {AST.ComponentDeclaration} */ (next() ?? node), node);
 			},
 			JSXIdentifier(node, { path }) {
@@ -163,9 +167,17 @@ export function lower_components(ast, filename = null, options = {}) {
 			TSDeclareFunction: visit_function,
 			TSTypeOperator(node, { next, path }) {
 				const type = /** @type {AST.TSTypeOperator} */ (next() ?? node);
-				return type.operator.startsWith('renders')
-					? lower_render_type(type, [...path, node], typeOnly)
-					: type;
+				if (!type.operator.startsWith('renders')) return type;
+				const type_parameters = type_parameter_names([...path, node]);
+				const is_clause = path[path.length - 1].type === 'ComponentDeclaration';
+				const rule = is_clause ? null : check_type_parameter_operand(node, type_parameters);
+				if (rule) {
+					report(rule, node);
+					return b.ts_keyword_type(typeOnly ? 'any' : 'unknown');
+				}
+				return typeOnly
+					? lower_render_type(type, type_parameters, is_clause)
+					: b.ts_keyword_type('unknown');
 			},
 		})
 	);

@@ -926,6 +926,34 @@ export function is_template_value_position(parent, child) {
 }
 
 /**
+ * A `<> … </>` is combined INTO a surrounding expression (an operator operand, a
+ * conditional branch, an array element, a template-literal hole) — as opposed to
+ * being the sole value of a render-output slot, where its single-child collapse
+ * is invisible because the value is only rendered. In a combined position the
+ * collapse is NOT invisible: a fragment is always a truthy element, but its
+ * collapsed content may be falsy, so `<>{0}</> || 'x'` (renders `0`) must not turn
+ * into `0 || 'x'` (renders `'x'`). Keep the fragment in these positions.
+ * @param {AST.Node | null | undefined} parent
+ * @param {AST.Node} child
+ * @returns {boolean}
+ */
+export function is_combined_expression_position(parent, child) {
+	if (!parent || !is_template_value_position(parent, child)) return false;
+	switch (parent.type) {
+		// Sole-value render-output slots: the collapse is invisible, keep it.
+		case 'VariableDeclarator':
+			return parent.init !== child;
+		case 'AssignmentExpression':
+			return parent.right !== child;
+		case 'CallExpression':
+		case 'NewExpression':
+			return !parent.arguments.some((argument) => argument === child);
+		default:
+			return true;
+	}
+}
+
+/**
  * @param {AST.TSRXElementNode} element
  * @param {AnalysisContext} context
  * @param {CompileError[]} [errors]

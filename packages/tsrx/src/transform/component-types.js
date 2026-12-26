@@ -4,6 +4,8 @@
 /** @import { ComponentTypesPlatform, ComponentWrapper } from '../../types/jsx-platform' */
 
 import { walk } from 'zimmerframe';
+import { operand_names } from '../analyze/component-rules.js';
+import { is_combined_expression_position } from '../analyze/validation.js';
 import { should_preserve_jsx_tooling_comment } from '../comment-utils.js';
 import { parse_ordinary_module } from '../parse/parse-module.js';
 import { create_scopes, ScopeRoot } from '../scope.js';
@@ -29,6 +31,12 @@ const RENDER_TYPES = /** @type {Record<string, string>} */ ({
 	'renders*': '__RendersMany',
 });
 
+/** The same for `renders T`, where `T` is a type parameter: an element's type. */
+const TYPE_PARAMETER_TYPES = /** @type {Record<string, string>} */ ({
+	renders: '__RendersType',
+	'renders?': '__RendersTypeMaybe',
+});
+
 /** How many elements a component renders, by the operator of its clause. */
 const RENDER_COUNTS = /** @type {Record<string, 'one' | 'maybe' | 'many'>} */ ({
 	renders: 'one',
@@ -43,6 +51,24 @@ const RENDER_COUNTS = /** @type {Record<string, 'one' | 'maybe' | 'many'>} */ ({
  * for: the component's own key, then the ones its clause promises, each with
  * how many of it there are. `renders Header` asks for `Header`'s key, so an
  * element of a component that `renders Header` has it too.
+ *
+ * What is no component's has a key for its kind: `string`, or `object` for a
+ * target's own element.
+ *
+ * A fragment or a block of such content keeps the target's type, since code can
+ * put another element in its place: `let x = <>a</>; x = <p />`. Only where a
+ * render type is expected (`R`), and takes both the content and an element that
+ * renders it, is it of that type instead (`__TsrxFits`). Content of type `any` fits
+ * each render type, and no other type.
+ *
+ * What is in a fragment or a block among a component's children is checked one
+ * by one. So where the children are an array, each can be an item of it
+ * (`__TsrxPiece`), and the whole is checked against the array after that.
+ *
+ * For one that doesn't fit, `__tsrx_piece` has the constraint of `V` as its type,
+ * since TypeScript falls back to that. It has `__TsrxWrong` in it, and what holds
+ * the piece then has the type its place asks for, so that it isn't reported as
+ * well. It is no `any`, which would hide an error in what is next to it.
  *
  * A key is a string, and no type here is an interface, so TypeScript can write
  * out the type of an element in the declaration file of another module, where
@@ -95,17 +121,27 @@ type __RendersMany<C extends __TsrxRenderable, U = undefined> = (__TsrxElement &
 type __TsrxOf<T, N, S = never> = T extends null | undefined | false | __RenderedNothing ? never
 	: T extends { readonly __tsrx_rendered: infer R } ? __TsrxCounted<R, N>
 	: T extends readonly (infer I)[] ? (<G>() => G extends T ? 1 : 2) extends S ? never : __TsrxOf<I, 'many', S | (<G>() => G extends T ? 1 : 2)>
-	: {};
+	: { readonly [K in __TsrxKind<T>]: N };
+type __TsrxKind<T> = T extends string ? 'string' : T extends number ? 'number' : T extends bigint ? 'bigint' : T extends boolean ? 'boolean' : 'object';
 type __TsrxLeast<T> = Extract<T, null | undefined | false> extends never ? 'one' : 'maybe';
 type __TsrxThrough<T> = [__TsrxOf<T, 'one'>] extends [never] ? __RenderedNothing : { readonly __tsrx_rendered: __TsrxOf<T, __TsrxLeast<T>> };
-type __TsrxHas<T, D extends 0[] = []> = T extends { readonly __tsrx_rendered: unknown } | __RenderedNothing ? true
-	: T extends readonly (infer I)[] ? D['length'] extends 3 ? false : __TsrxHas<I, [...D, 0]> : false;
-type __TsrxTyped<T> = __TsrxIsAny<T> extends true ? false : true extends __TsrxHas<T> ? true : false;
+type __TsrxNotComponent<N> = N extends unknown ? object extends N ? N & { readonly __tsrx?: never } : N : never;
+type __TsrxContent = __TsrxNotComponent<__TsrxNode> | void;
+type __TsrxEach<T> = T extends unknown ? __TsrxThrough<T> : never;
+type __RendersType<T extends __TsrxContent> = T | (__TsrxElement & (__TsrxThrough<T> | __TsrxEach<T>));
+type __RendersTypeMaybe<T extends __TsrxContent> = T | (__TsrxElement & (__TsrxThrough<T> | __TsrxEach<T> | __TsrxThrough<T | null> | __RenderedNothing)) | null | undefined | false;
+type __TsrxHas<T, W, D extends 0[] = []> = __TsrxIsAny<T> extends true ? false
+	: T extends W ? true
+	: T extends readonly (infer I)[] ? D['length'] extends 10 ? false : __TsrxHas<I, W, [...D, 0]> : false;
+type __TsrxTyped<T> = true extends __TsrxHas<T, { readonly __tsrx_rendered: unknown } | __RenderedNothing> ? true : false;
+type __TsrxWrong = { readonly __tsrx_wrong: true };
+type __TsrxUnlessWrong<K, R, T> = true extends __TsrxHas<K, __TsrxWrong> ? unknown extends R ? any : R : T;
+type __TsrxPiece<T> = __TsrxTyped<T> extends true ? T | (T extends readonly (infer I)[] ? I : never) : unknown;
 type __TsrxSlot<C> = __TsrxIsAny<C> extends true ? unknown
 	: C extends (props: infer P extends { readonly children?: unknown }, ...rest: never[]) => unknown
-		? __TsrxTyped<P['children']> extends true ? P['children'] : unknown
+		? __TsrxPiece<P['children']>
 	: C extends abstract new (...args: never) => { readonly $props: { readonly 'v-slots'?: infer P } }
-		? __TsrxTyped<P> extends true ? P : unknown
+		? __TsrxPiece<P>
 	: unknown;
 type __TsrxContext = ${context};
 ${ref ? `type __TsrxRefProp<T extends ${ref}> = T;` : ''}
@@ -118,9 +154,14 @@ declare function __tsrx_through<const C, E, const K>(component: C, element: E, c
 	: C extends { readonly __tsrx: { readonly through: infer T extends __TsrxCount } } ? __TsrxElement & __TsrxThrough<T extends 'one' ? K : K | null> & __Rendered<${binding ? '__TsrxInfoOf<C>' : 'C'}>
 	: C extends __TsrxContext ? __TsrxTyped<K> extends true ? __TsrxElement & __TsrxThrough<K> : E
 	: [__TsrxKeys<C, 'one'>] extends [never] ? E : __TsrxElement & __Rendered<${binding ? '__TsrxInfoOf<C>' : 'C'}>;
-declare function __tsrx_fragment<E, const K>(element: E, children: K): __TsrxTyped<K> extends true ? __TsrxElement & __TsrxThrough<K> : E;
+type __TsrxFits<E, K, R> = [E] extends [R] ? E
+	: __TsrxIsAny<K> extends true ? __TsrxTyped<R> extends true ? R : E
+	: [(K extends readonly (infer I)[] ? I[] : K) | (__TsrxElement & __TsrxThrough<K>)] extends [R] ? R : E;
+declare function __tsrx_fragment<E, const K, R>(element: E, children: K): __TsrxUnlessWrong<K, R, __TsrxTyped<K> extends true ? __TsrxElement & __TsrxThrough<K> : __TsrxFits<E, K, R>>;
+declare function __tsrx_content<const K>(children: K): __TsrxUnlessWrong<K, __TsrxWrong, __TsrxTyped<K> extends true ? __TsrxElement & __TsrxThrough<K> : K>;
 declare function __tsrx_result<const T>(value: T): T extends (...args: never) => infer R ? R : T;
 type __TsrxChildren<N> = __TsrxElement & { readonly __tsrx_rendered: { readonly children: N } };
+type __TsrxClause<T extends __TsrxContent> = T;
 type __TsrxPasses<T> = T | __TsrxChildren<'one'> | (__TsrxElement & __TsrxThrough<T>);
 type __TsrxPassesMaybe<T> = T | __TsrxChildren<'one' | 'maybe'> | (__TsrxElement & (__TsrxThrough<T> | __RenderedNothing)) | null | undefined | false;
 declare function __tsrx_provider<const C>(context: C): C extends __TsrxContext ? C : C extends { readonly Provider: infer P } ? P : unknown;
@@ -128,9 +169,11 @@ declare function __tsrx_wrapped<const C, E>(component: C, wrapped: E): C extends
 declare function __tsrx_children<R>(outline: (children: __TsrxChildren<'one'>) => R): R;
 declare function __tsrx_optional_children<R>(outline: (children: __TsrxChildren<'one'> | undefined) => R): R;
 declare function __tsrx_returned(element: unknown, rendered: unknown): any;
-declare function __tsrx_block<E, const K>(element: E, rendered: K): __TsrxTyped<K> extends true ? K : E;
+declare function __tsrx_block<E, const K, R>(element: E, rendered: K): __TsrxUnlessWrong<K, R, __TsrxTyped<K> extends true ? K : __TsrxFits<E, K, R>>;
 declare function __tsrx_slot<const C>(component: C): __TsrxSlot<C>;
 declare function __tsrx_leaf<S, const V extends S>(slot: S, value: { readonly [name: string]: V }): V;
+declare function __tsrx_piece<S, const V extends S | __TsrxWrong>(slot: S, value: { readonly [name: string]: [__TsrxWrong] extends [V] ? NoInfer<S> : V }): V;
+declare function __tsrx_fitting<S, const V extends S | __TsrxWrong>(slot: S, value: [__TsrxWrong] extends [V] ? unknown : V): V;
 declare function __tsrx_checked<E>(check: unknown, element: E): E;
 declare function __tsrx_each<T, R>(items: Iterable<T> | ArrayLike<T> | null | undefined | false, render: (item: T, index: number) => R): readonly R[];
 ${
@@ -158,7 +201,7 @@ const target_helpers = new Map();
  */
 function with_globals(source) {
 	return source.replace(
-		/(?<![\w.])(?:Array|ArrayLike|Exclude|Extract|InstanceType|Iterable|Omit|Pick|ReadonlyArray|Record)(?=<)/g,
+		/(?<![\w.])(?:Array|ArrayLike|Exclude|Extract|InstanceType|Iterable|NoInfer|Omit|Pick|ReadonlyArray|Record)(?=<)/g,
 		'globalThis.$&',
 	);
 }
@@ -190,27 +233,18 @@ function helper_declarations(platform, names) {
 }
 
 /**
- * What replaces a `renders` type. In a build it is `unknown`, and a clause has
- * none. In the type-only output it is one of the helper types, which names a
- * component's value (`typeof Header`).
+ * What replaces a `renders` type in the type-only output: one of the helper
+ * types, which names a component's value (`typeof Header`), or a type parameter.
  *
  * @param {AST.TSTypeOperator} type
- * @param {AST.Node[]} path with the authored type itself last
- * @param {boolean} type_only
+ * @param {Set<string>} type_parameters the names of those in scope
+ * @param {boolean} is_clause whether it is a component's clause, where a `T` has
+ * `declare` pass the children's type along
  * @returns {AST.TypeNode}
  */
-export function lower_render_type(type, path, type_only) {
-	return type_only
-		? render_type(/** @type {any} */ (type), type_parameter_names(path))
-		: b.ts_keyword_type('unknown');
-}
-
-/**
- * @param {AST.TSTypeOperator & { operator: string }} type
- * @param {Set<string>} type_parameters
- */
-function render_type(type, type_parameters) {
-	const name = b.id(RENDER_TYPES[type.operator]);
+export function lower_render_type(type, type_parameters, is_clause) {
+	const takes_type = !is_clause && operand_names(type).some((name) => type_parameters.has(name));
+	const name = b.id((takes_type ? TYPE_PARAMETER_TYPES : RENDER_TYPES)[type.operator]);
 	const operand = operand_type(/** @type {AST.TypeNode} */ (type.typeAnnotation), type_parameters);
 	const reference = b.ts_type_reference(name, b.ts_type_parameter_instantiation([operand]));
 	if (has_location(type)) b.set_location(reference, type);
@@ -275,7 +309,7 @@ function named_operand(operand) {
  *
  * @param {AST.Node[]} path
  */
-function type_parameter_names(path) {
+export function type_parameter_names(path) {
 	/** @type {Set<string>} */
 	const names = new Set();
 	/** @param {any} param */
@@ -321,8 +355,8 @@ function inferred_type_parameters(type) {
  * A directive block or a fragment gets a second argument, an outline of the
  * elements in it, since a target's own output can lose which ones they are
  * (`<Show>`, `<Suspense>`). The helper gives the type of the outline only when
- * a component in it takes part in render types, and the element's own type
- * otherwise, so other modules check as they did.
+ * a component in it takes part in render types, or where one is expected, and
+ * the element's own type otherwise, so other modules check as they did.
  *
  * The added code has no mappings, except for the names an error should land on.
  * An error in the outline is on another line than its element, where a
@@ -353,6 +387,21 @@ export function add_component_types(ast, platform, module_id, covered_lines = ne
 	// the imports in the helpers.
 	if (!result.body.some(({ type }) => /Import|Export/.test(type))) declarations += '\nexport {};';
 	return { ...result, metadata: { ...result.metadata, declarations } };
+}
+
+/**
+ * Whether a place in a module can ask for a render type: the module writes one,
+ * or it imports something, which can have one.
+ *
+ * @param {AST.Node} node
+ * @returns {boolean}
+ */
+function can_expect_render_type(node) {
+	return (
+		/^(?:TS)?Import/.test(node.type) ||
+		(node.type === 'Identifier' && node.name.startsWith('__Render')) ||
+		child_nodes(node).some(can_expect_render_type)
+	);
 }
 
 /**
@@ -465,6 +514,7 @@ class ComponentTypes {
 		 * @type {Map<number, AST.Expression>}
 		 */
 		this.checks = new Map();
+		this.expects_render_types = false;
 		this.scopes = scopes;
 		this.platform = platform;
 	}
@@ -473,6 +523,7 @@ class ComponentTypes {
 	add(ast) {
 		const names = new Map();
 		const self = this;
+		this.expects_render_types = can_expect_render_type(ast);
 
 		/**
 		 * @param {AST.Node} node
@@ -519,6 +570,7 @@ class ComponentTypes {
 						} else if (returns_checked(fn)) {
 							const slot = /** @type {AST.Expression} */ (clause_slot(fn));
 							render = leaf(
+								'__tsrx_leaf',
 								slot,
 								node.render,
 								self.wrap(node.render, render, context.state.scope, slot),
@@ -604,8 +656,11 @@ class ComponentTypes {
 		const [operator] = clause
 			? (Object.entries(RENDER_TYPES).find(([, type]) => type === clause.typeName.name) ?? [])
 			: [];
-		const operand = clause?.typeArguments.params[0];
-		const through = operand?.type === 'TSTypeReference' && operand.typeName.name !== '__TsrxInfoOf';
+		const authored_operand = clause?.typeArguments.params[0];
+		const through =
+			authored_operand?.type === 'TSTypeReference' &&
+			authored_operand.typeName.name !== '__TsrxInfoOf';
+		const operand = through ? content_operand(authored_operand) : authored_operand;
 		const args = through
 			? `'one', undefined, '${children_param(fn).optional || operator === 'renders?' ? 'maybe' : 'one'}'`
 			: operator
@@ -797,7 +852,7 @@ class ComponentTypes {
 		return keep_directives(
 			passes_children(fn)
 				? this.children_returned(node, visited, state.scope, fn)
-				: this.wrap(node, visited, state.scope, clause_slot(fn)),
+				: this.wrap(node, visited, state.scope, clause_slot(fn), path.at(-1)),
 			node,
 		);
 	}
@@ -812,7 +867,7 @@ class ComponentTypes {
 			// A function in this module can have a `renders` type in its props.
 			const root = jsx_tag_root(node.openingElement.name);
 			const known = root && scope.get(root.name);
-			if (!known || !node.children.some((/** @type {any} */ c) => this.has_component(c, scope)))
+			if (!known || !node.children.some((/** @type {any} */ c) => this.can_fit(c, scope)))
 				return visited;
 		}
 		const slot = b.call('__tsrx_slot', tag_expression(node.openingElement.name));
@@ -876,8 +931,9 @@ class ComponentTypes {
 	 * @param {any} visited the same node in the output
 	 * @param {ScopeInterface} scope
 	 * @param {AST.Expression | null} slot the type its elements have to fit
+	 * @param {AST.Node} [parent] what holds the value, if it is one
 	 */
-	wrap(node, visited, scope, slot) {
+	wrap(node, visited, scope, slot, parent) {
 		if (node.type === 'ParenthesizedExpression') return visited;
 		if (node.type === 'JSXElement') {
 			if (
@@ -899,7 +955,7 @@ class ComponentTypes {
 				: b.call(this.callee('__tsrx_element', node), tag, visited);
 		}
 		if (node.type === 'JSXCodeBlock') return visited;
-		if (!slot && !this.has_component(node, scope)) return visited;
+		if (!slot && !this.can_fit(node, scope)) return visited;
 		if (node.type === 'JSXFragment') {
 			const kids = this.kids(node, scope, slot);
 			return b.call(
@@ -909,9 +965,12 @@ class ComponentTypes {
 			);
 		}
 		const { expression } = this.outline(node, scope, slot);
+		const block = this.place_checks(visited);
+		// In an array or an object, the output puts a block in a fragment.
+		const in_fragment = is_combined_expression_position(parent, node);
 		return b.call(
-			this.callee('__tsrx_block', node),
-			this.place_checks(visited),
+			this.callee(in_fragment ? '__tsrx_fragment' : '__tsrx_block', node),
+			in_fragment ? kept_fragment(block) : block,
 			unchecked(expression),
 		);
 	}
@@ -958,6 +1017,7 @@ class ComponentTypes {
 		const clause = fn.returnType.typeAnnotation;
 		const maybe = clause.typeName.name === RENDER_TYPES['renders?'];
 		const slot = b.ts_as(b.id('__tsrx_value'), children_type(clause, maybe));
+		slot.metadata = { path: [], returned: true };
 		const { expression } = this.outline(node, scope, slot);
 		const outline = name
 			? b.call(
@@ -1051,6 +1111,18 @@ class ComponentTypes {
 	}
 
 	/**
+	 * Whether the place of a node can need to know what it renders: it has a
+	 * component in it, or is a fragment or a block, which can be a render type.
+	 *
+	 * @param {any} node
+	 * @param {ScopeInterface} scope
+	 */
+	can_fit(node, scope) {
+		const outlined = node.type === 'JSXFragment' || is_template_directive(node);
+		return (outlined && this.expects_render_types) || this.has_component(node, scope);
+	}
+
+	/**
 	 * The outline of an element's children, or `null` when it has none.
 	 *
 	 * @param {any} node
@@ -1089,12 +1161,18 @@ class ComponentTypes {
 		/** @param {Outline} outline @returns {Outline} */
 		const checked = (outline) => {
 			if (!slot) return outline;
-			const check = leaf(slot, node, outline.expression);
+			// Nothing uses the type of a check on what is returned. With a `T` in the slot,
+			// `__tsrx_piece` couldn't tell whether the value fits.
+			const { returned } = slot.metadata;
+			const check = leaf(returned ? '__tsrx_leaf' : '__tsrx_piece', slot, node, outline.expression);
 			if (node.type === 'JSXText' || !this.covered_lines.has(node.loc?.start.line)) {
 				return { ...outline, expression: check };
 			}
 			this.checks.set(node.start, check);
-			return { ...plain(), expression: clone_ast_node(slot, false) };
+			const asked = clone_ast_node(slot, false);
+			if (returned) return { ...plain(), expression: asked };
+			const value = clone_ast_node(outline.expression, false);
+			return { ...outline, expression: b.call('__tsrx_fitting', asked, value) };
 		};
 		switch (node.type) {
 			case 'JSXElement': {
@@ -1114,8 +1192,10 @@ class ComponentTypes {
 				const wrapper = this.wrapper(node, scope);
 				if (wrapper) {
 					const outline = this.wrapped(node, wrapper, scope);
-					const element = [b.id('__tsrx_value'), outline.expression];
-					return checked({ ...outline, expression: b.call('__tsrx_fragment', ...element) });
+					return checked({
+						...outline,
+						expression: b.call('__tsrx_content', outline.expression),
+					});
 				}
 				const tag = provider_tag(name);
 				const kids = this.kids(node, scope, null);
@@ -1135,11 +1215,7 @@ class ComponentTypes {
 					names: new Set(),
 					reads: false,
 					...kids,
-					expression: b.call(
-						'__tsrx_fragment',
-						b.id('__tsrx_value'),
-						kids?.expression ?? b.id('undefined'),
-					),
+					expression: b.call('__tsrx_content', kids?.expression ?? b.id('undefined')),
 				};
 			}
 			case 'JSXText':
@@ -1319,14 +1395,14 @@ class ComponentTypes {
 
 /**
  * Checks what one element renders against the type its place asks for. An error
- * lands on `node`, and the value then has the asked type, so that it isn't
- * reported again where the value is used.
+ * lands on `node`, and the value isn't reported again where it is used.
  *
+ * @param {'__tsrx_leaf' | '__tsrx_piece'} callee
  * @param {AST.Expression} slot
  * @param {any} node
  * @param {AST.Expression} value
  */
-function leaf(slot, node, value) {
+function leaf(callee, slot, node, value) {
 	const { openingElement } = node;
 	const name = openingElement?.name.type === 'JSXIdentifier' ? openingElement.name.name : 'value';
 	const key = /** @type {any} */ (
@@ -1334,7 +1410,18 @@ function leaf(slot, node, value) {
 	);
 	key.metadata.checked = true;
 	const check = b.object([b.prop('init', key, value)]);
-	return b.call('__tsrx_leaf', unchecked(clone_ast_node(slot, false)), check);
+	return b.call(callee, unchecked(clone_ast_node(slot, false)), check);
+}
+
+/**
+ * A fragment the output keeps, as it does an authored one.
+ *
+ * @param {any} child
+ */
+function kept_fragment(child) {
+	const fragment = b.jsx_fragment([child]);
+	fragment.metadata = { ...fragment.metadata, native_tsrx: true };
+	return fragment;
 }
 
 /**
@@ -1470,6 +1557,22 @@ function clause_operand(operand) {
 				/** @type {any} */ (has_location(node) ? anchor(node.name, node) : node),
 		})
 	);
+}
+
+/**
+ * The `T` that a component which `renders T` returns, with the bound that a
+ * `renders T` elsewhere has: `__TsrxClause<T> & T`, which is `T`. An error on the
+ * return type lands on the clause's `T`, since it starts and ends there.
+ *
+ * @param {any} operand
+ */
+function content_operand(operand) {
+	const bound = b.ts_type_reference(
+		/** @type {any} */ (anchor('__TsrxClause', operand)),
+		b.ts_type_parameter_instantiation([clause_operand(operand)]),
+	);
+	const { start, end } = operand;
+	return { ...b.ts_intersection_type([bound, operand]), start, end };
 }
 
 /**

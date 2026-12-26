@@ -966,7 +966,11 @@ export {};
 	},
 	{
 		error: TSRX_ERRORS.RENDERS_TYPE_PARAMETER,
-		source: `export component Box<T>(item: T) renders T { return item; }`,
+		source: `export component Box<T extends string>(item: T) renders T { return item; }`,
+	},
+	{
+		error: TSRX_ERRORS.RENDERS_TYPE_PARAMETER_OPERAND,
+		source: `export type List<T extends string> = renders* T;`,
 	},
 	{
 		error: TSRX_ERRORS.RENDERS_FUNCTION_RETURN,

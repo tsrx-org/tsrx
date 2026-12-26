@@ -526,7 +526,7 @@ export class TSRXVirtualCode {
 		if (!result.fatalError && result.text) {
 			// Successful compilation - update everything
 			this.generatedCode = hashbang_as_comment(result.text);
-			this.mappings = result.mappings;
+			this.mappings = without_unchecked_ranges(result.mappings, result.uncheckedRanges);
 			this.usageErrors = result.errors;
 			this.sourceAst = result.sourceAst;
 			this.scriptRegions = result.scriptRegions;
@@ -618,7 +618,7 @@ export class TSRXVirtualCode {
 		var mapping, genStart, genLength, genEnd, genKey;
 		var sourceStart, sourceLength, sourceEnd, sourceKey;
 		for (var i = 0; i < this.mappings.length; i++) {
-			mapping = this.mappings[i];
+			mapping = whole_mapping(this.mappings[i]);
 
 			genStart = mapping.generatedOffsets[0];
 			genLength = mapping.generatedLengths[0];
@@ -699,7 +699,7 @@ export class TSRXVirtualCode {
 		/** @type {CodeMapping | null} */
 		let last = null;
 		for (let i = 0; i < this.mappings.length; i++) {
-			const mapping = this.mappings[i];
+			const mapping = whole_mapping(this.mappings[i]);
 			if (reporting && !mapping.data?.verification) {
 				continue;
 			}
@@ -807,6 +807,84 @@ function create_embedded_code_from_region(region, languageId) {
 }
 
 /**
+ * The mapping each one that `without_unchecked_ranges` cuts was made from.
+ * @type {WeakMap<CodeMapping, CodeMapping>}
+ */
+const whole_mappings = new WeakMap();
+
+/** @param {CodeMapping} mapping */
+const whole_mapping = (mapping) => whole_mappings.get(mapping) ?? mapping;
+
+/**
+ * Cuts the unchecked ranges out of the mappings that report diagnostics.
+ *
+ * A mapping of a whole callback also covers the code the compiler adds inside
+ * it. Volar places an error there at the end of the callback, though it repeats
+ * one that is already shown on the code it was copied from. Each other offset
+ * keeps its place. The TypeScript 7 mapper hands TypeScript the same ranges
+ * (see `ignore_directives` in `@tsrx/content-mapper`).
+ * @param {CodeMapping[]} mappings
+ * @param {TsrxTransformResult['uncheckedRanges']} ranges in order, without overlaps
+ * @returns {CodeMapping[]}
+ */
+function without_unchecked_ranges(mappings, ranges) {
+	if (ranges.length === 0) return mappings;
+	return mappings.map((mapping) => {
+		if (!mapping.data.verification) return mapping;
+		/** @type {CodeMapping} */
+		const cut = {
+			sourceOffsets: [],
+			generatedOffsets: [],
+			lengths: [],
+			generatedLengths: [],
+			data: mapping.data,
+		};
+		mapping.generatedOffsets.forEach((start, i) => {
+			const source_start = mapping.sourceOffsets[i];
+			const length = mapping.lengths[i];
+			const end = start + mapping.generatedLengths[i];
+			let from = start;
+			/** @param {number} to @param {number} [source_to] */
+			const keep = (to, source_to = Math.min(to - start, length)) => {
+				const source_from = Math.min(from - start, length);
+				cut.sourceOffsets.push(source_start + source_from);
+				cut.generatedOffsets.push(from);
+				cut.lengths.push(source_to - source_from);
+				cut.generatedLengths.push(to - from);
+			};
+			for (let at = first_range_after(ranges, start); at < ranges.length; at++) {
+				const [range_start, range_end] = ranges[at];
+				if (range_end > end) break;
+				// Volar counts the offset at the end of a mapping as part of it.
+				if (range_start > from) keep(range_start - 1);
+				from = range_end;
+			}
+			keep(end, length);
+		});
+		if (cut.generatedOffsets.length === mapping.generatedOffsets.length) return mapping;
+		whole_mappings.set(cut, mapping);
+		return cut;
+	});
+}
+
+/**
+ * The index of the first range that starts after `offset`.
+ * @param {TsrxTransformResult['uncheckedRanges']} ranges
+ * @param {number} offset
+ * @returns {number}
+ */
+function first_range_after(ranges, offset) {
+	let low = 0;
+	let high = ranges.length;
+	while (low < high) {
+		const middle = (low + high) >> 1;
+		if (ranges[middle][0] > offset) high = middle;
+		else low = middle + 1;
+	}
+	return low;
+}
+
+/**
  * Insert a typed dot back into the transpiled code and update mappings so the
  * source and generated offsets stay aligned for completion requests.
  * @param {TsrxTransformResult} transpiled
@@ -871,6 +949,10 @@ function restore_typed_dot_in_transpiled_code(transpiled, dotPosition) {
 			mapping.sourceOffsets[0] += 1;
 		}
 	}
+	transpiled.uncheckedRanges = transpiled.uncheckedRanges.map(([start, end]) => [
+		start >= insertedDotPosition ? start + 1 : start,
+		end >= insertedDotPosition ? end + 1 : end,
+	]);
 
 	return insertedDotPosition;
 }

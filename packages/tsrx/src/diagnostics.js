@@ -847,6 +847,12 @@ export const TSRX_ERRORS = {
 		(name) =>
 			`'renders ${name}' says that the component renders its children, so '${name}' has to be alone, and the type of a 'children' parameter: component Box<${name} extends Node>(children: ${name}) renders ${name}.`,
 	),
+	/** `name` is the type parameter's. */
+	RENDERS_TYPE_PARAMETER_OPERAND: tsrx_with_values(
+		'RENDERS_TYPE',
+		(name) =>
+			`'${name}' is a type parameter, so it can only follow 'renders' or 'renders?', alone or with other type parameters. Its bound can say more: ${name} extends renders* Header.`,
+	),
 	RENDERS_FUNCTION_RETURN: tsrx(
 		'RENDERS_TYPE',
 		"Only a component can declare what it renders. Declare this function as one, 'component Header() renders Title', or leave out its return type.",
