@@ -1,6 +1,6 @@
 {
   "name": "@tsrx/sublime-text-plugin",
-  "version": "0.0.115",
+  "version": "0.0.116",
   "description": "Sublime Text support for TSRX",
   "private": true,
   "keywords": [

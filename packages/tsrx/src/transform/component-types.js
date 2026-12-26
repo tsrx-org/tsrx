@@ -303,6 +303,40 @@ function named_operand(operand) {
 }
 
 /**
+ * @param {any} param
+ * @returns {string}
+ */
+function type_parameter_name({ name }) {
+	return typeof name === 'string' ? name : name.name;
+}
+
+/**
+ * The type parameters of a declaration that `type` uses, itself or through the
+ * constraint or default of another.
+ *
+ * @param {AST.Node} type
+ * @param {any} declaration
+ * @returns {any[]}
+ */
+function used_type_parameters(type, declaration) {
+	const params = new Set(declaration?.params);
+	const used = new Set();
+	/** @param {any} node */
+	const visit = (node) => {
+		if (node.type === 'Identifier') {
+			for (const param of params) {
+				if (type_parameter_name(param) !== node.name || used.has(param)) continue;
+				used.add(param);
+				visit(param);
+			}
+		}
+		child_nodes(node).forEach(visit);
+	};
+	visit(type);
+	return [...params].filter((param) => used.has(param));
+}
+
+/**
  * The type parameters in scope at the end of `path`: a declaration's, the key of
  * a mapped type, and what `infer` declares, which only the condition's true
  * branch can use.
@@ -313,7 +347,7 @@ export function type_parameter_names(path) {
 	/** @type {Set<string>} */
 	const names = new Set();
 	/** @param {any} param */
-	const add = ({ name }) => names.add(typeof name === 'string' ? name : name.name);
+	const add = (param) => names.add(type_parameter_name(param));
 	path.forEach((/** @type {any} */ node, i) => {
 		node.typeParameters?.params.forEach(add);
 		if (node.type === 'TSMappedType') add(node.typeParameter);
@@ -724,11 +758,14 @@ class ComponentTypes {
 		};
 		if (platform.binding) {
 			const [props] = fn.params;
-			const type_names = fn.typeParameters?.params.map(
-				(/** @type {any} */ { name }) => name.name ?? name,
-			);
+			// The function passes these to the props' type, which uses them. One that
+			// nothing uses is left out, so that TypeScript reports it (TS6133).
+			const type_parameters = props
+				? used_type_parameters(props.typeAnnotation, fn.typeParameters)
+				: [];
+			const type_names = type_parameters.map(type_parameter_name);
 			const props_type = props
-				? `__${name}Props${type_names ? `<${type_names.join()}>` : ''}`
+				? `__${name}Props${type_names.length > 0 ? `<${type_names.join()}>` : ''}`
 				: '{}';
 			const { children, rest } = component_props(fn);
 			const { optional } = children_param(fn);
@@ -753,7 +790,7 @@ class ComponentTypes {
 			);
 			typed.metadata = {
 				...typed.metadata,
-				component_type: /** @type {any} */ (type).typeAnnotation,
+				component_type: unchecked(/** @type {any} */ (type).typeAnnotation),
 			};
 			const declaration = statement === fn ? typed : { ...statement, declaration: typed };
 			if (!props) return [declaration];
@@ -762,19 +799,29 @@ class ComponentTypes {
 			const reference = unchecked(
 				b.ts_type_reference(
 					b.id(`__${name}Props`),
-					type_names &&
-						b.ts_type_parameter_instantiation(
-							type_names.map((/** @type {string} */ type_name) =>
-								b.ts_type_reference(b.id(type_name)),
-							),
-						),
+					type_names.length > 0
+						? b.ts_type_parameter_instantiation(
+								type_names.map((type_name) => b.ts_type_reference(b.id(type_name))),
+							)
+						: undefined,
 				),
 			);
 			typed.params = [{ ...props, typeAnnotation: b.ts_type_annotation(reference) }];
 			return [
 				{
 					...alias,
-					typeParameters: fn.typeParameters && clone_ast_node(fn.typeParameters, false),
+					// The function reports the errors in the type parameters. A type
+					// alias can't have a `const` one (TS1277).
+					typeParameters:
+						type_parameters.length > 0
+							? unchecked({
+									...clone_ast_node(fn.typeParameters, false),
+									params: type_parameters.map((param) => ({
+										...clone_ast_node(param, false),
+										const: false,
+									})),
+								})
+							: undefined,
 					typeAnnotation: props.typeAnnotation.typeAnnotation,
 				},
 				declaration,
