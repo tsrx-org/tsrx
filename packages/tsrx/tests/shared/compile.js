@@ -1479,6 +1479,48 @@ export component C(
 			]);
 		});
 
+		it('covers the pattern and the type of a component parameter', () => {
+			const source = `export component A(
+	a: MissingA,
+	// @ts-expect-error
+	b as { x }: { y: string },
+	c: MissingC,
+) { return null; }
+export component B(
+	a: MissingA,
+	// @ts-expect-error
+	b as { x }: MissingB,
+) { return null; }
+export component C(
+	a: MissingA,
+	// @ts-expect-error
+	...{ x }: { y: string }
+) { return null; }
+export component D(
+	a: MissingA,
+	// @ts-expect-error
+	...{ x }: MissingD
+) { return null; }
+`;
+			const { code, errors } = compile_to_volar_mappings(source, 'App.tsrx');
+
+			expect(errors).toEqual([]);
+			expect(virtual_parse_diagnostics(code)).toEqual([]);
+			// In Vue, the comment is over the type, which prints apart from the pattern.
+			const unused = name === 'vue' ? [[2578, '// @ts-expect-error']] : [];
+			// The test's program has no `PropertyKey`, which the type of a rest prop uses.
+			const reported = suppression_diagnostics(code).filter(([, text]) => text !== 'PropertyKey');
+			expect(reported).toEqual([
+				...unused,
+				[2304, 'MissingA'],
+				[2304, 'MissingC'],
+				[2304, 'MissingA'],
+				...unused,
+				[2304, 'MissingA'],
+				[2304, 'MissingA'],
+			]);
+		});
+
 		it('maps an object literal getter or setter with type parameters', () => {
 			const source = 'export const o = { get g<T>() { return 1; }, set s<T>(v: T) {} };';
 			const result = compile_to_volar_mappings(source, 'App.tsrx');

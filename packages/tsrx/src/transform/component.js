@@ -198,6 +198,7 @@ export function lower_components(ast, filename = null, options = {}) {
  *   properties: Array<AST.AssignmentProperty | AST.RestElement>,
  *   members: AST.TSPropertySignature[],
  *   rest_type: AST.TypeNode | null,
+ *   rest_first?: boolean,
  * }} ComponentProps
  */
 
@@ -226,20 +227,24 @@ function add_prop({ name, local, shorthand, leadingComments }, { properties, mem
 		typeAnnotation ?? b.ts_type_annotation(b.ts_keyword_type('any')),
 	);
 	member.optional = !!optional || local !== binding;
-	members.push(member);
 
-	const comments = /** @type {AST.CommentWithLocation[]} */ (leadingComments ?? []);
-	const directives = comments.filter(is_ts_suppression_directive);
-	if (directives.length === 0) return;
 	if (local.type === 'Identifier') {
-		// The errors of a parameter that is only a name are in its type.
-		member.leadingComments = directives;
+		// Only the type of a name can have an error, so a directive goes over that.
 		for (const node of [property.key, untyped]) {
 			node.metadata = { ...node.metadata, directive_over_type: true };
 		}
-	} else {
-		property.leadingComments = directives;
+	} else if (has_directive(leadingComments)) {
+		// The error can be in the pattern or in the type. The directive covers both when
+		// the type comes right after the pattern.
+		members.unshift(member);
+		return;
 	}
+	members.push(member);
+}
+
+/** @param {AST.Comment[]} [comments] */
+function has_directive(comments = []) {
+	return /** @type {AST.CommentWithLocation[]} */ (comments).some(is_ts_suppression_directive);
 }
 
 /**
@@ -267,8 +272,17 @@ function add_rest(rest, props) {
 	const { typeAnnotation, argument, ...element } =
 		/** @type {AST.RestElement & { typeAnnotation?: AST.TSTypeAnnotation }} */ (rest);
 	props.rest_type = typeAnnotation?.typeAnnotation ?? b.ts_keyword_type('any');
-	if (argument.type === 'ObjectPattern') props.properties.push(...argument.properties);
-	else props.properties.push({ ...element, argument });
+	if (argument.type === 'ObjectPattern') {
+		props.properties.push(...argument.properties);
+		props.rest_first = has_directive(rest.leadingComments);
+		return;
+	}
+	// As for a name in `add_prop`, if the type is on the line that a directive covers.
+	const metadata =
+		props.rest_type.loc?.start.line === rest.loc?.start.line
+			? { ...argument.metadata, directive_over_type: /** @type {const} */ (true) }
+			: argument.metadata;
+	props.properties.push({ ...element, argument: { ...argument, metadata }, metadata });
 }
 
 /**
@@ -278,7 +292,7 @@ function add_rest(rest, props) {
  * @param {boolean} type_only
  * @returns {AST.Identifier | AST.ObjectPattern}
  */
-function create_props_param({ properties, members, rest_type }, type_only) {
+function create_props_param({ properties, members, rest_type, rest_first }, type_only) {
 	const [first] = properties;
 	if (members.length === 0 && first?.type === 'RestElement') {
 		// `...props: Props` alone is the props themselves.
@@ -295,6 +309,8 @@ function create_props_param({ properties, members, rest_type }, type_only) {
 		if (members.length === 0) types.push(rest_type);
 		else if (type_only) types.push(create_rest_props_type(rest_type, members));
 		else types.push(parenthesize_type(rest_type));
+		// Right after the pattern, where a directive over `...{ a, b }` covers it too.
+		if (rest_first) types.reverse();
 	}
 	const pattern = b.object_pattern(properties);
 	pattern.typeAnnotation = b.ts_type_annotation(

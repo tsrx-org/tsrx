@@ -38,6 +38,8 @@ const recordings = new WeakMap();
 const regex_line_break = /[\n\r\u2028\u2029]/;
 const regex_blank_or_comments = /^(?:\s|\/\/[^\n\r\u2028\u2029]*|\/\*[\s\S]*?\*\/)*$/;
 const regex_comment = /^\/[/*]/;
+/** Text that only ends other code, so no error is reported from it. */
+const regex_only_ends = /^[\s)\]},;]*$/;
 /**
  * Text after which the code must go on, so that a line break after it cannot
  * end the statement: an opening bracket, a separator, an operator, or a word
@@ -45,7 +47,7 @@ const regex_comment = /^\/[/*]/;
  * `/`, which ends a regex.
  */
 const regex_continues =
-	/(?:[([{,;:?=<.&|^~*%]|(?<![+-])[+-]|^(?:as|satisfies|extends|implements|in|instanceof|of))$/;
+	/(?:[([{,;:?=<.&|^~*%]|=>|(?<![+-])[+-]|^(?:as|satisfies|extends|implements|in|instanceof|of))$/;
 /**
  * A word after which TypeScript ends the code at a line break, as a `return`
  * or a modifier, or reads the code differently, as `asserts`. The TSRX parser
@@ -214,7 +216,7 @@ function flatten(recorded, commands = []) {
 /**
  * Lay out the commands of a node so that its code from the covered source lines
  * makes up one output line. The printer's line breaks in that code become
- * spaces where a space reads the same, and the code from later lines starts
+ * spaces where a space reads the same, and the code from other lines starts
  * on a new line: at the printer's own line break when one comes right before
  * it, or else at a new, indented one. A new break goes where the source
  * breaks the line between the same two tokens, or after text that the code
@@ -239,20 +241,29 @@ function lay_out_directive_line(commands, { start, end }, source) {
 	// parenthesis that the printer adds maps to the next `(` of the source,
 	// as in `1` followed by `(foo)()` on the next line, printed `(1)(foo)()`.
 	// Unchecked code can hold a copy of any code, and a brace that the compiler
-	// adds maps to one before the node, so neither counts.
+	// adds maps to one before the node, so neither counts. Nor does what else the
+	// compiler adds: the end of a call around a component, which maps to that of its
+	// parameters, or a `return`, which maps to the start of its `@case`.
 	let last_covered = -1;
 	let unchecked = 0;
-	commands.forEach((command, i) => {
-		if (typeof command !== 'object') return;
+	for (let i = 0; i < commands.length; i++) {
+		const command = commands[i];
+		// The line ends at a line break that stays, and at the comment of another.
+		if (command === NEWLINE && !can_join(text_before(commands, i), text_after(commands, i))) break;
+		if (typeof command !== 'object') continue;
+		if ((command.line < start || command.line > end) && is_comment_text(commands[i + 1])) break;
 		if (is_marker(command)) {
 			if (command.column === UNCHECKED_RANGE.start) unchecked++;
 			if (command.column === UNCHECKED_RANGE.end) unchecked--;
 		} else if (command.line >= start && command.line <= end && unchecked === 0) {
+			const text = commands[i + 1];
+			if (typeof text !== 'string' || regex_only_ends.test(text)) continue;
+			if (text === 'return' && !source.startsWith('return', offset_of(command))) continue;
 			last_covered = i;
 		}
-	});
+	}
 
-	// The first code from a later line, and where the new line goes.
+	// The first code after it from another line, and where the new line goes.
 	let later = commands.length;
 	let insert = -1;
 	// The last text, and the location after it: its end, when it maps to a token.
@@ -263,12 +274,13 @@ function lay_out_directive_line(commands, { start, end }, source) {
 		const command = commands[i];
 		if (typeof command === 'object') {
 			if (previous_end === null && previous_index !== -1) previous_end = command;
-			if (command.line <= end || is_marker(command) || i < last_covered) continue;
+			const is_covered = command.line >= start && command.line <= end;
+			if (is_covered || is_marker(command) || i < last_covered) continue;
 			later = Math.min(later, i);
 			const next = text_after(commands, i);
 			if (previous_index === -1 || next === null) break;
 			const previous = /** @type {string} */ (commands[previous_index]).trim();
-			const is_comment = regex_comment.test(previous);
+			const is_comment = is_comment_text(previous);
 			// The comment of a node in the later code has a line of its own.
 			if (is_comment && commands.slice(previous_index, i).includes(NEWLINE)) break;
 			if (
@@ -295,7 +307,7 @@ function lay_out_directive_line(commands, { start, end }, source) {
 		}
 	}
 
-	// The printer's own line break right before the code of the later lines,
+	// The printer's own line break right before the code of the other lines,
 	// with at most code the compiler added between them, such as the `return`
 	// of a template. Or else one right before the new line.
 	let kept = -1;
@@ -385,6 +397,11 @@ function text_after(commands, index) {
 		if (is_text(command)) return command.trim();
 	}
 	return null;
+}
+
+/** @param {Command | undefined} command */
+function is_comment_text(command) {
+	return typeof command === 'string' && regex_comment.test(command);
 }
 
 /**

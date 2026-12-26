@@ -343,16 +343,17 @@ export function tsx_with_ts_locations(
 
 	/**
 	 * Whether a directive can cover a line of a statement or a member after its
-	 * first. Other code can follow a property or type parameters on their last
-	 * line, so what is around them lays it out.
+	 * first.
 	 * @param {AST.Node} node
 	 */
-	const holds_directives = ({ type, loc }) =>
-		has_directives &&
-		type !== 'Property' &&
-		type !== 'TSTypeParameterDeclaration' &&
-		(!loc ||
-			[...line_directives.keys()].some((line) => line > loc.start.line && line <= loc.end.line));
+	const holds_directives = (node) => {
+		if (!has_directives || shares_line(node)) return false;
+		const { loc } = node;
+		return (
+			!loc ||
+			[...line_directives.keys()].some((line) => line > loc.start.line && line <= loc.end.line)
+		);
+	};
 
 	/**
 	 * The template node whose leading directive `node` prints: an element, a
@@ -1139,6 +1140,7 @@ export function tsx_with_ts_locations(
 				if (is_statement) covered = true;
 				else led_nodes.push(node);
 			}
+			if (covered && shares_line(node)) led_nodes.push(node);
 			// esrap's `_` maps the start and end of every located node. A program's
 			// start would map the source's first character to an import a target
 			// adds before the first statement.
@@ -1313,6 +1315,18 @@ const COMMENT_OWNER_NODE_TYPES = new Set([
 	'TSEnumMember',
 	'TSExportAssignment',
 ]);
+
+/**
+ * Whether other code can follow `node` on its last line, as another member can.
+ * What is around the node then lays out that line.
+ * @param {AST.Node} node
+ */
+function shares_line({ type }) {
+	return (
+		type === 'TSTypeParameterDeclaration' ||
+		(type !== 'TSExportAssignment' && COMMENT_OWNER_NODE_TYPES.has(type))
+	);
+}
 
 /** @type {WeakSet<AST.Node>} */
 const arrow_type_parameters = new WeakSet();

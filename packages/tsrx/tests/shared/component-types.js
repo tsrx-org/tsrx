@@ -748,6 +748,20 @@ export const c4 = async () =>
 	// @ts-expect-error
 	await n.c1;
 
+// Several members on the line
+export const c5 = {
+	// @ts-expect-error
+	a: n.c1, b: n.c2,
+	c: n.c3, // ERROR TS2339 c3
+};
+export type C6 = {
+	// @ts-expect-error
+	a: Missing1; b: Missing2 };
+export const c7 = 1,
+	// @ts-expect-error
+	c8 = n.c1, c9 = n.c2,
+	c10 = n.c3; // ERROR TS2339 c3
+
 // Types and parameters
 export type D1 =
 	// @ts-expect-error
@@ -773,6 +787,45 @@ export component D4(
 	d: Missing4, // ERROR TS2304 Missing4
 	// @ts-expect-error // ERROR TS2578
 	e: string,
+) @{
+	<p />
+}
+export component D5(
+	a: Missing1, // ERROR TS2304 Missing1
+	// @ts-expect-error
+	b as { x }: Missing2,
+	// @ts-expect-error
+	...rest: Missing3
+) @{
+	<p />
+}
+export component D6(
+	a: Missing1, // ERROR TS2304 Missing1
+	// @ts-expect-error
+	b: Missing2,
+	// @ts-expect-error
+	...{ x }: Missing3
+) @{
+	<p />
+}
+export component D7(
+	// @ts-expect-error
+	...{ x }: Missing1
+) @{
+	<p />
+}
+export component D8(
+	a: Missing1, // ERROR TS2304 Missing1
+	// @ts-expect-error
+	b: Missing2, ...rest: Missing3
+) @{
+	<p />
+}
+export component D9(
+	a: string,
+	// @ts-expect-error // ERROR TS2578
+	...rest:
+		Missing1 // ERROR TS2304 Missing1
 ) @{
 	<p />
 }
@@ -815,6 +868,42 @@ export function E3(props: { on: boolean; xs: string[] }) @{
 			@default: { <li title={n.e7} /> } // ERROR TS2339 e7
 		}
 	</ul>
+}
+export function E4(props: { on: string; xs: { id: string }[] }) @{
+	<ul>
+		@switch (props.on) {
+			// @ts-expect-error
+			@case n.e1: {
+				// @ts-expect-error
+				<li title={n.e2} />
+			}
+			// @ts-expect-error
+			@case n.e3: {
+				const title = n.e4; // ERROR TS2339 e4
+				// @ts-expect-error
+				<li title={n.e5} />
+			}
+		}
+		@for (const { nope } // ERROR TS2339 nope
+			// @ts-expect-error
+			of n.e6 as unknown as typeof props.xs) {
+			<li title={nope} />
+		}
+		@for (const x of props.xs;
+			// @ts-expect-error // ERROR TS2578
+			index i;
+			key n.e7) { // ERROR TS2339 e7
+			<li />
+		}
+	</ul>
+}
+
+export function E5() @{
+	// @ts-expect-error // ERROR TS2578
+	const Inner = (props: { a?: string }) => (
+		<li title={props.b} /> // ERROR TS2339 b
+	);
+	<Inner />
 }
 
 // Statements in the middle of others
