@@ -3626,13 +3626,10 @@ export function convert_source_map_to_mappings(
 				node.type === 'TSTypeParameterDeclaration'
 			) {
 				if (has_location(node)) {
-					const mapping = get_mapping_from_node(
-						node,
-						src_to_gen_map,
-						gen_line_offsets,
-						mapping_data_verify_only,
-					);
-					mappings.push(mapping);
+					// The name before the `<` ends where it starts, and can be printed
+					// apart from it: Vue's `const Box: … = …(function <T>(…) …)`.
+					const mapping = declaration_mapping(node, '<');
+					if (mapping) mappings.push(mapping);
 				}
 				// Generic type parameters - visit to collect type variable names
 				if (node.params) {
