@@ -931,6 +931,10 @@ export function createJsxTransform(platform) {
 
 		const { css, cssHash } = render_css_result(stylesheets);
 
+		if (transform_context.typeOnly) {
+			const directives = transform_context.comments?.filter(is_ts_suppression_directive);
+			printed_program.metadata = { ...printed_program.metadata, directives };
+		}
 		return { ast: printed_program, code: result.code, map: result.map, css, cssHash };
 	}
 

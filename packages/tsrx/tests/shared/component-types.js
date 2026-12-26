@@ -779,6 +779,275 @@ export function Returned(props: { on: boolean }) {
 }
 `;
 
+/**
+ * Comments in the middle of a statement. Each covers the line after it, and the
+ * lines around that one report their errors, as in `.tsx`.
+ */
+export const SUPPRESSED_LINE_CASES = `import { Bar, Foo } from 'library';
+
+declare const n: number;
+declare function join(...parts: string[]): { a(x: string): { b(x: string): string } };
+function Item(props: { label: string; title?: string; id?: string }) @{ <li>{props.label}</li> }
+
+// The value before a satisfies or an as
+export const a1 =
+	// @ts-expect-error
+	<Bar /> satisfies renders Foo;
+export const a2 = (
+	// @ts-expect-error
+	<Bar></Bar> satisfies renders Foo
+);
+export const a3 = [
+	// @ts-expect-error
+	<Bar /> satisfies renders Foo,
+	n satisfies string, // ERROR TS1360 satisfies
+];
+export const a4 =
+	// @ts-expect-error
+	n satisfies string;
+export const a5 =
+	// @ts-expect-error
+	n as string;
+export function a6() {
+	return (
+		/* @ts-expect-error */
+		n satisfies string
+	);
+}
+
+// Other operands, and the members after a line break
+export const b1 = n
+	// @ts-expect-error
+	+ n.b1
+	+ n.b2; // ERROR TS2339 b2
+export const b2 = n > 1
+	// @ts-expect-error
+	? n.b1
+	: n.b2; // ERROR TS2339 b2
+export const b3 = join()
+	.a('')
+	// @ts-expect-error
+	.b(1)
+	.b3; // ERROR TS2339 b3
+export const b4 = \`\${
+	// @ts-expect-error
+	n.b1
+} \${n.b2}\`; // ERROR TS2339 b2
+
+// Arguments, items and properties
+export const c1 = join(
+	n.c0, // ERROR TS2339 c0
+	// @ts-expect-error
+	1,
+	n.c1, // ERROR TS2339 c1
+);
+export const c2 = [
+	// @ts-expect-error
+	n.c1, n.c2,
+	n.c3, // ERROR TS2339 c3
+];
+export const c3 = {
+	a:
+		// @ts-expect-error
+		n.c1,
+	b: n.c2, // ERROR TS2339 c2
+	// @ts-expect-error
+	...n.c3,
+};
+export const c4 = async () =>
+	// @ts-expect-error
+	await n.c1;
+
+// Several members on the line
+export const c5 = {
+	// @ts-expect-error
+	a: n.c1, b: n.c2,
+	c: n.c3, // ERROR TS2339 c3
+};
+export type C6 = {
+	// @ts-expect-error
+	a: Missing1; b: Missing2 };
+export const c7 = 1,
+	// @ts-expect-error
+	c8 = n.c1, c9 = n.c2,
+	c10 = n.c3; // ERROR TS2339 c3
+export const c11 = {
+	// @ts-expect-error
+	a: [n.c1,
+		// @ts-expect-error
+		n.c2], b: n.c3,
+	c: n.c4, // ERROR TS2339 c4
+};
+export class C12 {
+	// @ts-expect-error
+	a?: [Missing1,
+		// @ts-expect-error
+		Missing2]; b?: Missing3;
+	c?: Missing4; // ERROR TS2304 Missing4
+}
+
+// Types and parameters
+export type D1 =
+	// @ts-expect-error
+	| Missing1
+	| Missing2; // ERROR TS2304 Missing2
+export function d2(
+	a: Missing1, // ERROR TS2304 Missing1
+	// @ts-expect-error
+	b: Missing2,
+	c: Missing3, // ERROR TS2304 Missing3
+) {}
+export interface D3
+	// @ts-expect-error
+	extends Missing1 {
+	a: Missing2; // ERROR TS2304 Missing2
+}
+export component D4(
+	a: Missing1, // ERROR TS2304 Missing1
+	// @ts-expect-error
+	b: Missing2,
+	// @ts-expect-error
+	c: Missing3,
+	d: Missing4, // ERROR TS2304 Missing4
+	// @ts-expect-error // ERROR TS2578
+	e: string,
+) @{
+	<p />
+}
+export component D5(
+	a: Missing1, // ERROR TS2304 Missing1
+	// @ts-expect-error
+	b as { x }: Missing2,
+	// @ts-expect-error
+	...rest: Missing3
+) @{
+	<p />
+}
+export component D6(
+	a: Missing1, // ERROR TS2304 Missing1
+	// @ts-expect-error
+	b: Missing2,
+	// @ts-expect-error
+	...{ x }: Missing3
+) @{
+	<p />
+}
+export component D7(
+	// @ts-expect-error
+	...{ x }: Missing1
+) @{
+	<p />
+}
+export component D8(
+	a: Missing1, // ERROR TS2304 Missing1
+	// @ts-expect-error
+	b: Missing2, ...rest: Missing3
+) @{
+	<p />
+}
+export component D9(
+	a: string,
+	// @ts-expect-error // ERROR TS2578
+	...rest:
+		Missing1 // ERROR TS2304 Missing1
+) @{
+	<p />
+}
+
+// Attributes, values and the heads of blocks
+export const e1 = <Item
+	label="a"
+	// @ts-expect-error
+	title={1}
+	id={2} // ERROR TS2322 id
+/>;
+export const e2 = <Item
+	label={
+		// @ts-expect-error
+		n.e1
+	}
+	id={n.e2} // ERROR TS2339 e2
+/>;
+export function E3(props: { on: boolean; xs: string[] }) @{
+	<ul>
+		{
+			// @ts-expect-error
+			n.e1
+		}
+		@if (
+			// @ts-expect-error
+			n.e2
+		) {
+			<li title={n.e3} /> // ERROR TS2339 e3
+		}
+		@for (const x of
+			// @ts-expect-error
+			n.e4 as unknown as string[]
+		) {
+			<li title={n.e5} /> // ERROR TS2339 e5
+		}
+		@switch (props.on) {
+			// @ts-expect-error
+			@case n.e6: { <li /> }
+			@default: { <li title={n.e7} /> } // ERROR TS2339 e7
+		}
+	</ul>
+}
+export function E4(props: { on: string; xs: { id: string }[] }) @{
+	<ul>
+		@switch (props.on) {
+			// @ts-expect-error
+			@case n.e1: {
+				// @ts-expect-error
+				<li title={n.e2} />
+			}
+			// @ts-expect-error
+			@case n.e3: {
+				const title = n.e4; // ERROR TS2339 e4
+				// @ts-expect-error
+				<li title={n.e5} />
+			}
+		}
+		@for (const { nope } // ERROR TS2339 nope
+			// @ts-expect-error
+			of n.e6 as unknown as typeof props.xs) {
+			<li title={nope} />
+		}
+		@for (const x of props.xs;
+			// @ts-expect-error // ERROR TS2578
+			index i;
+			key n.e7) { // ERROR TS2339 e7
+			<li />
+		}
+	</ul>
+}
+
+export function E5() @{
+	// @ts-expect-error // ERROR TS2578
+	const Inner = (props: { a?: string }) => (
+		<li title={props.b} /> // ERROR TS2339 b
+	);
+	<Inner />
+}
+
+// Statements in the middle of others
+export function f1(k: string) {
+	if (
+		// @ts-expect-error
+		n.f1 &&
+		n.f2 // ERROR TS2339 f2
+	) return 1;
+	for (const x of
+		// @ts-expect-error
+		n
+	) return x;
+	throw (
+		// @ts-expect-error
+		n.f3
+	);
+}
+`;
+
 /** Components declared in a function, which have no declaration of their own to merge with. */
 export const NESTED_CASES = `import { Bar, MenuItem } from 'library';
 

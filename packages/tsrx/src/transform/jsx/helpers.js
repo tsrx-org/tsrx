@@ -1,5 +1,6 @@
 /** @import * as AST from 'estree' */
 /** @import * as ESRap from 'esrap' */
+/** @import * as ESTreeJSX from 'estree-jsx' */
 
 import tsx from 'esrap/languages/tsx';
 import {
@@ -288,6 +289,72 @@ export function tsx_with_ts_locations(
 		/** @type {AST.CommentWithLocation[]} */ (comments).some(is_ts_suppression_directive);
 
 	/**
+	 * The directives over each source line.
+	 * @type {Map<number, AST.CommentWithLocation[]>}
+	 */
+	const line_directives = new Map();
+	if (has_directives) {
+		for (const comment of /** @type {AST.CommentWithLocation[]} */ (comments)) {
+			if (!is_ts_suppression_directive(comment)) continue;
+			const line = get_directive_line(comment, source);
+			line_directives.set(line, [...(line_directives.get(line) ?? []), comment]);
+		}
+	}
+
+	/**
+	 * The nodes that a directive leads in the middle of the statement that is being
+	 * printed, which lays out their lines.
+	 * @type {AST.Node[]}
+	 */
+	let led_nodes = [];
+
+	/** @type {WeakSet<AST.Node>} */
+	const jsx_children = new WeakSet();
+
+	/**
+	 * Write the directives over the line of `node` that are not in the output yet:
+	 * those in the middle of a statement, such as over an argument, an attribute or
+	 * a type. The first node of the line writes them. The source has a line break
+	 * there, so the output can too. They are found by line, since the parser can
+	 * attach one to the code before it, or to all of `a.b` when it is over `.b`.
+	 * @param {AST.Node} node
+	 * @param {ESRap.Context} context
+	 * @returns {boolean}
+	 */
+	const write_line_directives = (node, context) => {
+		const directives = (node.loc && line_directives.get(node.loc.start.line))?.filter(
+			(comment) => !emitted_comments?.has(comment_key(comment)),
+		);
+		if (
+			!directives?.length ||
+			// Between JSX children, a comment is in braces (see `write_inner_comments`).
+			jsx_children.has(node) ||
+			// The expression in it writes them.
+			node.type === 'JSXExpressionContainer' ||
+			node.metadata?.directive_over_type
+		) {
+			return false;
+		}
+		// A comment right after a `<` would make it `</` in TSX.
+		context.newline();
+		write_leading_comments({ ...node, leadingComments: directives }, context);
+		return true;
+	};
+
+	/**
+	 * Whether a directive can cover a line of a statement after its first.
+	 * @param {AST.Node} node
+	 */
+	const holds_directives = (node) => {
+		if (!has_directives || shares_line(node)) return false;
+		const { loc } = node;
+		return (
+			!loc ||
+			[...line_directives.keys()].some((line) => line > loc.start.line && line <= loc.end.line)
+		);
+	};
+
+	/**
 	 * The template node whose leading directive `node` prints: an element, a
 	 * fragment, what the compiler made of one or of a block
 	 * (`metadata.comments_from`), or a `return` the compiler added to one.
@@ -351,7 +418,7 @@ export function tsx_with_ts_locations(
 		if (!base_visitor || source === undefined) return;
 		printed_line = start;
 		const covered = { start, end: get_last_covered_line(owner, start) };
-		print_on_directive_line(node, context, covered, source, visitors, base_visitor);
+		print_on_directive_line(node, context, covered, [], source, visitors, base_visitor);
 	};
 
 	/**
@@ -369,15 +436,20 @@ export function tsx_with_ts_locations(
 		let line = 0;
 		const lines = new Map(attributes.map((item) => [item, (line = get_code_line(item) ?? line)]));
 		const fragment = b.jsx_fragment(children);
-		const first = get_code_line(fragment);
+		const [child] = children;
+		const expression =
+			children.length === 1 && child.type === 'JSXExpressionContainer' ? child.expression : null;
+		const is_value = expression !== null && expression.type !== 'JSXEmptyExpression';
+		// A loop's names come before what it loops over, which gives them their types
+		// when it also comes first in the output.
+		const first = get_code_line(
+			expression?.type === 'ArrowFunctionExpression' ? expression.body : fragment,
+		);
 		const is_moved = first !== undefined && Math.max(...lines.values()) > first;
 		if (is_moved) {
-			const [child] = children;
-			const is_value =
-				children.length === 1 &&
-				child.type === 'JSXExpressionContainer' &&
-				child.expression.type !== 'JSXEmptyExpression';
-			const value = is_value ? child : b.jsx_expression_container(fragment);
+			const value = is_value
+				? /** @type {ESTreeJSX.JSXExpressionContainer} */ (child)
+				: b.jsx_expression_container(fragment);
 			const attribute = b.jsx_attribute(b.jsx_id('children'), value);
 			lines.set(attribute, first);
 			attributes = [...attributes, attribute];
@@ -415,6 +487,7 @@ export function tsx_with_ts_locations(
 		let previous = opening;
 		for (const child of /** @type {AST.Node[]} */ (node.children)) {
 			if (is_layout_whitespace(child)) continue;
+			jsx_children.add(child);
 			const start = get_line(child, 'start');
 			if (start !== line) {
 				context.newline();
@@ -529,6 +602,11 @@ export function tsx_with_ts_locations(
 			return;
 		}
 		let offset = /** @type {number} */ (node.start);
+		for (const comment of comments ?? []) {
+			if (comment.start >= offset && comment.end <= /** @type {number} */ (node.end)) {
+				emitted_comments?.add(comment_key(comment));
+			}
+		}
 		for (const name of names) {
 			write_source_text(source.slice(offset, name.start), context);
 			context.visit(name);
@@ -1057,20 +1135,31 @@ export function tsx_with_ts_locations(
 				printed_line = node.loc.start.line;
 			}
 			const owner = has_directives ? get_directive_owner(node) : null;
-			const covered =
-				!owner &&
-				preserve_owner_comments &&
-				is_comment_owner(node) &&
-				write_leading_comments(node, context);
+			const is_statement = !owner && preserve_owner_comments && is_comment_owner(node);
+			let covered = is_statement && write_leading_comments(node, context);
+			if (!owner && write_line_directives(node, context)) covered = true;
+			if (covered && (!is_statement || shares_line(node))) {
+				led_nodes.push(node);
+				covered = false;
+			}
 			// esrap's `_` maps the start and end of every located node. A program's
 			// start would map the source's first character to an import a target
 			// adds before the first statement.
 			if (owner) {
 				print_after_directive(node, owner, context);
-			} else if (covered && base_visitor && source !== undefined && node.loc) {
-				const { line } = node.loc.start;
-				const lines = { start: line, end: line };
-				print_on_directive_line(node, context, lines, source, visitors, base_visitor);
+			} else if (
+				base_visitor &&
+				source !== undefined &&
+				(covered || (is_statement && holds_directives(node)))
+			) {
+				const line = covered && node.loc?.start.line;
+				const lines = line ? { start: line, end: line } : null;
+				const outer = led_nodes;
+				/** @type {AST.Node[]} */
+				const led = [];
+				led_nodes = led;
+				print_on_directive_line(node, context, lines, led, source, visitors, base_visitor);
+				led_nodes = outer;
 			} else if (base_visitor && node.type !== 'Program') {
 				base_visitor(node, context, visit);
 			} else {
@@ -1243,6 +1332,18 @@ const COMMENT_OWNER_NODE_TYPES = new Set([
 	'TSEnumMember',
 	'TSExportAssignment',
 ]);
+
+/**
+ * Whether other code can follow `node` on its last line, as another member can.
+ * What is around the node then lays out that line.
+ * @param {AST.Node} node
+ */
+function shares_line({ type }) {
+	return (
+		type === 'TSTypeParameterDeclaration' ||
+		(type !== 'TSExportAssignment' && COMMENT_OWNER_NODE_TYPES.has(type))
+	);
+}
 
 /** @type {WeakSet<AST.Node>} */
 const arrow_type_parameters = new WeakSet();
