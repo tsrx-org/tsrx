@@ -1,5 +1,14 @@
 # @tsrx/sublime-text-plugin
 
+## 0.0.115
+
+### Patch Changes
+
+- [#1665](https://github.com/tsrx-org/tsrx/pull/1665)
+  [`608ed4f`](https://github.com/tsrx-org/tsrx/commit/608ed4f0965997d4e153e7eb489f12eef7ee3073)
+  Thanks [@github-actions](https://github.com/apps/github-actions)! - Install
+  `@tsrx/language-server` 0.7.30 when a project has no server of its own.
+
 ## 0.0.114
 
 ### Patch Changes
