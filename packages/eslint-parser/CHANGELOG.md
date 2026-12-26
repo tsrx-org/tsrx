@@ -1,5 +1,16 @@
 # @tsrx/eslint-parser
 
+## 0.7.30
+
+### Patch Changes
+
+- Updated dependencies
+  [[`5ac92e4`](https://github.com/tsrx-org/tsrx/commit/5ac92e4e85fb91fdc24263069e6fcc3fe10febb3),
+  [`38f3130`](https://github.com/tsrx-org/tsrx/commit/38f31308dff3258c16d1ca333b43f22b88cac47b),
+  [`2424ae6`](https://github.com/tsrx-org/tsrx/commit/2424ae69b22f827f57eb89c7b129a431ed702167),
+  [`7f35b46`](https://github.com/tsrx-org/tsrx/commit/7f35b46c347ed552b14c56691167b6b8ff094a06)]:
+  - @tsrx/core@0.13.5
+
 ## 0.7.29
 
 ### Patch Changes
