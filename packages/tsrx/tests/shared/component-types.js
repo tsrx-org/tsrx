@@ -233,6 +233,16 @@ export const b5 = <Menu><Bar /></Menu>; // ERROR TS2322 <Bar
 export const b6 = <Menu><MenuItem /><Bar /></Menu>; // ERROR TS2322 <Bar
 export const b7 = <Menu><li /></Menu>; // ERROR TS2322 <li
 export const b8 = <Menu>text</Menu>; // ERROR TS2747 text
+// For text next to another child, TypeScript reports the tag with Hono's types, as
+// it does in TSX.
+export const b81 = <Menu><MenuItem />text</Menu>; // ERROR TS2747 text / TS2322 Menu
+export const b82 = <Menu>text<MenuItem /></Menu>; // ERROR TS2747 text / TS2322 Menu
+export const b83 = <Menu><MenuItem />)</Menu>; // ERROR TS2747 )< / TS2322 Menu
+export const b84 = <Menu><MenuItem />a &amp; b</Menu>; // ERROR TS2747 a &amp; b / TS2322 Menu
+export const b85 = <Menu><MenuItem />{/* a note */}text</Menu>; // ERROR TS2747 text / TS2322 Menu
+export const b86 = [1].map(() => <Menu>text</Menu>); // ERROR TS2747 text
+export const b87 = [1].map(() => <Menu><MenuItem />text</Menu>); // ERROR TS2747 text / TS2322 Menu
+export const b88 = [1].map(() => <Menu>@ text</Menu>); // ERROR TS2747 @ text
 export const b9 = <Menu>{[1, 2].map(() => <MenuItem />)}</Menu>;
 export const b10 = <Menu>{[1, 2].map(() => <Bar />)}</Menu>; // ERROR TS2322 {
 export const b11 = <Menu></Menu>;
@@ -248,6 +258,9 @@ export function Blocks({ on, xs, k }: { on: boolean; xs: string[]; k: number }) 
 		<Menu>@try { <MenuItem /> } @pending { <BlueMenuItem /> } @catch (error) { <MenuItem /> }</Menu>
 		<Menu>@try { <MenuItem /> } @pending { <Bar /> }</Menu> // ERROR TS2322 <Bar
 		<Menu>@try { <MenuItem /> } @catch (error) { <Bar /> }</Menu> // ERROR TS2322 <Bar
+		<Menu>@if (on) { <MenuItem /> }text</Menu>{/* ERROR TS2747 text / TS2322 Menu */}
+		<Menu>a > b</Menu>{/* ERROR TS2747 a > b */}
+		<Menu>@ a > b</Menu>{/* ERROR TS2747 @ a > b */}
 	</>
 }
 `;
