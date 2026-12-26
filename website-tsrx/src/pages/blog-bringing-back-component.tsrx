@@ -104,7 +104,7 @@ export function BlogBringingBackComponentPage() @{
 					</a>
 					<article>
 						<header class="article-header">
-							<p class="eyebrow">December 23, 2026</p>
+							<p class="eyebrow">December 26, 2026</p>
 							<h1>Bringing back component</h1>
 							<p class="lead">
 								Happy to announce that <code>component</code> is back in TSRX, and this time it
