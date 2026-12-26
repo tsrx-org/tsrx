@@ -19,6 +19,7 @@ import {
 } from '../utils/ast.js';
 import * as b from '../utils/builders.js';
 import { clone_ast_node, keep_directives } from './jsx/ast-builders.js';
+import { covered_span } from './jsx/helpers.js';
 import { is_intrinsic_tag, jsx_tag_root } from './jsx/index.js';
 
 /** The name `renders`, `renders?` and `renders*` have as a type, by operator. */
@@ -431,6 +432,18 @@ function anchor(name, source, length) {
 }
 
 /**
+ * Give a new node the span of the authored code that an error on it lands on (see
+ * `covered_span` in `helpers.js`).
+ *
+ * @param {any} node
+ * @param {any} source
+ */
+function covering(node, { start, end }) {
+	node.metadata = { path: [], ...node.metadata, covers: { start, end } };
+	return node;
+}
+
+/**
  * The outline of what a node renders: an expression with its type, the names
  * the expression reads, and whether it reads a value and not only components.
  *
@@ -569,11 +582,8 @@ class ComponentTypes {
 			case 'JSXTryExpression':
 				if (!this.platform.undefined_elements) return value;
 		}
-		return {
-			type: 'TSNonNullExpression',
-			expression: b.parenthesized(value),
-			metadata: { path: [] },
-		};
+		const asserted = { type: 'TSNonNullExpression', expression: b.parenthesized(value) };
+		return keep_directives(covering(asserted, covered_span(value) ?? value), value);
 	}
 
 	/**
@@ -635,20 +645,26 @@ class ComponentTypes {
 				through
 					? operator === 'renders'
 						? operand
-						: b.ts_union_type([
+						: covering(
+								b.ts_union_type([
+									operand,
+									b.ts_keyword_type('null'),
+									b.ts_literal_type(b.literal(false)),
+								]),
 								operand,
-								b.ts_keyword_type('null'),
-								b.ts_literal_type(b.literal(false)),
-							])
+							)
 					: !clause
 						? b.ts_type_reference(/** @type {any} */ (anchor('__TsrxNode', fn.id)))
-						: {
-								...clause,
-								typeName: anchor(clause.typeName.name, fn.id),
-								typeArguments: b.ts_type_parameter_instantiation(
-									operator === 'renders' ? [operand] : [operand, b.ts_keyword_type('never')],
-								),
-							},
+						: covering(
+								{
+									...clause,
+									typeName: anchor(clause.typeName.name, fn.id),
+									typeArguments: b.ts_type_parameter_instantiation(
+										operator === 'renders' ? [operand] : [operand, b.ts_keyword_type('never')],
+									),
+								},
+								fn.id,
+							),
 			),
 		};
 		if (platform.binding) {
@@ -992,11 +1008,14 @@ class ComponentTypes {
 	}
 
 	/**
+	 * The callee of a helper call around a node. An error on the call lands on the
+	 * node: it starts where the callee does, and ends where the call does.
+	 *
 	 * @param {string} name
 	 * @param {any} node
 	 */
 	callee(name, node) {
-		return anchor(name, node, anchor_length(node));
+		return covering(anchor(name, node, anchor_length(node)), node);
 	}
 
 	/**

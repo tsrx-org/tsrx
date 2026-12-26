@@ -178,6 +178,53 @@ export const g5 = <App />;
 export function Slot({ slot }: { slot?: renders Foo }) { return <p>{slot}</p>; }
 export const g6 = <Slot slot={<Foo />} />;
 export const g7 = <Slot slot={<Bar />} />; // ERROR TS2322 slot
+
+// An element, or code that ends with one, that TypeScript reports as a whole
+export const i1: renders* Foo = [<Bar />]; // ERROR TS2322 <Bar
+export const i2: renders* Foo = [<Foo />, <Bar></Bar>, <Foo />]; // ERROR TS2322 <Bar
+export const i3: renders* Foo = [[<Bar />]]; // ERROR TS2322 <Bar
+export const i4: (renders Foo)[] = [<Submenu><Submenu /></Submenu>]; // ERROR TS2322 <Submenu
+export const i5: [string, renders Foo] = ['', <svg />]; // ERROR TS2322 <svg
+export const i6: renders* Foo = [<><Bar /></>]; // ERROR TS2322 <>
+export const i7: renders* Foo = [@if (on) { <Bar /> }]; // ERROR TS2322 @if
+export const i8: renders* Foo = [on ? <Foo /> : <Bar />]; // ERROR TS2322 on
+export const i9: (renders Foo)[] = [on && <Bar />]; // ERROR TS2322 on
+export const i10: (() => renders Foo)[] = [() => <Bar />]; // ERROR TS2322 <Bar
+export const i11: { f: () => renders Foo } = { f: () => <Bar /> }; // ERROR TS2322 <Bar
+export const i12: { a: renders Foo }[] = [{ a: <Bar /> }]; // ERROR TS2322 a
+export const i13: renders* Foo = [
+	<Foo />,
+	// @ts-expect-error
+	<Bar />,
+	<Bar />, // ERROR TS2322 <Bar
+];
+export const i14: (renders Foo | false)[] = [
+	on && ( // ERROR TS2322 on
+		<Bar />
+	),
+	on ? ( // ERROR TS2322 on
+		<Foo />
+	) : (
+		<Bar />
+	),
+	on && (<Foo />),
+	on && (<Bar />), // ERROR TS2322 on
+	on ? <Foo /> : ((<Bar />)), // ERROR TS2322 on
+];
+export const i15: renders* Foo = [on && (<><Bar /></>)]; // ERROR TS2322 on
+export const i16: renders* Foo = [on && (@if (on) { <Bar /> })]; // ERROR TS2322 on
+export const i17: (() => renders Foo)[] = [() => (<Bar />)]; // ERROR TS2322 (
+export const i18: (renders Foo | null)[] = [(<Bar />) || null]; // ERROR TS2322 (
+export const i19: { a: renders Foo | false }[] = [{ a: on && (<Bar />) }]; // ERROR TS2322 a
+
+// A failed satisfies, which TypeScript reports on the keyword
+export const j1 = <Foo /> satisfies renders Foo;
+export const j2 = <Bar /> satisfies renders Foo; // ERROR TS1360 satisfies
+export const j3 = [<Bar></Bar> satisfies renders Foo]; // ERROR TS1360 satisfies
+export const j4 = <><Bar /></> satisfies renders Foo; // ERROR TS1360 satisfies
+export const j5 = @if (on) { <Bar /> } satisfies renders Foo; // ERROR TS1360 satisfies
+// @ts-expect-error
+export const j6 = <Bar /> satisfies renders Foo;
 `;
 
 /**
@@ -236,6 +283,11 @@ export const b8 = <Menu>text</Menu>; // ERROR TS2747 text
 export const b9 = <Menu>{[1, 2].map(() => <MenuItem />)}</Menu>;
 export const b10 = <Menu>{[1, 2].map(() => <Bar />)}</Menu>; // ERROR TS2322 {
 export const b11 = <Menu></Menu>;
+export const b12 = <Menu>{[<MenuItem />, [<Bar />]]}</Menu>; // ERROR TS2322 <Bar
+export const b13 = <Menu><MenuItem />{[<Bar />, <MenuItem />]}</Menu>; // ERROR TS2322 <Bar
+
+function List(props: { items: (renders MenuItem)[] }) { return <ul>{props.items}</ul>; }
+export const c1 = <List items={[<MenuItem />, <Bar />]} />; // ERROR TS2322 <Bar
 
 export function Blocks({ on, xs, k }: { on: boolean; xs: string[]; k: number }) @{
 	<>
@@ -746,6 +798,32 @@ export component Conditional(on: boolean) renders (Foo | Bar) {
 export component WrongArm(on: boolean) renders Foo {
 	return on ? <Foo /> : <Bar />; // ERROR TS2322 <Bar
 }
+// Where undefined isn't a value the clause takes, the type-only output asserts each arm.
+export component RightArms(on: boolean, foo: renders Foo) renders? Foo { return on ? <Foo /> : foo; }
+export component FirstArm(on: boolean) renders? Foo {
+	return on ? <Bar /> : null; // ERROR TS2322 <Bar
+}
+export component SecondArm(on: boolean) renders? Foo {
+	return on ? null : <Bar />; // ERROR TS2322 <Bar
+}
+export component ListArm(on: boolean) renders* Foo {
+	return on ? <Foo /> : [<Bar />]; // ERROR TS2322 [
+}
+export component ValueArm(on: boolean, bar: renders Bar) renders? Foo {
+	return on ? <Foo /> : bar; // ERROR TS2322 bar
+}
+export component NestedArm(on: boolean, bar: renders Bar) renders? Foo {
+	return on ? null : (on ? <Foo /> : bar); // ERROR TS2322 bar
+}
+export component AnyArm(on: boolean) {
+	return on ? null : Symbol(); // ERROR TS2322 Symbol
+}
+export component SuppressedArm(on: boolean) renders? Foo {
+	return on
+		? <Foo />
+		// @ts-expect-error
+		: <Bar />;
+}
 export component Passed(header: renders Foo) renders Foo { return header; }
 export component Local() renders Foo { const kept = <Baz />; return kept; }
 export component Wrapped() renders Foo @{ <><Baz /></> }
@@ -796,6 +874,25 @@ export component Tree(depth: number) @{ <ul><Tree depth={depth - 1} /></ul> }
 
 // component_syntax/exhaust.js
 export component NoReturn() { } // ERROR TS2355 NoReturn
+export component ClauseNoReturn() renders Foo { } // ERROR TS2355 ClauseNoReturn
+export component ClauseHalf(on: boolean) renders (Foo | Bar) { // ERROR TS2366 ClauseHalf
+	if (on) return <Foo />;
+}
+export component MaybeNoReturn() renders? 'svg' { } // ERROR TS2355 MaybeNoReturn
+export component MaybeHalf(on: boolean) renders? Foo { // ERROR TS2366 MaybeHalf
+	if (on) return null;
+}
+export component ListNoReturn() renders* Foo { } // ERROR TS2355 ListNoReturn
+export component ListHalf(on: boolean) renders* Foo { // ERROR TS2366 ListHalf
+	if (on) return [<Foo />];
+}
+export component PassNoReturn<T extends renders? Foo>(children: T) renders T { } // ERROR TS2355 T
+export component PassMaybe<T extends renders? Foo>(children: T) renders? T { } // ERROR TS2355 T
+export component PassHalf<T extends renders? Foo>(children: T, on: boolean) renders? T { // ERROR TS2366 T
+	if (on) return children;
+}
+// @ts-expect-error
+export component Unreturned() renders Foo { }
 export component Throws() { throw new Error(); }
 export component HalfThrows(on: boolean) { // ERROR TS2355 HalfThrows
 	if (on) {
