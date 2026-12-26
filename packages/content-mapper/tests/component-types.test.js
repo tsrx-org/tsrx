@@ -18,6 +18,7 @@ import {
 	SUPPRESSED_CASES,
 	SUPPRESSED_FUNCTION_CASES,
 	SUPPRESSED_LINE_CASES,
+	TYPE_PARAMETER_CASES,
 	WRAPPER_CASES,
 } from '../../tsrx/tests/shared/component-types.js';
 import {
@@ -183,6 +184,7 @@ describe.each(Object.keys(TARGETS))('component types on %s', (target) => {
 			'no-export': NO_EXPORT_CASES,
 			clauses: CLAUSE_CASES,
 			generics: GENERIC_CASES,
+			'type-parameters': TYPE_PARAMETER_CASES,
 			wrappers: /** @type {Record<string, string>} */ (WRAPPER_CASES)[target],
 			cycles: CYCLE_CASES,
 			'own-names': OWN_NAMES_CASES,
@@ -203,6 +205,27 @@ describe.each(Object.keys(TARGETS))('component types on %s', (target) => {
 		expect(wrong).toEqual([]);
 		expect(count).toBeGreaterThan(80);
 	});
+
+	// The other targets declare a namespace beside each component, and TypeScript
+	// 5.9 reports no unused type parameter of a function that has one.
+	it.each(/** @type {const} */ (['native', 'classic']))(
+		'report a type parameter that nothing uses, in %s',
+		(tsc) => {
+			const code = tsc === 'native' ? 'TS6196' : 'TS6133';
+			const error = (/** @type {string} */ at) =>
+				tsc === 'native' || target === 'vue' ? ` // ERROR ${code} ${at}` : '';
+			const files = {
+				'unused.tsrx': [
+					`export component Beside<T, U>(a: T) @{ <p title={String(a)} /> }${error('U>')}`,
+					'export component InBody<T, U>(a: T) @{ <p title={String(a as unknown as U)} /> }',
+					'export component InOther<T extends U, U>(a: T) @{ <p title={String(a)} /> }',
+					'export component InBodyOnly<T>() @{ <p title={String(null as T)} /> }',
+				].join('\n'),
+			};
+			const { output } = check(target, tsc, files, { noEmit: true, noUnusedParameters: true });
+			expect(compare(files, output).wrong).toEqual([]);
+		},
+	);
 
 	// React 18 and Preact 10 leave `ref` out of a component's props. React 19 and
 	// Preact 10 are installed here, so each result has a target.

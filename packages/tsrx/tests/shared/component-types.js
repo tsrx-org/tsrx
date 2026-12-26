@@ -780,6 +780,51 @@ export function Returned(props: { on: boolean }) {
 `;
 
 /**
+ * Errors in a component's type parameters. Vue's output prints them three times,
+ * and each error is reported once, where the author wrote it.
+ */
+export const TYPE_PARAMETER_CASES = `
+export component A1<
+	T extends Missing1, // ERROR TS2304 Missing1
+	U,
+>(
+	a: T,
+	b: U,
+) @{ <p /> }
+export component A2<T extends Missing1>(a: T) @{ <p /> } // ERROR TS2304 Missing1
+export component A3<T, U = Missing1>(a: T) @{ <p /> } // ERROR TS2304 Missing1
+export component A4<T extends Missing1>() @{ <p /> } // ERROR TS2304 Missing1
+export component A5<T extends Missing1>(children?: T) @{ <p /> } // ERROR TS2304 Missing1
+component A6<T extends Missing1>(a: T, ...rest: { b: T }) @{ <p /> } // ERROR TS2304 Missing1
+export function a7() {
+	component A7<T extends Missing1>(a: T) @{ <p /> } // ERROR TS2304 Missing1
+	return A7;
+}
+export default component A8<T extends Missing1>(a: T) @{ <p /> } // ERROR TS2304 Missing1
+
+// Errors on more than a name
+export component B1<T extends Map<string>>(a: T) @{ <p /> } // ERROR TS2314 Map<string>
+export component B2<T extends string, U extends T['x']>(a: T, b: U) @{ <p /> } // ERROR TS2536 T['x']
+
+// Errors in the declaration of the type parameter
+export component C1<T extends T>(a: T) @{ <p /> } // ERROR TS2313 T>
+export component C2<T, T>(a: T) @{ <p /> } // ERROR TS2300 T>
+export component C3<T = string, U>(a: T, b: U) @{ <p /> } // ERROR TS2706 U>
+
+// What only Vue's copies can't have
+export component D1<const T extends string>(a: T) @{ <p /> }
+export component D2<T>(...rest: T) @{ <p /> }
+
+// Type parameters the props use through another one, or not at all
+export component E1<T extends U[], U extends V, V>(a: T) @{ <p /> }
+export component E2<T, U>(a: T) @{ <p title={String(a as unknown as U)} /> }
+export const e1 = <E1<string[], string, string> a={['']} />;
+export const e2 = <E1<string[], string, string> a={[1]} />; // ERROR TS2322 1
+export const e3 = <E2<string, number> a="" />;
+export const e4 = <E2<string, number> a={1} />; // ERROR TS2322 a
+`;
+
+/**
  * Comments in the middle of a statement. Each covers the line after it, and the
  * lines around that one report their errors, as in `.tsx`.
  */
@@ -950,6 +995,20 @@ export component D9(
 	// @ts-expect-error // ERROR TS2578
 	...rest:
 		Missing1 // ERROR TS2304 Missing1
+) @{
+	<p />
+}
+export component D10<
+	// @ts-expect-error
+	T extends Missing1,
+	U extends Missing2, // ERROR TS2304 Missing2
+	// @ts-expect-error
+	V = Missing3,
+	// @ts-expect-error // ERROR TS2578
+	W = string,
+>(
+	a: T,
+	b: U,
 ) @{
 	<p />
 }
