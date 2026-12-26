@@ -1,5 +1,24 @@
 # @tsrx/mcp
 
+## 0.1.50
+
+### Patch Changes
+
+- [#1655](https://github.com/tsrx-org/tsrx/pull/1655)
+  [`6385b53`](https://github.com/tsrx-org/tsrx/commit/6385b531cb0402e5909acc566b25d0e3c096461e)
+  Thanks [@trueadm](https://github.com/trueadm)! - The documentation now teaches
+  `component` declarations and `renders` types: props as parameters, where a
+  component can be declared, and what `renders` accepts. It recommends `component`
+  for new code on React, Preact, Solid, Vue, and Hono, and functions on Ripple and
+  Octane, which don't compile it yet.
+- Updated dependencies
+  [[`5ac92e4`](https://github.com/tsrx-org/tsrx/commit/5ac92e4e85fb91fdc24263069e6fcc3fe10febb3),
+  [`38f3130`](https://github.com/tsrx-org/tsrx/commit/38f31308dff3258c16d1ca333b43f22b88cac47b),
+  [`2424ae6`](https://github.com/tsrx-org/tsrx/commit/2424ae69b22f827f57eb89c7b129a431ed702167),
+  [`7f35b46`](https://github.com/tsrx-org/tsrx/commit/7f35b46c347ed552b14c56691167b6b8ff094a06)]:
+  - @tsrx/core@0.13.5
+  - @tsrx/prettier-plugin@0.7.30
+
 ## 0.1.49
 
 ### Patch Changes

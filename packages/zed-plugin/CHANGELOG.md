@@ -1,5 +1,48 @@
 # @tsrx/zed-plugin
 
+## 0.1.35
+
+### Patch Changes
+
+- [#1650](https://github.com/tsrx-org/tsrx/pull/1650)
+  [`38f3130`](https://github.com/tsrx-org/tsrx/commit/38f31308dff3258c16d1ca333b43f22b88cac47b)
+  Thanks [@trueadm](https://github.com/trueadm)! - The tree-sitter grammar parses
+  `component` declarations and the render types `renders`, `renders?` and
+  `renders*` ([#1648](https://github.com/tsrx-org/tsrx/issues/1648)), and the
+  editor queries highlight them. `component` and `renders` stay names everywhere
+  else.
+
+  It also parses a union that starts with `|`, as Prettier prints long ones, and a
+  destructured rest parameter (`...[first, second]: Pair`).
+
+  After updating the Neovim plugin, rebuild the parser with `:TSInstall! tsrx`.
+
+- [#1652](https://github.com/tsrx-org/tsrx/pull/1652)
+  [`af34180`](https://github.com/tsrx-org/tsrx/commit/af341809ade1518b1e321e3bda6acc46e07e27c3)
+  Thanks [@trueadm](https://github.com/trueadm)! - The tree-sitter grammar parses
+  much more TypeScript, which used to leave error nodes that broke highlighting
+  and folding around it:
+
+  - optional calls (`f?.(x)`), sequences, `import.meta`, `f<T>` without a call,
+    and assignments to elements (`[a[0], a[1]] = pair`);
+  - conditional types with `infer`, mapped types, type predicates (`x is T`,
+    `asserts x`), call signatures, labeled, optional and rest tuple members,
+    `import('x')` types, and `const`, `in` and `out` type parameters;
+  - `namespace`, `enum`, everything after `declare`, functions and methods without
+    a body, `private` and other member modifiers, and `import x = require('x')`;
+  - element names with hyphens or type arguments, and attribute strings that span
+    lines.
+
+  A `component` declaration right after a function or a class now parses too.
+
+  Names of functions, classes, methods, calls and properties are highlighted as
+  such. Before, the pattern for variables came later and won.
+
+  After updating the Neovim plugin, rebuild the parser with `:TSInstall! tsrx`.
+
+- Updated dependencies []:
+  - @tsrx/language-server@0.7.30
+
 ## 0.1.34
 
 ### Patch Changes
