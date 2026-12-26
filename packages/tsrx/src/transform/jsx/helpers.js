@@ -1561,6 +1561,7 @@ const PRINTED_MODIFIER_ORDER = {
 		'accessor',
 	],
 	TSParameterProperty: ['accessibility', 'override', 'readonly'],
+	TSTypeParameter: ['const', 'in', 'out'],
 };
 
 /**
@@ -1571,9 +1572,9 @@ const regex_modifier =
 	/(?:\s|\/\/[^\n\r\u2028\u2029]*(?![^\n\r\u2028\u2029])|\/\*(?:[^*]|\*(?!\/))*\*\/)*([a-z]+)(?![\p{ID_Continue}$\u200c\u200d\\])/uy;
 
 /**
- * The modifiers of a class member or a parameter property, in the order the
- * source writes them, each with its source offset. esrap writes them in an
- * order of its own: `static override m()` as `override static m()` and
+ * The modifiers of a class member, a parameter property or a type parameter, in
+ * the order the source writes them, each with its source offset. esrap writes
+ * them in an order of its own: `static override m()` as `override static m()` and
  * `public abstract m()` as `abstract public m()`, which TypeScript reports
  * (TS1029) and Babel rejects, and `abstract private m()` for `private
  * abstract m()`, which TypeScript reports at another modifier. The printer
@@ -1608,8 +1609,8 @@ export function member_modifiers(node, source) {
 }
 
 /**
- * The modifiers of a class member or a parameter property, in the order esrap
- * writes them.
+ * The modifiers of a class member, a parameter property or a type parameter, in
+ * the order esrap writes them.
  * @param {AST.Node} node
  * @param {string[]} order
  * @returns {string[]}
