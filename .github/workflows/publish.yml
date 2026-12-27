@@ -207,7 +207,7 @@ jobs:
           git tag "$ZED_TAG" "$GITHUB_SHA"
           git push origin "refs/tags/$ZED_TAG"
 
-      - name: Submit Zed extension update
+      - name: Push Zed extension update
         # This action updates the registry version and submodule commit, but not
         # the submodule URL. The one-time source migration in
         # zed-industries/extensions#7328 must merge before the next Zed version
@@ -217,10 +217,23 @@ jobs:
           extension-name: tsrx
           push-to: leonidaz/extensions
           tag: ${{ needs.publish.outputs.zed-tag }}
+          # The next step submits the branch this pushes to the fork.
+          create-pullrequest: false
         env:
           GITHUB_TOKEN: ${{ github.token }}
           # Classic PAT owned by leonidaz with repo and workflow scopes.
           COMMITTER_TOKEN: ${{ secrets.ZED_EXTENSION_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24.x
+
+      - name: Update or open the Zed registry pull request
+        env:
+          GH_TOKEN: ${{ secrets.ZED_EXTENSION_TOKEN }}
+          ZED_TAG: ${{ needs.publish.outputs.zed-tag }}
+        run: node scripts/submit-zed-update.js "$ZED_TAG"
 
   publish-intellij-plugin:
     name: Publish IntelliJ plugin
