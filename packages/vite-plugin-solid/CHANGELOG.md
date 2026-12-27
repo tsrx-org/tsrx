@@ -1,5 +1,15 @@
 # @tsrx/vite-plugin-solid
 
+## 0.0.144
+
+### Patch Changes
+
+- Updated dependencies
+  [[`cbdc1df`](https://github.com/tsrx-org/tsrx/commit/cbdc1dfa1479b804fa59990aa510be5464dd33fb),
+  [`870a4ec`](https://github.com/tsrx-org/tsrx/commit/870a4ecbb34b24ed41a0e159108d20787a443082)]:
+  - @tsrx/core@0.14.0
+  - @tsrx/solid@0.5.0
+
 ## 0.0.143
 
 ### Patch Changes

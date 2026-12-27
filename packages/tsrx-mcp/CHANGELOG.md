@@ -1,5 +1,22 @@
 # @tsrx/mcp
 
+## 0.1.53
+
+### Patch Changes
+
+- [#1682](https://github.com/tsrx-org/tsrx/pull/1682)
+  [`ca4d288`](https://github.com/tsrx-org/tsrx/commit/ca4d288ebab0fe4e007a2e06ff552993876b63ee)
+  Thanks [@trueadm](https://github.com/trueadm)! - Add a `compilers` option to
+  `createTSRXMcpServer` and `handleTSRXMcpNodeRequest`, so a hosted server can
+  bundle its compilers. On mcp.tsrx.dev, `compile-tsrx` and `analyze-tsrx` failed
+  for every target with `Cannot find module '@tsrx/react'`, because a serverless
+  bundler couldn't see which compilers the server would load.
+- Updated dependencies
+  [[`cbdc1df`](https://github.com/tsrx-org/tsrx/commit/cbdc1dfa1479b804fa59990aa510be5464dd33fb),
+  [`870a4ec`](https://github.com/tsrx-org/tsrx/commit/870a4ecbb34b24ed41a0e159108d20787a443082)]:
+  - @tsrx/core@0.14.0
+  - @tsrx/prettier-plugin@0.7.33
+
 ## 0.1.52
 
 ### Patch Changes

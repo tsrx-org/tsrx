@@ -1,5 +1,38 @@
 # @tsrx/solid
 
+## 0.5.0
+
+### Minor Changes
+
+- [#1681](https://github.com/tsrx-org/tsrx/pull/1681)
+  [`870a4ec`](https://github.com/tsrx-org/tsrx/commit/870a4ecbb34b24ed41a0e159108d20787a443082)
+  Thanks [@trueadm](https://github.com/trueadm)! - Compile the parameters of a
+  `component` on Solid to plain destructured props. The compiler no longer
+  rewrites reads of `title` to `props.title`, or adds memos and `omit` for
+  defaults, patterns and `...rest`:
+
+  ```tsx
+  component Card(title: string) @{ <h2>{title}</h2> }
+  // function Card({ title }: { title: string }) { return <h2>{title}</h2>; }
+  ```
+
+  As in a function, a destructured prop keeps the value it had at setup. For props
+  that change, take the props object and read its members:
+
+  ```tsx
+  component Card(...props: { title: string }) @{ <h2>{props.title}</h2> }
+  ```
+
+  `@tsrx/core`'s `LivePropsPlatform` no longer has `omit` or `dynamic`, and
+  `pattern` is required.
+
+### Patch Changes
+
+- Updated dependencies
+  [[`cbdc1df`](https://github.com/tsrx-org/tsrx/commit/cbdc1dfa1479b804fa59990aa510be5464dd33fb),
+  [`870a4ec`](https://github.com/tsrx-org/tsrx/commit/870a4ecbb34b24ed41a0e159108d20787a443082)]:
+  - @tsrx/core@0.14.0
+
 ## 0.4.25
 
 ### Patch Changes
