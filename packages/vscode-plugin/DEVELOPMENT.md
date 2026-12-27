@@ -69,8 +69,9 @@ The workspace's `@vscode/vsce` version must remain at least `2.26.1` for
 ## One-time Visual Studio Marketplace setup
 
 1. Create a user-assigned managed identity in the Azure subscription used for
-   release automation. Assign the minimum Azure role needed to log in; Microsoft
-   currently documents the Reader role for this publishing flow.
+   release automation. Microsoft's guide gives it the Reader role, but it needs no
+   Azure role here: the Marketplace only needs a token from the tenant, so the
+   workflows log in without a subscription (`allow-no-subscriptions`).
 2. Add a federated credential to that identity for GitHub Actions:
 
    - Organization: `tsrx-org`
@@ -87,11 +88,10 @@ The workspace's `@vscode/vsce` version must remain at least `2.26.1` for
    replacing the federated credential if GitHub's OIDC configuration changes.
 
 3. In the repository's `vscode-marketplace` environment, add these non-secret
-   variables from the managed identity and Azure subscription:
+   variables from the managed identity:
 
    - `AZURE_CLIENT_ID`
    - `AZURE_TENANT_ID`
-   - `AZURE_SUBSCRIPTION_ID`
 
    Restrict the environment's deployment branches to `main`.
 
