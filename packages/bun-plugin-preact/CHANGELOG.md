@@ -1,5 +1,15 @@
 # @tsrx/bun-plugin-preact
 
+## 0.0.137
+
+### Patch Changes
+
+- Updated dependencies
+  [[`cbdc1df`](https://github.com/tsrx-org/tsrx/commit/cbdc1dfa1479b804fa59990aa510be5464dd33fb),
+  [`870a4ec`](https://github.com/tsrx-org/tsrx/commit/870a4ecbb34b24ed41a0e159108d20787a443082)]:
+  - @tsrx/core@0.14.0
+  - @tsrx/preact@0.4.26
+
 ## 0.0.136
 
 ### Patch Changes

@@ -1,5 +1,62 @@
 # @tsrx/core
 
+## 0.14.0
+
+### Minor Changes
+
+- [#1681](https://github.com/tsrx-org/tsrx/pull/1681)
+  [`870a4ec`](https://github.com/tsrx-org/tsrx/commit/870a4ecbb34b24ed41a0e159108d20787a443082)
+  Thanks [@trueadm](https://github.com/trueadm)! - Compile the parameters of a
+  `component` on Solid to plain destructured props. The compiler no longer
+  rewrites reads of `title` to `props.title`, or adds memos and `omit` for
+  defaults, patterns and `...rest`:
+
+  ```tsx
+  component Card(title: string) @{ <h2>{title}</h2> }
+  // function Card({ title }: { title: string }) { return <h2>{title}</h2>; }
+  ```
+
+  As in a function, a destructured prop keeps the value it had at setup. For props
+  that change, take the props object and read its members:
+
+  ```tsx
+  component Card(...props: { title: string }) @{ <h2>{props.title}</h2> }
+  ```
+
+  `@tsrx/core`'s `LivePropsPlatform` no longer has `omit` or `dynamic`, and
+  `pattern` is required.
+
+### Patch Changes
+
+- [#1677](https://github.com/tsrx-org/tsrx/pull/1677)
+  [`cbdc1df`](https://github.com/tsrx-org/tsrx/commit/cbdc1dfa1479b804fa59990aa510be5464dd33fb)
+  Thanks [@trueadm](https://github.com/trueadm)! - Apply a `// @ts-expect-error`
+  above a Vue component to the whole line, as on the other targets. In a component
+  with props, it only covered the props' types. An error in a type parameter, a
+  default value or the body was still reported, and the comment was reported as
+  unused:
+
+  ```tsx
+  // @ts-expect-error
+  export component List<T extends Missing>(items: T[]) @{ <ul /> }
+  ```
+
+  One above a prop now also covers the prop's default value and its pattern on
+  Vue, not only its type.
+
+  On the other targets, a comment above a component no longer hides errors in
+  props that are on later lines:
+
+  ```tsx
+  // @ts-expect-error
+  export component List<T extends Missing>(
+  	items: T[],
+  	label: Mising, // now reported
+  ) @{ <ul /> }
+  ```
+
+  Renaming a type parameter from a prop's type now renames all of its uses on Vue.
+
 ## 0.13.7
 
 ### Patch Changes
