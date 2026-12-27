@@ -232,11 +232,19 @@ export function runSharedComponentDeclarationTests({
 			)
 				.replace("label: string = ''", 'label: string = 1')
 				.replace('range as', 'missing: Missing,\n\trange as');
-			const { code, mappings, errors } = compile_to_volar_mappings(source, 'App.tsrx');
+			const {
+				code,
+				mappings,
+				errors,
+				uncheckedRanges = [],
+			} = compile_to_volar_mappings(source, 'App.tsrx');
 			expect(errors).toEqual([]);
 			const map = new SourceMap(mappings);
 			const reported = type_diagnostics(code, '/output.tsx', { strict: true })
 				.filter(({ code }) => ![2875, 7016, 7026].includes(code))
+				.filter(
+					({ start = 0 }) => !uncheckedRanges.some(([from, to]) => from <= start && start < to),
+				)
 				.map(({ code, start = 0, length = 0 }) => {
 					const [range] = [...map.toSourceRange(start, start + length, true)];
 					return `TS${code} ${range && source.slice(range[0], range[1])}`;
@@ -265,6 +273,20 @@ export function runSharedComponentDeclarationTests({
 			expect(result).toContain(declaration);
 			// Only the prop's own name still says `label`.
 			expect(result.replace("'aria-label'", '')).not.toMatch(new RegExp(`\\b${text}\\b`));
+		});
+
+		it.each([
+			['T', 'T,'],
+			['Size', 'Size)'],
+		])('renames `%s` from the type of a prop', (text, at) => {
+			const source = `interface Size { px: number }
+component Box<T extends string>(label: T, size: Size) @{ <b title={label}>{size.px}</b> }
+component App() @{ <Box label="a" size={{ px: 1 }} /> }
+`;
+			const { code, mappings, uncheckedRanges } = compile_to_volar_mappings(source, 'App.tsrx');
+			const [[offset]] = [...new SourceMap(mappings).toGeneratedLocation(source.indexOf(at))];
+			const result = rename_in_source(code, mappings, source, offset, uncheckedRanges);
+			expect(result).toBe(source.replace(new RegExp(`\\b${text}\\b`, 'g'), 'renamed'));
 		});
 
 		it('reports an array for the other props', () => {

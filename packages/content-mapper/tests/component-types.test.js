@@ -17,6 +17,7 @@ import {
 	RENDER_TYPE_CASES,
 	SLOT_CASES,
 	SUPPRESSED_CASES,
+	SUPPRESSED_COMPONENT_CASES,
 	SUPPRESSED_FUNCTION_CASES,
 	SUPPRESSED_LINE_CASES,
 	TYPE_PARAMETER_CASES,
@@ -29,6 +30,7 @@ import {
 	run_classic_tsc,
 	run_native_tsc,
 } from './fixture-utils.js';
+import { NativeLspClient, position_of, range_text } from './lsp-client.js';
 
 /** @param {string} name */
 const package_dir = (name) => path.join(repo_root, 'packages', name);
@@ -82,23 +84,21 @@ const COMPILERS = {
 	classic: { run: run_classic_tsc, config: 'tsconfig.json', extension: '.d.ts' },
 };
 
-/** @type {Array<() => void>} */
+/** @type {Array<() => unknown>} */
 const cleanups = [];
-afterEach(() => {
-	for (const cleanup of cleanups.splice(0)) cleanup();
+afterEach(async () => {
+	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
 /**
- * Checks the files, and gives the directory and what the compiler reported.
+ * A project with the files, and its directory.
  *
  * @param {string} target
- * @param {'native' | 'classic'} compiler
  * @param {Record<string, string>} files
  * @param {Record<string, unknown>} options
  */
-function check(target, compiler, files, options) {
+function create_project(target, files, options) {
 	const { dependencies, jsx, jsxImportSource, node } = TARGETS[target];
-	const { run, config } = COMPILERS[compiler];
 	const { dir, cleanup } = create_native_workspace(
 		{
 			...files,
@@ -129,6 +129,20 @@ function check(target, compiler, files, options) {
 		{ dependencies },
 	);
 	cleanups.push(cleanup);
+	return dir;
+}
+
+/**
+ * Checks the files, and gives the directory and what the compiler reported.
+ *
+ * @param {string} target
+ * @param {'native' | 'classic'} compiler
+ * @param {Record<string, string>} files
+ * @param {Record<string, unknown>} options
+ */
+function check(target, compiler, files, options) {
+	const { run, config } = COMPILERS[compiler];
+	const dir = create_project(target, files, options);
 	return { dir, output: run(dir, ['-p', config, '--pretty', 'false']).output };
 }
 
@@ -181,6 +195,7 @@ describe.each(Object.keys(TARGETS))('component types on %s', (target) => {
 			layouts: LAYOUT_CASES,
 			nested: NESTED_CASES,
 			suppressed: SUPPRESSED_CASES,
+			'suppressed-components': SUPPRESSED_COMPONENT_CASES,
 			'suppressed-functions': SUPPRESSED_FUNCTION_CASES,
 			'suppressed-lines': SUPPRESSED_LINE_CASES,
 			'no-export': NO_EXPORT_CASES,
@@ -228,6 +243,95 @@ describe.each(Object.keys(TARGETS))('component types on %s', (target) => {
 			expect(compare(files, output).wrong).toEqual([]);
 		},
 	);
+
+	// Outside the function, where Vue's output has the props' type too, `typeof label`
+	// can't read the prop. An error there keeps `b` from being an `any` unnoticed.
+	it.runIf(target === 'vue').each(/** @type {const} */ (['native', 'classic']))(
+		'report a `typeof` another prop, in %s',
+		(tsc) => {
+			const files = {
+				'typeof.tsrx': [
+					'const outer = 1;',
+					'export component A(label: string, b: typeof label) @{ <p title={b} /> } // ERROR TS2304 label)',
+					'export component B(label: { x: string }, b: typeof label.x) @{ <p title={b} /> } // ERROR TS2304 label.x',
+					'export component C(label: typeof outer) @{ <p /> }',
+					'export const c = <C label="" />; // ERROR TS2322 label',
+				].join('\n'),
+			};
+			const { output } = check(target, tsc, files, { noEmit: true });
+			expect(compare(files, output).wrong).toEqual([]);
+		},
+	);
+
+	it('finds a prop from an element, and renames a type in the props', async () => {
+		/** @type {Record<string, string>} */
+		const files = {
+			'box.tsrx': `interface Shape { size: number }
+export component Box<T extends string>(label: T, shape?: Shape) @{
+	<p title={label}>{shape?.size}</p>
+}
+`,
+			'page.tsrx': `import { Box } from './box.tsrx';
+export const page = <Box label="a" />;
+`,
+		};
+		const dir = create_project(target, files, { noEmit: true });
+		// The server only looks for this name.
+		const config = path.join(dir, 'tsconfig.json');
+		const { contentMappers } = JSON.parse(
+			fs.readFileSync(path.join(dir, COMPILERS.native.config), 'utf8'),
+		);
+		fs.writeFileSync(
+			config,
+			JSON.stringify({ ...JSON.parse(fs.readFileSync(config, 'utf8')), contentMappers }),
+		);
+		const client = new NativeLspClient(dir);
+		cleanups.push(() => client.shutdown());
+		await client.initialize({ runExternalCode: true });
+		for (const [file, text] of Object.entries(files)) client.open(file, text);
+		/** @type {(file: string, text: string) => { textDocument: { uri: string }, position: any }} */
+		const at = (file, text) => ({
+			textDocument: { uri: client.uri(file) },
+			position: position_of(files[file], text),
+		});
+		/** @type {(uri: string, range: any) => string} */
+		const place = (uri, range) => {
+			const file = path.basename(uri);
+			return `${file}:${range.start.line + 1} ${range_text(files[file], range)}`;
+		};
+
+		const definition = await client.request('textDocument/definition', at('page.tsrx', 'label='));
+		expect(
+			[definition]
+				.flat()
+				.map(({ uri, range, targetUri, targetSelectionRange }) =>
+					place(uri ?? targetUri, range ?? targetSelectionRange),
+				),
+		).toEqual(['box.tsrx:2 label']);
+		const references = await client.request('textDocument/references', {
+			...at('page.tsrx', 'label='),
+			context: { includeDeclaration: true },
+		});
+		expect(references.map((/** @type {any} */ { uri, range }) => place(uri, range))).toContain(
+			'box.tsrx:2 label',
+		);
+
+		for (const [name, text] of [
+			['T', 'T,'],
+			['Shape', 'Shape)'],
+		]) {
+			const { changes } = await client.request('textDocument/rename', {
+				...at('box.tsrx', text),
+				newName: 'Renamed',
+			});
+			expect(changes[client.uri('box.tsrx')]).toHaveLength(2);
+			expect(
+				changes[client.uri('box.tsrx')].map((/** @type {any} */ { range }) =>
+					range_text(files['box.tsrx'], range),
+				),
+			).toEqual([name, name]);
+		}
+	});
 
 	// React 18 and Preact 10 leave `ref` out of a component's props. React 19 and
 	// Preact 10 are installed here, so each result has a target.

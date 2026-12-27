@@ -1293,11 +1293,13 @@ export function A() @{
 		 * The diagnostics TypeScript reports on the virtual code for names,
 		 * assignments and unused directives, with the text each one covers.
 		 * @param {string} code
+		 * @param {Array<[start: number, end: number]>} [unchecked] ranges whose errors aren't reported
 		 * @returns {Array<[number, string]>}
 		 */
-		const suppression_diagnostics = (code) =>
+		const suppression_diagnostics = (code, unchecked = []) =>
 			virtual_semantic_diagnostics(code)
 				.filter((diagnostic) => [2304, 2322, 2578].includes(diagnostic.code))
+				.filter(({ start = 0 }) => !unchecked.some(([from, to]) => from <= start && start < to))
 				.map((diagnostic) => [
 					diagnostic.code,
 					code.slice(diagnostic.start, (diagnostic.start ?? 0) + (diagnostic.length ?? 0)),
@@ -1460,20 +1462,13 @@ export component C(
 	c: MissingE,
 ) { return null; }
 `;
-			const { code, errors } = compile_to_volar_mappings(source, 'App.tsrx');
+			const { code, errors, uncheckedRanges } = compile_to_volar_mappings(source, 'App.tsrx');
 
 			expect(errors).toEqual([]);
 			expect(virtual_parse_diagnostics(code)).toEqual([]);
-			expect(suppression_diagnostics(code)).toEqual([
+			expect(suppression_diagnostics(code, uncheckedRanges)).toEqual([
 				[2304, 'MissingA'],
 				[2304, 'MissingC'],
-				// Vue's props have a type of their own, which the comment is over.
-				...(name === 'vue'
-					? [
-							[2578, '// @ts-expect-error'],
-							[2304, 'missingD'],
-						]
-					: []),
 				[2578, '// @ts-expect-error'],
 				[2304, 'MissingE'],
 			]);
@@ -1502,20 +1497,18 @@ export component D(
 	...{ x }: MissingD
 ) { return null; }
 `;
-			const { code, errors } = compile_to_volar_mappings(source, 'App.tsrx');
+			const { code, errors, uncheckedRanges } = compile_to_volar_mappings(source, 'App.tsrx');
 
 			expect(errors).toEqual([]);
 			expect(virtual_parse_diagnostics(code)).toEqual([]);
-			// In Vue, the comment is over the type, which prints apart from the pattern.
-			const unused = name === 'vue' ? [[2578, '// @ts-expect-error']] : [];
 			// The test's program has no `PropertyKey`, which the type of a rest prop uses.
-			const reported = suppression_diagnostics(code).filter(([, text]) => text !== 'PropertyKey');
+			const reported = suppression_diagnostics(code, uncheckedRanges).filter(
+				([, text]) => text !== 'PropertyKey',
+			);
 			expect(reported).toEqual([
-				...unused,
 				[2304, 'MissingA'],
 				[2304, 'MissingC'],
 				[2304, 'MissingA'],
-				...unused,
 				[2304, 'MissingA'],
 				[2304, 'MissingA'],
 			]);

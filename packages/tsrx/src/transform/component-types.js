@@ -182,6 +182,7 @@ ${
 	: P extends { children?: infer C } ? 'children' extends keyof P ? Omit<P, 'children'> & { 'v-slots'?: C, children?: C } : P
 	: P;
 type __TsrxBinding<P extends Record<string, any>, I> = ${binding}<P> & { readonly __tsrx: I };
+type __TsrxProps<Checked, P> = P;
 declare function __tsrx_component(setup: unknown): any;`
 		: ''
 }
@@ -334,6 +335,29 @@ function used_type_parameters(type, declaration) {
 	};
 	visit(type);
 	return [...params].filter((param) => used.has(param));
+}
+
+/**
+ * A copy of the props' type for outside the function. A `typeof label` there
+ * can't read the prop `label`, which is an error only that copy has.
+ *
+ * @param {AST.TypeNode} type
+ * @param {AST.Pattern} props
+ * @returns {AST.TypeNode}
+ */
+function outside_function(type, props) {
+	const names = new Set(extract_identifiers(props).map(({ name }) => name));
+	return /** @type {AST.TypeNode} */ (
+		walk(/** @type {AST.Node} */ (clone_ast_node(type)), null, {
+			TSTypeQuery(node, { next }) {
+				/** @type {any} */
+				let root = node.exprName;
+				while (root.type === 'TSQualifiedName') root = root.left;
+				if (!names.has(root.name)) return next();
+				return { ...node, metadata: { ...node.metadata, path: [], checked: true } };
+			},
+		})
+	);
 }
 
 /**
@@ -726,6 +750,11 @@ class ComponentTypes {
 				),
 			);
 
+		// A missing return is reported on the component's name. Where none can be, the
+		// return type maps to nothing: a directive above the component would cover the
+		// lines of its props too, up to that type.
+		const return_name = (/** @type {string} */ type) =>
+			can_end(fn) ? anchor(type, fn.id) : b.id(type);
 		const authored = platform.ref ? fn.params.map(checked_ref) : fn.params;
 		const typed = {
 			...fn,
@@ -743,11 +772,11 @@ class ComponentTypes {
 								operand,
 							)
 					: !clause
-						? b.ts_type_reference(/** @type {any} */ (anchor('__TsrxNode', fn.id)))
+						? b.ts_type_reference(/** @type {any} */ (return_name('__TsrxNode')))
 						: covering(
 								{
 									...clause,
-									typeName: anchor(clause.typeName.name, fn.id),
+									typeName: return_name(clause.typeName.name),
 									typeArguments: b.ts_type_parameter_instantiation(
 										operator === 'renders' ? [operand] : [operand, b.ts_keyword_type('never')],
 									),
@@ -794,37 +823,42 @@ class ComponentTypes {
 			};
 			const declaration = statement === fn ? typed : { ...statement, declaration: typed };
 			if (!props) return [declaration];
-			// The props' type is written once, for the errors and names in it.
+			const props_annotation = props.typeAnnotation.typeAnnotation;
 			const [alias] = parse_statements(`type __${name}Props = {};`);
-			const reference = unchecked(
-				b.ts_type_reference(
-					b.id(`__${name}Props`),
-					type_names.length > 0
-						? b.ts_type_parameter_instantiation(
-								type_names.map((type_name) => b.ts_type_reference(b.id(type_name))),
-							)
-						: undefined,
-				),
+			const reference = b.ts_type_reference(
+				b.id(`__${name}Props`),
+				type_names.length > 0
+					? b.ts_type_parameter_instantiation(
+							type_names.map((type_name) => b.ts_type_reference(b.id(type_name))),
+						)
+					: undefined,
 			);
-			typed.params = [{ ...props, typeAnnotation: b.ts_type_annotation(reference) }];
+			// The function reports the errors in the props' type, so that a directive
+			// above the component covers them with the rest of its line.
+			const checked = b.ts_type_reference(
+				b.id('__TsrxProps'),
+				b.ts_type_parameter_instantiation([props_annotation, unchecked(reference)]),
+			);
+			typed.params = [{ ...props, typeAnnotation: b.ts_type_annotation(checked) }];
 			return [
-				{
+				declaration,
+				// The names in this one are what the editor finds from an element. It
+				// comes last, since an error on a whole type maps to its first copy.
+				unchecked({
 					...alias,
-					// The function reports the errors in the type parameters. A type
-					// alias can't have a `const` one (TS1277).
+					// A type alias can't have a `const` type parameter (TS1277).
 					typeParameters:
 						type_parameters.length > 0
-							? unchecked({
+							? {
 									...clone_ast_node(fn.typeParameters, false),
 									params: type_parameters.map((param) => ({
 										...clone_ast_node(param, false),
 										const: false,
 									})),
-								})
+								}
 							: undefined,
-					typeAnnotation: props.typeAnnotation.typeAnnotation,
-				},
-				declaration,
+					typeAnnotation: /** @type {any} */ (outside_function(props_annotation, props)),
+				}),
 			];
 		}
 		if (!top_level) {
@@ -1538,6 +1572,16 @@ function has_return(node) {
 	if (node.type === 'ReturnStatement') return true;
 	if (is_function_node(node)) return false;
 	return child_nodes(node).some(has_return);
+}
+
+/**
+ * Whether a component can end without a `return` (TS2355, TS2366), as far as its
+ * last statement tells.
+ *
+ * @param {any} fn
+ */
+function can_end({ body }) {
+	return !body.render && !/^(?:Return|Throw)Statement$/.test(body.body.at(-1)?.type);
 }
 
 /** @param {any} node */
