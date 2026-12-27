@@ -6,6 +6,7 @@ import { submitZedUpdate } from '../submit-zed-update.js';
 
 const tag = '@tsrx/zed-plugin@0.1.39';
 const notes = `Release notes:\n\nhttps://github.com/tsrx-org/tsrx/releases/tag/${tag}`;
+const pushed_commit = 'repos/leonidaz/extensions/commits/tsrx-v0.1.39';
 const fork_refs = 'repos/leonidaz/extensions/git/refs/heads';
 const registry_pulls = 'repos/zed-industries/extensions/pulls';
 const text = ['-f', 'title=Update tsrx to v0.1.39', '-f', `body=${notes}`];
@@ -18,20 +19,22 @@ const pull = (number, headRefName) => ({ number, headRefName, url: `https://zed.
 /**
  * Runs the script against a registry with these open pull requests.
  * @param {ReturnType<typeof pull>[]} open
- * @param {string} [failing] the API path of a write that GitHub refuses
+ * @param {...string} failing the API paths that GitHub refuses
  */
-function submit(open, failing) {
+function submit(open, ...failing) {
 	/** @type {string[][]} */
 	const writes = [];
 	const run = () =>
 		submitZedUpdate(tag, ([command, ...args]) => {
 			if (command === 'pr') return JSON.stringify(open);
-			if (args[0] === 'repos/leonidaz/extensions/commits/tsrx-v0.1.39') {
+			const refused = failing.find((path) => args.includes(path));
+			if (args[0] === pushed_commit) {
+				if (refused) throw new Error(`Not Found: ${refused}`);
 				const message = `Update tsrx to v0.1.39\n\n${notes}`;
 				return JSON.stringify({ sha: 'abc123', commit: { message } });
 			}
 			writes.push(args);
-			if (failing && args.includes(failing)) throw new Error('Not Found');
+			if (refused) throw new Error(`Not Found: ${refused}`);
 			return JSON.stringify({ html_url: 'https://zed.test/new' });
 		});
 	return { run, writes };
@@ -68,12 +71,18 @@ describe('submitting a Zed extension release', () => {
 	});
 
 	it.each([
+		['reading the pushed commit', [], pushed_commit],
 		['opening', [], registry_pulls],
 		['updating', [pull(8334, 'tsrx-v0.1.5')], `${registry_pulls}/8334`],
 	])('removes the pushed branch when %s fails, so that a rerun can push it', (_, open, path) => {
 		const { run, writes } = submit(open, path);
-		expect(run).toThrow('Not Found');
+		expect(run).toThrow(`Not Found: ${path}`);
 		expect(writes.at(-1)).toEqual(remove_branch);
+	});
+
+	it('reports why it failed even when it cannot remove the pushed branch', () => {
+		const { run } = submit([], registry_pulls, `${fork_refs}/tsrx-v0.1.39`);
+		expect(run).toThrow(`Not Found: ${registry_pulls}`);
 	});
 
 	it("keeps the branch when it is the open pull request's own", () => {

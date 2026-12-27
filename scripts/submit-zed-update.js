@@ -24,12 +24,11 @@ const FORK = `${FORK_OWNER}/extensions`;
  */
 export function submitZedUpdate(tag, gh = run_gh) {
 	const branch = `tsrx-v${tag.slice(tag.lastIndexOf('@') + 1)}`;
-	const { sha, commit } = JSON.parse(gh(['api', `repos/${FORK}/commits/${branch}`]));
-	const [title, ...paragraphs] = commit.message.split('\n\n');
-	const text = ['-f', `title=${title}`, '-f', `body=${paragraphs.join('\n\n')}`];
-
 	let keep_branch = false;
 	try {
+		const { sha, commit } = JSON.parse(gh(['api', `repos/${FORK}/commits/${branch}`]));
+		const [title, ...paragraphs] = commit.message.split('\n\n');
+		const text = ['-f', `title=${title}`, '-f', `body=${paragraphs.join('\n\n')}`];
 		const [open, ...older] = open_updates(gh);
 		if (!open) {
 			const head = `${FORK_OWNER}:${branch}`;
@@ -59,8 +58,22 @@ export function submitZedUpdate(tag, gh = run_gh) {
 		gh(['api', '-X', 'PATCH', `repos/${REGISTRY}/pulls/${open.number}`, ...text]);
 		return { url: open.url, replaced: older.map(({ url }) => url) };
 	} finally {
-		// A rerun of the job pushes the branch again, which fails if it exists.
-		if (!keep_branch) gh(['api', '-X', 'DELETE', `repos/${FORK}/git/refs/heads/${branch}`]);
+		if (!keep_branch) remove_branch(branch, gh);
+	}
+}
+
+/**
+ * Removes a branch of the fork. A rerun of the job pushes it again, which fails if
+ * it exists. An error here is only a warning, since it would hide the one that made
+ * the job fail.
+ * @param {string} branch
+ * @param {(args: string[]) => string} gh
+ */
+function remove_branch(branch, gh) {
+	try {
+		gh(['api', '-X', 'DELETE', `repos/${FORK}/git/refs/heads/${branch}`]);
+	} catch {
+		console.log(`::warning::Could not remove ${branch} from ${FORK}. Remove it before a rerun.`);
 	}
 }
 
