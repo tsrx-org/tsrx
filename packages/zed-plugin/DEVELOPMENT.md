@@ -106,10 +106,16 @@ pnpm changeset
 
 The Changesets release PR bumps `package.json` and synchronizes both the version
 and grammar revision in `extension.toml`. When that release PR is merged, the
-publish workflow creates an `@tsrx/zed-plugin@<version>` tag and opens the
-registry update PR through the
+publish workflow creates an `@tsrx/zed-plugin@<version>` tag and submits it to the
+registry through the
 [`leonidaz/extensions`](https://github.com/leonidaz/extensions) fork. The
-extension is published after the Zed registry maintainers merge that PR.
+extension is published after the Zed registry maintainers merge the PR.
+
+If an earlier update is still open in the registry, the workflow moves that PR to
+the new version instead of opening another. The registry seems to limit how many
+PRs an account can have open: with three open, GitHub answered "Not Found" to
+every new one. If several are open, the workflow updates the oldest and lists the
+others in a warning. Close those, since the new version replaces them.
 
 The workflow requires a `ZED_EXTENSION_TOKEN` Actions secret containing a classic
 GitHub personal access token owned by `leonidaz` with `repo` and `workflow`
