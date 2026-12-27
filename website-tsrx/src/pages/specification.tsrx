@@ -261,7 +261,7 @@ const SCRIPT_GRAMMAR = [
 ].join('\n');
 
 const SCRIPT_EXAMPLE = [
-	'export function Page() @{',
+	'export component Page() @{',
 	'  <>',
 	'    <script type="importmap">',
 	'      { "imports": { "app": "/app.js" } }',
@@ -450,7 +450,7 @@ const DYNAMIC_TAG_GRAMMAR = [
 const DYNAMIC_TAG_EXAMPLE = [
 	"type Tag = 'section' | 'article';",
 	'',
-	"export function Panel({ as = 'section', title }: { as?: Tag; title: string }) @{",
+	"export component Panel(as: Tag = 'section', title: string) @{",
 	'  <{as} className="panel">',
 	'    <h2>{title}</h2>',
 	'  </{as}>',
