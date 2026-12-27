@@ -83,7 +83,7 @@ export function type_diagnostics(code, file_name, extra_options = {}) {
  * @param {CodeMapping[]} mappings
  * @param {string} source
  * @param {number} generated_offset
- * @param {Array<[start: number, end: number]>} [unchecked] ranges with no source
+ * @param {Array<[start: number, end: number]>} [unchecked] ranges that can have no source
  * @returns {string}
  */
 export function rename_in_source(code, mappings, source, generated_offset, unchecked = []) {
@@ -116,22 +116,25 @@ export function rename_in_source(code, mappings, source, generated_offset, unche
 		service.findRenameLocations(file_name, generated_offset, false, false, {
 			providePrefixAndSuffixTextForRename: true,
 		}) ?? [];
-	const edits = locations.flatMap((location) => {
+	/** @type {Map<number, { start: number, end: number, text: string }>} */
+	const edits = new Map();
+	for (const location of locations) {
 		const start = location.textSpan.start;
-		// An editor leaves out what it can't map, as TypeScript's `findRenameLocations` in Volar.
-		if (unchecked.some(([from, to]) => from <= start && start < to)) return [];
 		const [edit] = [
 			...map.toSourceRange(start, start + location.textSpan.length, true, isRenameEnabled),
 		];
+		// An editor leaves out what it can't map, as TypeScript's `findRenameLocations` in Volar.
+		if (!edit && unchecked.some(([from, to]) => from <= start && start < to)) continue;
 		assert(edit, `edit at ${start} maps to the source`);
-		return {
+		// It also makes one edit of two at the same place.
+		edits.set(edit[0], {
 			start: edit[0],
 			end: edit[1],
 			text: `${location.prefixText ?? ''}renamed${location.suffixText ?? ''}`,
-		};
-	});
+		});
+	}
 	let result = source;
-	for (const edit of edits.sort((a, b) => b.start - a.start)) {
+	for (const edit of [...edits.values()].sort((a, b) => b.start - a.start)) {
 		result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
 	}
 	return result;

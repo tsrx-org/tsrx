@@ -1234,6 +1234,115 @@ export type D1<
 > = [A, B, C, D];
 `;
 
+/**
+ * A directive above a component covers its first line, whatever has the error
+ * there, and no other line. Vue's output has the props' type twice.
+ */
+export const SUPPRESSED_COMPONENT_CASES = `import { Bar, Foo } from 'library';
+
+declare const n: number;
+
+// An error in the type parameters
+// @ts-expect-error
+export component A1<T extends Missing1>(a: T) @{ <p /> }
+// @ts-expect-error
+export component A2<T, U = Missing1>(a: T, b: U) @{ <p /> }
+// @ts-expect-error
+export component A3<T extends string>(a: T, b: Missing1) @{ <p /> }
+// @ts-expect-error
+export component A4<T extends Missing1>(a: T, b: Missing2) @{ <p title={n.a4} /> }
+// @ts-expect-error
+export component A5<const T extends Map<string>>(...rest: T) @{ <p /> }
+// @ts-expect-error
+export component A6<T extends Missing1>(children: T) @{ <p>{n}</p> }
+
+// An error in the props
+// @ts-expect-error
+export component B1(a: Missing1) @{ <p /> }
+// @ts-expect-error
+export component B2(a: string = 1) @{ <p /> }
+// @ts-expect-error
+export component B3(a as { x }: Missing1) @{ <p /> }
+// @ts-expect-error
+export component B4(a: string, ...rest: Missing1) @{ <p /> }
+// @ts-ignore
+export component B5(a: Map<string>, b?: string['x']) @{ <p /> }
+
+// An error in the body or in what it returns
+// @ts-expect-error
+export component C1(a: string) @{ <p title={n.c1} /> }
+// @ts-expect-error
+export component C2(a: string) renders Foo @{ <Bar /> }
+// @ts-expect-error
+export component C3(a: string) { return <p title={n.c3} />; }
+
+// @ts-expect-error
+export component C4(a: string) { }
+// @ts-expect-error
+export component C5(
+	a: string,
+) {
+	if (a) return <p />;
+}
+
+// Components that aren't exported by name
+// @ts-expect-error
+component D1<T extends Missing1>(a: T) @{ <p /> }
+export function d2() {
+	// @ts-expect-error
+	component D2<T extends Missing1>(a: T) @{ <p /> }
+	return [D1, D2];
+}
+// @ts-expect-error
+export default component D3<T extends Missing1>(a: T) @{ <p /> }
+
+// Nothing to cover, and errors on other lines
+// @ts-expect-error // ERROR TS2578
+export component E1(a: string) @{ <p /> }
+export component E2(a: Missing1) @{ <p /> } // ERROR TS2304 Missing1
+// @ts-expect-error // ERROR TS2578
+export component E3<T extends string>(a: T, ...rest: { b: T }) @{ <p /> }
+export component E4<T extends Missing1>(a: T) @{ <p /> } // ERROR TS2304 Missing1
+// @ts-expect-error
+export component E5<T extends Missing1>(
+	a: T,
+	b: Missing2, // ERROR TS2304 Missing2
+) @{
+	<p title={n.e5} /> // ERROR TS2339 e5
+}
+// @ts-expect-error // ERROR TS2578
+export component E6(
+	a: Missing1, // ERROR TS2304 Missing1
+) @{
+	<p />
+}
+// @ts-expect-error
+export component E7(a: Missing1,
+	// @ts-expect-error
+	b: Missing2,
+	c: Missing3, // ERROR TS2304 Missing3
+) @{
+	// @ts-expect-error
+	<p title={n.e7} />
+}
+// @ts-expect-error
+export component E8(a: Missing1) @{
+	const b = n.e8; // ERROR TS2339 e8
+	<p title={b} />
+}
+export component E9<
+	T extends Missing1, // ERROR TS2304 Missing1
+	// @ts-expect-error
+>(a: Missing2) @{
+	<p />
+}
+
+// The props keep their types
+export const f1 = <A3 a="" b={1} />;
+export const f2 = <A3 a={1} b={1} />; // ERROR TS2322 a
+export const f3 = <E1 a={1} />; // ERROR TS2322 a
+`;
+
 /** Components declared in a function, which have no declaration of their own to merge with. */
 export const NESTED_CASES = `import { Bar, MenuItem } from 'library';
 

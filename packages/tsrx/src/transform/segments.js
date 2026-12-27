@@ -4358,6 +4358,17 @@ export function convert_source_map_to_mappings(
 		gen_line_offsets,
 	);
 
+	if (uncheckedRanges.length > 0) {
+		for (const mapping of mappings) {
+			const start = mapping.sourceOffsets[0];
+			// A directive that nothing uses is reported on its comment.
+			if (mapped_comments.has(`${start}:${start + mapping.lengths[0]}`)) continue;
+			if (mapping.data.verification && is_unchecked(mapping, uncheckedRanges)) {
+				mapping.data = { ...mapping.data, verification: false };
+			}
+		}
+	}
+
 	// Sort mappings by start position, but prioritize narrower ranges that are fully contained
 	// within wider ones. This ensures that specific tokens (like identifiers) take precedence
 	// over broader ranges (like `if` consequent blocks) during language server lookups.
@@ -4490,6 +4501,29 @@ function unchecked_ranges(starts, ends, name_starts, name_ends) {
 		depth += change;
 	}
 	return ranges;
+}
+
+/**
+ * Whether all of a mapping's code is in a range errors can't be reported in.
+ *
+ * @param {CodeMapping} mapping
+ * @param {Array<[start: number, end: number]>} ranges in order, without overlaps
+ * @returns {boolean}
+ */
+function is_unchecked({ generatedOffsets, generatedLengths }, ranges) {
+	let low = 0;
+	let high = ranges.length;
+	while (low < high) {
+		const middle = (low + high) >> 1;
+		if (ranges[middle][1] > generatedOffsets[0]) high = middle;
+		else low = middle + 1;
+	}
+	const range = ranges[low];
+	return (
+		range !== undefined &&
+		range[0] <= generatedOffsets[0] &&
+		generatedOffsets.every((start, i) => start + generatedLengths[i] <= range[1])
+	);
 }
 
 /**
