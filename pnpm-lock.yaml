@@ -1550,6 +1550,9 @@ importers:
 
   website-mcp:
     dependencies:
+      '@tsrx/hono':
+        specifier: workspace:*
+        version: link:../packages/tsrx-hono
       '@tsrx/mcp':
         specifier: workspace:*
         version: link:../packages/tsrx-mcp

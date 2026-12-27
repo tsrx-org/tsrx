@@ -22,6 +22,11 @@ const VALID_TARGETS = new Set(TARGET_CANDIDATES.map((candidate) => candidate.tar
  */
 
 /**
+ * Imports a compiler by its package name, for a host that bundles its compilers.
+ * @typedef {Record<string, () => Promise<any>>} CompilerImports
+ */
+
+/**
  * @param {string | null | undefined} target
  */
 function get_target_candidate(target) {
@@ -151,9 +156,11 @@ function get_generated_css(result) {
  *   loose?: boolean,
  *   includeCode?: boolean,
  *   mode?: 'client' | 'server',
- *   resolvePlatform?: boolean
+ *   resolvePlatform?: boolean,
+ *   compilers?: CompilerImports
  * }} input `resolvePlatform: false` skips reading `tsrx.platform` from the
- *   tsconfig nearest the file, as the hosted server does.
+ *   tsconfig nearest the file, as the hosted server does. A compiler that isn't
+ *   in `compilers` is resolved from the project.
  */
 export async function compile_tsrx(input) {
 	const filename = input.filename ?? 'Component.tsrx';
@@ -248,7 +255,10 @@ export async function compile_tsrx(input) {
 			: error;
 
 	try {
-		const compiler = await import_compiler(compiler_package, cwd, detection.packageJsonPath);
+		const import_bundled = input.compilers?.[compiler_package];
+		const compiler = import_bundled
+			? await import_bundled()
+			: await import_compiler(compiler_package, cwd, detection.packageJsonPath);
 		if (typeof compiler.compile !== 'function') {
 			throw new Error(`${compiler_package} does not export a compile() function.`);
 		}

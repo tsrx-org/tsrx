@@ -39,6 +39,15 @@ tools, but omits local filesystem tools such as `inspect-project`,
 Set `TSRX_MCP_BEARER_TOKEN` in the endpoint environment to require bearer-token
 auth. Set `TSRX_MCP_CORS_ORIGIN` to restrict CORS for browser-based clients.
 
+If you host the server yourself on a platform that bundles your code, pass the
+compilers it should ship. The bundler can't find them otherwise:
+
+```js
+await handleTSRXMcpNodeRequest(req, res, {
+  compilers: { '@tsrx/react': () => import('@tsrx/react') },
+});
+```
+
 For local development in this monorepo, point at the source entrypoint:
 
 ```json

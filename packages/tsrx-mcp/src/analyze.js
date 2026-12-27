@@ -246,7 +246,8 @@ export function analyze_tsrx_result(input) {
  *   collect?: boolean,
  *   loose?: boolean,
  *   mode?: 'client' | 'server',
- *   resolvePlatform?: boolean
+ *   resolvePlatform?: boolean,
+ *   compilers?: import('./compile.js').CompilerImports
  * }} input
  */
 export async function analyze_tsrx(input) {
