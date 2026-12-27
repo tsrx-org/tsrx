@@ -676,8 +676,9 @@ component Field(
 
 - Never write a props object. `component Field(props: FieldProps)` compiles, but
   it declares one prop named `props`, and `component Field({ label }: FieldProps)`
-  is the `TSRX4005` error. To keep an existing props type, collect every prop in a
-  rest parameter: `component Field(...props: FieldProps)`.
+  is the `TSRX4005` error. To keep an existing props type, or to keep props
+  reactive on Solid (see "Solid"), collect every prop in a rest parameter:
+  `component Field(...props: FieldProps)`.
 - Every parameter needs a type, also one with a default and the rest parameter
   (`TSRX4005`).
 - `as` gives a prop another name in the body: `class as className?: string` is the
@@ -1868,13 +1869,19 @@ to `<For>`, `@try/catch` lowers to Solid error primitives, and `@try/pending`
 lowers to loading primitives. As on every target, the `@catch` binding is the
 thrown value (`e.message`), not Solid's error accessor (`e()`).
 
-In a `component`, read a prop by its parameter's name. The compiler turns `title`
-into `props.title`, so each use gives the current value, also with a default, a
-destructured prop, or the rest parameter. Setup runs once, so a value it computes
-from a prop doesn't change: compute it in the template or in a function, as in
-`const total = () => price * count;`. In a function component, read props as
-`props.name` (or split them with `splitProps`) rather than destructuring them, so
-Solid's getter-based prop reactivity is preserved.
+The parameters of a `component` are destructured props, so on Solid each one has
+the value it had at setup and doesn't follow later changes. For props that
+change, take the props object with a rest parameter alone, and read
+`props.name` where you use it:
+
+```tsrx
+component Counter(...props: { label: string; count: number }) @{
+	<p>{props.label}: {props.count}</p>
+}
+```
+
+The same goes for a function component: read props as `props.name` rather than
+destructuring them, so Solid's getter-based prop reactivity is preserved.
 
 In a generator, a `yield` in a template value that Solid's JSX compiler moves
 into an effect, a getter or a callback is a compile error (TSRX2034), and so is

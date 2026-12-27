@@ -6,11 +6,18 @@ import { describe, expect, it } from 'vitest';
 import { analyzeTsrx, lowerComponents, parseModule } from '../../src/index.js';
 import * as b from '../../src/utils/builders.js';
 
-/** @type {LivePropsPlatform} */
+/**
+ * A target whose compiler keeps no prop of the pattern live, so the body reads
+ * each one from what the pattern binds it to.
+ *
+ * @type {LivePropsPlatform}
+ */
 const LIVE_PROPS = {
 	derive: { name: 'derive', source: 'target', read: (derived) => b.call(derived) },
-	omit: { name: 'omit', source: 'target' },
-	dynamic: { name: 'dynamic', source: 'target' },
+	pattern: {
+		key: ({ key }) => (key.type === 'Literal' ? b.id('quoted') : key),
+		keeps: () => false,
+	},
 };
 
 /**
@@ -73,7 +80,7 @@ describe('lowerComponents', () => {
 	it.each([
 		['for a target that destructures props', {}],
 		['for type-only output', { typeOnly: true }],
-		['for a target that runs a component once', { liveProps: LIVE_PROPS }],
+		['for a target that keeps destructured props live', { liveProps: LIVE_PROPS }],
 	])('does not change the parsed AST %s', (_, options) => {
 		const ast = parseModule(EVERY_FORM, 'App.tsrx');
 		expect_unchanged(ast, () => {
@@ -113,12 +120,12 @@ describe('lowerComponents', () => {
 
 	it('gives the props and the helpers names that the module does not use', () => {
 		const code = lower(
-			'const props = 1; const __derive = 2; component A(x: number[] = [props, __derive]) { return x; }',
+			'const __x = 1; const __derive = 2; component A(x: number[] = [__x, __derive]) { return x; }',
 			{ liveProps: LIVE_PROPS },
 		);
 		expect(code).toContain("import { derive as __derive_1 } from 'target'");
 		expect(code).toContain(
-			'const x = __derive_1(() => props_1.x === undefined ? [props, __derive] : props_1.x); return x();',
+			'const x = __derive_1(() => __x_1 === undefined ? [__x, __derive] : __x_1); return x();',
 		);
 	});
 
@@ -135,14 +142,10 @@ describe('lowerComponents', () => {
 		['a declaration', '() => { const title = 1; return title; }', 'const title = 1; return title;'],
 		['a member', 'other.title', 'other.title'],
 		['a key', '({ title: 1 })', '{ title: 1 }'],
-		['a shorthand property', '({ title })', '{ title: props.title }'],
-		[
-			'a loop',
-			'() => { for (const title of title.a) title; }',
-			'const title of props.title.a) title',
-		],
+		['a shorthand property', '({ title })', '{ title: __title }'],
+		['a loop', '() => { for (const title of title.a) title; }', 'const title of __title.a) title'],
 		['a type', 'x as typeof title', 'x as typeof title'],
-		['a cast', '(title as string)!', '(props.title as string)!'],
+		['a cast', '(title as string)!', '(__title as string)!'],
 	])('reads a prop only where the name is the prop: %s', (_, body, expected) => {
 		expect(
 			lower(`component A(title: string) { return ${body}; }`, { liveProps: LIVE_PROPS }),

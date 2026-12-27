@@ -3103,6 +3103,7 @@ describe('tsrx-solid static @if conditions', () => {
 runSwitchFallthroughRuntimeTests();
 runForOfSourcesRuntimeTests();
 runComponentPropsRuntimeTests({
+	follows: false,
 	async mount(Component, props) {
 		const [current, set_current] = createSignal(props);
 		await render(() => <Component {...current()} />);
@@ -3112,22 +3113,27 @@ runComponentPropsRuntimeTests({
 		};
 	},
 });
-describe('tsrx-solid component props with a computed name', () => {
-	component Field(name: string = 'a', ...{ [name]: value, ...others }: Record<string, string>) @{
-		<p>
-			@for (const name of ['row']) {
-				<i>{`${name} ${value} ${Object.keys(others)}`}</i>
-			}
-		</p>
+describe('tsrx-solid component props', () => {
+	component Named(title: string) @{
+		<p>{title}</p>
 	}
 
-	it('follows the name and the other props', async () => {
-		const [props, set_props] = createSignal<Record<string, string>>({ a: 'x', b: 'y' });
-		await render(() => <Field {...props()} />);
-		expect(container.textContent).toBe('row x b');
-		set_props({ name: 'b', a: 'x', b: 'y' });
+	component Whole(...props: { title: string }) @{
+		<p>{props.title}</p>
+	}
+
+	it('reads a named prop once, as a destructured one, and follows `...props`', async () => {
+		const [title, set_title] = createSignal('a');
+		await render(() => (
+			<>
+				<Named title={title()} />
+				<Whole title={title()} />
+			</>
+		));
+		expect(container.textContent).toBe('aa');
+		set_title('b');
 		await flush();
-		expect(container.textContent).toBe('row y a');
+		expect(container.textContent).toBe('ab');
 	});
 });
 runForOfHeadScopeRuntimeTests();

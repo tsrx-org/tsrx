@@ -47,9 +47,9 @@ let rest_props_declaration;
  * except in type-only output with `errors`: there each is reported here and
  * becomes `any`, so an editor still checks the rest of the file.
  *
- * A target that runs a component once passes `liveProps`, so the body reads
- * each prop where it uses it (see `read_props_live`), except in type-only
- * output, which keeps the props as written. The function's
+ * A target whose own compiler keeps a destructured prop live passes
+ * `liveProps`, so the props it drops stay live too (see `read_props_live`),
+ * except in type-only output, which keeps the props as written. The function's
  * `metadata.component` is the authored declaration.
  *
  * Copy-on-write: a module with nothing to lower is returned as it is.

@@ -7,7 +7,7 @@ import { error } from '../errors.js';
 import * as b from '../utils/builders.js';
 import { child_nodes, has_location, is_ast_node, unwrap_pattern } from '../utils/ast.js';
 import { is_reference } from '../utils/is-reference.js';
-import { clone_ast_node, identifier_to_jsx_name } from './jsx/ast-builders.js';
+import { identifier_to_jsx_name } from './jsx/ast-builders.js';
 import {
 	is_directive_statement,
 	is_intrinsic_tag,
@@ -35,31 +35,28 @@ import {
 
 /**
  * @typedef {Pick<LivePropsContext, 'filename' | 'errors' | 'comments'> & {
- *   platform?: LivePropsPlatform,
  *   reads: Map<string, ReadName>,
  *   names: Set<string>,
- *   dynamic_tag: (written: string, component: AST.Expression) => string,
  * }} ReadsContext `names` are all the component's parameters bind
  */
 
 /**
- * Makes a lowered component read its props where it uses them, for a target
- * that runs a component once: there, a destructured prop would keep the value
- * it had at setup.
+ * Keeps the props of a lowered component live, for a target that runs a
+ * component once and whose own compiler keeps a destructured prop live. That
+ * compiler gets the pattern without what it drops, which the body reads from
+ * the prop instead:
  *
  * ```
- * function Field({ label, size = 'm', ...rest }) { return <b class={size} {...rest}>{label}</b>; }
+ * function Field({ label, size = label }) { return <b class={size}>{label}</b>; }
  *
- * function Field(props) {
- *   const size = () => props.size === undefined ? 'm' : props.size;
- *   const rest = omit(props, 'label', 'size');
- *   return <b class={size()} {...rest}>{props.label}</b>;
+ * function Field({ label, size: __size }) {
+ *   const size = computed(() => __size === undefined ? label : __size);
+ *   return <b class={size.value}>{label}</b>;
  * }
  * ```
  *
  * A default or a pattern is evaluated once per change, as `platform.derive`
- * does it. A target whose own compiler keeps a destructured prop live
- * (`platform.pattern`) gets the pattern, without what that compiler drops.
+ * does it.
  *
  * Copy-on-write.
  *
@@ -77,97 +74,32 @@ export function read_props_live(fn, context) {
 	const { platform } = context;
 	const unique = unique_names(fn);
 	const names = new Set(pattern_names(param));
-	const last = param.properties[param.properties.length - 1];
-	const rest = last.type === 'RestElement' ? /** @type {AST.Identifier} */ (last.argument) : null;
-	const properties = /** @type {AST.AssignmentProperty[]} */ (
-		rest ? param.properties.slice(0, -1) : param.properties
-	);
-
 	/** @type {Map<string, ReadName>} */
 	const reads = new Map();
 	/** @type {Array<[AST.Identifier, AST.Expression]>} */
 	const setup = [];
-	/** @type {AST.Pattern} */
-	let props;
-
-	if (platform.pattern) {
-		const { key: pattern_key, keeps } = platform.pattern;
-		props = {
-			...param,
-			properties: param.properties.map((property) => {
-				if (property.type === 'RestElement') return property;
-				const key = pattern_key(property);
-				if (keeps(property, names)) {
-					return key === property.key ? property : { ...property, key, shorthand: false };
-				}
-				const local = unique(`__${/** @type {AST.Identifier} */ (key).name}`);
-				bind(property.value, (at) => b.id(local, at));
-				return b.assignment_prop(/** @type {AST.Expression} */ (key), b.id(local));
-			}),
-		};
-	} else {
-		const local = unique('props');
-		props = { ...b.id(local), typeAnnotation: param.typeAnnotation };
-		for (const property of properties) {
-			const { key, computed, value } = property;
-			/** @type {ReadName} */
-			const read = (at) => {
-				const name = clone_ast_node(/** @type {AST.Expression} */ (key));
-				return b.member(
-					b.id(local),
-					at ? b.set_location(name, at, true) : name,
-					computed || key.type !== 'Identifier',
-				);
-			};
-			bind(value, read, has_dynamic_key(property));
-		}
-		if (rest && platform.omit) {
-			const others = b.call(
-				context.use(platform.omit),
-				b.id(local),
-				...properties.map(({ key, computed }) =>
-					key.type === 'Identifier' && !computed
-						? b.literal(key.name)
-						: clone_ast_node(/** @type {AST.Expression} */ (key)),
-				),
-			);
-			if (properties.some(has_dynamic_key)) derive(rest, others);
-			else setup.push([rest, others]);
-		}
-	}
-
-	/** @type {Map<string, [string, AST.Expression]>} */
-	const tags = new Map();
-	/**
-	 * The tag that renders the component `component` reads (`<Icon />`), for a
-	 * target that follows the prop through `platform.dynamic`.
-	 *
-	 * @param {string} written
-	 * @param {AST.Expression} component
-	 */
-	const dynamic_tag = (written, component) => {
-		let tag = tags.get(written);
-		if (!tag)
-			tags.set(written, (tag = [unique(`Dynamic_${written.replace(/\./g, '_')}`), component]));
-		return tag[0];
+	const { key: pattern_key, keeps } = platform.pattern;
+	/** @type {AST.ObjectPattern} */
+	const props = {
+		...param,
+		properties: param.properties.map((property) => {
+			if (property.type === 'RestElement') return property;
+			const key = pattern_key(property);
+			if (keeps(property, names)) {
+				return key === property.key ? property : { ...property, key, shorthand: false };
+			}
+			const local = unique(`__${/** @type {AST.Identifier} */ (key).name}`);
+			bind(property.value, (at) => b.id(local, at));
+			return b.assignment_prop(/** @type {AST.Expression} */ (key), b.id(local));
+		}),
 	};
+
 	/** @type {ReadsContext} */
-	const state = { ...context, reads, names, dynamic_tag };
+	const state = { ...context, reads, names };
 	const body = /** @type {AST.BlockStatement} */ (rewrite_reads(fn.body, state));
-	const declarations = [
-		...setup.map(([id, init]) =>
-			b.const(id, /** @type {AST.Expression} */ (rewrite_reads(init, state))),
-		),
-		...[...tags.values()].map(([name, component]) =>
-			b.const(
-				name,
-				b.call(
-					context.use(/** @type {LivePropsHelper} */ (platform.dynamic)),
-					b.arrow([], component),
-				),
-			),
-		),
-	];
+	const declarations = setup.map(([id, init]) =>
+		b.const(id, /** @type {AST.Expression} */ (rewrite_reads(init, state))),
+	);
 	return {
 		...fn,
 		// A default the pattern keeps can read a prop that it doesn't.
@@ -180,11 +112,9 @@ export function read_props_live(fn, context) {
 	 *
 	 * @param {AST.Pattern} binding
 	 * @param {ReadName} read
-	 * @param {boolean} [in_setup] whether `read` has a name of the author's, so
-	 * it can't go where another scope might declare that name
 	 */
-	function bind(binding, read, in_setup = false) {
-		if (binding.type === 'Identifier' && !in_setup) {
+	function bind(binding, read) {
+		if (binding.type === 'Identifier') {
 			reads.set(binding.name, read);
 			return;
 		}
@@ -195,12 +125,13 @@ export function read_props_live(fn, context) {
 			: read();
 
 		if (target.type === 'Identifier') {
-			if (!fallback || is_primitive(fallback)) {
+			if (is_primitive(fallback)) {
 				// Reading it again gives the same value, so there is nothing to keep.
 				setup.push([target, b.arrow([], value)]);
 				reads.set(target.name, (at) => b.call(b.id(target.name, at)));
 			} else {
-				derive(target, value);
+				setup.push([target, b.call(context.use(platform.derive), b.arrow([], value))]);
+				reads.set(target.name, (at) => platform.derive.read(b.id(target.name, at)));
 			}
 			return;
 		}
@@ -226,15 +157,6 @@ export function read_props_live(fn, context) {
 			reads.set(name, (at) => b.member(platform.derive.read(b.id(derived)), b.id(name, at)));
 		}
 	}
-
-	/**
-	 * @param {AST.Identifier} id
-	 * @param {AST.Expression} value
-	 */
-	function derive(id, value) {
-		setup.push([id, b.call(context.use(platform.derive), b.arrow([], value))]);
-		reads.set(id.name, (at) => platform.derive.read(b.id(id.name, at)));
-	}
 }
 
 /**
@@ -250,7 +172,6 @@ export function check_prop_assignments({ params: [param], body }, context) {
 		...context,
 		reads: new Map(),
 		names: new Set(pattern_names(param)),
-		dynamic_tag: () => '',
 	};
 	rewrite_reads(param, state);
 	rewrite_reads(body, state);
@@ -350,13 +271,8 @@ function rewrite_reads(root, context) {
 		if (!read) return element;
 		/** @param {ESTreeJSX.TSRXJSXOpeningElement['name']} name */
 		const rewrite = (name) => {
-			const component = tag_expression(name, read);
-			return context.platform?.dynamic
-				? b.jsx_id(
-						context.dynamic_tag(tag_text(name), component),
-						/** @type {AST.NodeWithLocation} */ (name),
-					)
-				: identifier_to_jsx_name(/** @type {AST.MemberExpression} */ (component));
+			const component = /** @type {AST.MemberExpression} */ (tag_expression(name, read));
+			return identifier_to_jsx_name(component);
 		};
 		return /** @type {AST.Node} */ ({
 			...element,
@@ -390,16 +306,6 @@ function tag_expression(name, read) {
 }
 
 /**
- * @param {ESTreeJSX.TSRXJSXOpeningElement['name']} name
- * @returns {string}
- */
-function tag_text(name) {
-	return name.type === 'JSXMemberExpression'
-		? `${tag_text(name.object)}.${name.property.name}`
-		: /** @type {ESTreeJSX.JSXIdentifier} */ (name).name;
-}
-
-/**
  * What `id` is read as, at the authored name's position.
  *
  * @param {AST.Identifier | ESTreeJSX.JSXIdentifier} id
@@ -408,14 +314,6 @@ function tag_text(name) {
  */
 function read_at(id, read) {
 	return has_location(id) ? b.set_location(read(id), id, true) : read();
-}
-
-/**
- * @param {AST.AssignmentProperty} property
- * @returns {boolean}
- */
-function has_dynamic_key({ key, computed }) {
-	return computed && key.type !== 'Literal';
 }
 
 /**
