@@ -43,6 +43,7 @@ function send_json(res, status, body) {
  *   corsOrigin?: string,
  *   bearerToken?: string,
  *   enableJsonResponse?: boolean,
+ *   compilers?: import('./compile.js').CompilerImports,
  * }} [options]
  */
 export async function handleTSRXMcpNodeRequest(req, res, options = {}) {
@@ -75,7 +76,7 @@ export async function handleTSRXMcpNodeRequest(req, res, options = {}) {
 		return;
 	}
 
-	const server = createTSRXMcpServer({ remote: true });
+	const server = createTSRXMcpServer({ remote: true, compilers: options.compilers });
 	const transport = new StreamableHTTPServerTransport({
 		sessionIdGenerator: undefined,
 		enableJsonResponse: options.enableJsonResponse ?? true,

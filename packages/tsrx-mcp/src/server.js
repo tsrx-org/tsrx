@@ -205,7 +205,8 @@ export function detect_target_handler(input = {}) {
  *   loose?: boolean,
  *   includeCode?: boolean,
  *   mode?: 'client' | 'server',
- *   resolvePlatform?: boolean
+ *   resolvePlatform?: boolean,
+ *   compilers?: import('./compile.js').CompilerImports
  * }} input
  */
 export function compile_tsrx_handler(input) {
@@ -221,7 +222,8 @@ export function compile_tsrx_handler(input) {
  *   collect?: boolean,
  *   loose?: boolean,
  *   mode?: 'client' | 'server',
- *   resolvePlatform?: boolean
+ *   resolvePlatform?: boolean,
+ *   compilers?: import('./compile.js').CompilerImports
  * }} input
  */
 export function analyze_tsrx_handler(input) {
@@ -350,9 +352,13 @@ ${authoring_step}
  * Create the shared TSRX MCP server. Transports are intentionally owned by wrapper
  * packages so this package can be reused by stdio and hosted HTTP entry points.
  *
- * @param {{ remote?: boolean }} [options]
+ * @param {{
+ *   remote?: boolean,
+ *   compilers?: import('./compile.js').CompilerImports
+ * }} [options] `compilers` holds the compilers a remote server ships with.
  */
 export function createTSRXMcpServer(options = {}) {
+	const { compilers } = options;
 	const remote = options.remote === true;
 	const server = new McpServer(SERVER_INFO, {
 		instructions: remote
@@ -550,7 +556,7 @@ export function createTSRXMcpServer(options = {}) {
 		},
 		async (input) => {
 			const output = await compile_tsrx_handler(
-				remote ? { ...input, cwd: undefined, resolvePlatform: false } : input,
+				remote ? { ...input, cwd: undefined, resolvePlatform: false, compilers } : input,
 			);
 			if (remote) output.cwd = 'remote';
 			return {
@@ -620,7 +626,7 @@ export function createTSRXMcpServer(options = {}) {
 		},
 		async (input) => {
 			const output = await analyze_tsrx_handler(
-				remote ? { ...input, cwd: undefined, resolvePlatform: false } : input,
+				remote ? { ...input, cwd: undefined, resolvePlatform: false, compilers } : input,
 			);
 			if (remote) output.cwd = 'remote';
 			return {

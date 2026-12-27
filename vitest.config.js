@@ -537,7 +537,7 @@ export default defineConfig({
 			{
 				test: {
 					name: 'tsrx-mcp',
-					include: ['packages/tsrx-mcp/tests/**/*.test.js'],
+					include: ['packages/tsrx-mcp/tests/**/*.test.js', 'website-mcp/tests/**/*.test.js'],
 					environment: 'node',
 					globals: true,
 					// The first compile in a file pays for a cold `import()` of the
