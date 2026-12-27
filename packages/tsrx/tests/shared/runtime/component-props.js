@@ -77,31 +77,33 @@ const cases = [
 
 /**
  * Shared runtime suite for the props of `component` declarations across the
- * JSX targets. A target that runs a component once must read each prop where
- * the component uses it.
+ * JSX targets.
  *
  * @param {{
  *   mount: (component: any, props: Record<string, unknown>) =>
  *     Promise<(props: Record<string, unknown>) => Promise<void>>,
  *   container?: () => HTMLElement,
+ *   follows?: boolean,
  * }} options `mount` renders the component and returns how to pass it other
- * props
+ * props. `follows` is whether a component shows those: one that runs once with
+ * destructured props, as on Solid, keeps the first.
  */
 export function runComponentPropsRuntimeTests({
 	mount,
 	container = () => /** @type {any} */ (globalThis).container,
+	follows = true,
 }) {
 	describe('component props at runtime', () => {
-		it.each(cases)('follows the props of %o', async (Component, props, text, ...updates) => {
+		it.each(cases)('reads the props of %o', async (Component, props, text, ...updates) => {
 			const update = await mount(Component, props);
 			expect(container().textContent).toBe(text);
-			for (const [next, next_text] of updates) {
+			for (const [next, next_text] of follows ? updates : []) {
 				await update(next);
 				expect(container().textContent).toBe(next_text);
 			}
 		});
 
-		it('keeps the attributes of the rest up to date', async () => {
+		it.runIf(follows)('keeps the attributes of the rest up to date', async () => {
 			const update = await mount(Rest, { title: 'a', id: 'b' });
 			const attributes = () => {
 				const element = container().querySelector('p');

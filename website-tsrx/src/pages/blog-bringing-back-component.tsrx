@@ -210,8 +210,9 @@ export function BlogBringingBackComponentPage() @{
 							something, use <code>this</code> or reassign a prop.
 						</p>
 						<p>
-							If you're using Solid, you can use your props directly without losing reactivity. The
-							compiler turns <code>title</code> into <code>props.title</code> for you.
+							If you're using Solid, parameters are destructured, just like they'd be in a function.
+							To keep your props reactive, take them all with <code>...props: Props</code> and read{' '}
+							<code>props.title</code>.
 						</p>
 						<h2>What about function components?</h2>
 						<p>

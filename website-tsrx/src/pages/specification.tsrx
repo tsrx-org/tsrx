@@ -120,15 +120,9 @@ const COMPONENT_OUTPUT_EXAMPLE = [
 	'  return <input title={label} aria-label={name} {size} />;',
 	'}',
 	'',
-	'// React, Preact and Hono',
+	'// React, Preact, Solid and Hono',
 	"function Field({ label, size = 20, 'aria-label': name }) {",
 	'  return <input title={label} aria-label={name} size={size} />;',
-	'}',
-	'',
-	'// Solid',
-	'function Field(props) {',
-	'  const size = () => props.size === undefined ? 20 : props.size;',
-	"  return <input title={props.label} aria-label={props['aria-label']} size={size()} />;",
 	'}',
 ].join('\n');
 
@@ -1340,9 +1334,13 @@ export function SpecificationPage() @{
 							</ul>
 							<p class="section-body">
 								A component declaration compiles to the function component a developer would write
-								by hand, which takes the props as its one parameter. Where a host runs a component
-								once, as Solid and Vue do, what the body reads stays live: each use of a prop, its
-								default, its pattern, or the rest parameter gives the current value.
+								by hand, which takes the props as its one parameter and destructures them. On Vue,
+								whose own compiler keeps destructured props live, each use of a prop, its default,
+								its pattern, or the rest parameter gives the current value. On Solid, a parameter
+								has the value it had at setup, as a destructured prop does in a function. A
+								component whose only parameter is <code class="inline-code">...props: Props</code>{' '}
+								takes the props object itself, so <code class="inline-code">props.name</code> stays
+								reactive.
 							</p>
 							<pre class="code-block">
 								<code>{COMPONENT_OUTPUT_EXAMPLE}</code>

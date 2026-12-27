@@ -1829,27 +1829,17 @@ export interface LivePropsHelper {
 }
 
 /**
- * How a target that runs a component once, such as Solid or Vue, reads a prop
- * where the component uses it.
+ * How a target whose own compiler keeps a destructured prop live, such as Vue,
+ * reads what that compiler drops.
  */
 export interface LivePropsPlatform {
-	/** Runs a function again when what it reads changes: `createMemo`, `computed`. */
+	/** Runs a function again when what it reads changes: Vue's `computed`. */
 	derive: LivePropsHelper & {
 		/** Reads the current value of what `derive` returned. */
 		read(derived: AST.Identifier): AST.Expression;
 	};
-	/** Leaves keys out of the props and stays live: Solid's `omit`. */
-	omit?: LivePropsHelper;
-	/**
-	 * Makes a component that renders the one a function returns, and follows it:
-	 * Solid's `dynamic`. Without it, a tag that names a prop reads it as written.
-	 */
-	dynamic?: LivePropsHelper;
-	/**
-	 * For a target whose own compiler keeps a destructured prop live. Without
-	 * it, the component takes `props` and reads their members.
-	 */
-	pattern?: {
+	/** What the props pattern keeps. */
+	pattern: {
 		/** The key the pattern reads a prop by. */
 		key(property: AST.AssignmentProperty): AST.AssignmentProperty['key'];
 		/** Whether that compiler keeps this binding live; `names` are all the parameters bind. */
@@ -1860,7 +1850,7 @@ export interface LivePropsPlatform {
 export interface ComponentLoweringOptions {
 	/** For type-only output, which checks the props of a component with `...rest`, and render types. */
 	typeOnly?: boolean;
-	/** For a target that runs a component once. */
+	/** For a target whose own compiler keeps a destructured prop live. */
 	liveProps?: LivePropsPlatform;
 	/** Collects errors instead of throwing the first. */
 	errors?: CompileError[];
