@@ -25,7 +25,8 @@ export interface TsrxReactTurbopackOptions {
 
 export interface TsrxReactTurbopackLoader {
 	loader: string;
-	options: TsrxReactTurbopackOptions;
+	/** The helper sets `cssDataUrl` in projects without an `app` folder. */
+	options: TsrxReactTurbopackOptions & { cssDataUrl?: boolean };
 }
 
 export interface TsrxReactTurbopackRule {

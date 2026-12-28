@@ -1,5 +1,6 @@
 /** @import { Platform, RuntimeImportMode } from '@tsrx/react' */
 
+import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validatePlatform } from '@tsrx/core';
@@ -53,14 +54,21 @@ const PLATFORM_SOURCE_GLOBS = [
  * @typedef {{ runtimeImports?: RuntimeImportMode, platform?: Platform, tsconfig?: string }} TsrxReactTurbopackOptions
  */
 
-/** @param {TsrxReactTurbopackOptions} options @returns {TsrxReactTurbopackOptions} */
+/**
+ * `cssDataUrl` makes the JS loader import a module's CSS as a `data:` URL
+ * instead of from the sibling CSS resource.
+ *
+ * @typedef {TsrxReactTurbopackOptions & { cssDataUrl?: boolean }} LoaderOptions
+ */
+
+/** @param {LoaderOptions} options @returns {LoaderOptions} */
 function normalize_options(options) {
 	return { ...options, platform: validatePlatform(options.platform) };
 }
 
 /**
- * @param {TsrxReactTurbopackOptions} [options]
- * @returns {{ condition: { all: any[] }, loaders: Array<string | { loader: string, options: TsrxReactTurbopackOptions }>, as: string }}
+ * @param {LoaderOptions} [options]
+ * @returns {{ condition: { all: any[] }, loaders: Array<string | { loader: string, options: LoaderOptions }>, as: string }}
  */
 export function create_tsrx_react_turbopack_rule(options = {}) {
 	options = normalize_options(options);
@@ -125,16 +133,35 @@ export function create_tsrx_react_turbopack_css_rule(options = {}) {
 
 /**
  * Preserve the original string loader shape unless the caller has compiler
- * options that Turbopack needs to pass into the loader.
+ * options that Turbopack needs to pass into the loader. Next rejects options
+ * that JSON does not preserve, such as `platform: undefined`.
  *
  * @param {string} loader
- * @param {TsrxReactTurbopackOptions} options
- * @returns {string | { loader: string, options: TsrxReactTurbopackOptions }}
+ * @param {LoaderOptions} options
+ * @returns {string | { loader: string, options: LoaderOptions }}
  */
 function with_loader_options(loader, options) {
-	return options.runtimeImports === undefined && options.platform === undefined
+	return options.runtimeImports === undefined &&
+		options.platform === undefined &&
+		!options.cssDataUrl
 		? loader
-		: { loader, options };
+		: { loader, options: JSON.parse(JSON.stringify(options)) };
+}
+
+/**
+ * Whether Next runs from a project folder with an `app` folder, which can also
+ * be in `src`. Next does not tell a config where the project is, and commands
+ * such as `next build ./web` run from another folder, so a folder without a
+ * Next config is not taken for the project.
+ *
+ * @returns {boolean}
+ */
+function has_app_dir() {
+	const root = process.cwd();
+	return (
+		['app', 'src/app'].some((dir) => existsSync(path.join(root, dir))) &&
+		readdirSync(root).some((name) => name.startsWith('next.config.'))
+	);
 }
 
 /** @param {TsrxReactTurbopackOptions} options */
@@ -166,7 +193,10 @@ function merge_tsrx_rule(existing_rule, options) {
 	const rules = [
 		// Renames the module, so it must run before the compile rule.
 		create_tsrx_react_turbopack_client_rule(),
-		create_tsrx_react_turbopack_rule(options),
+		// Without an `app` folder, Next rejects global CSS imported outside
+		// `pages/_app`, unless it is a `data:` URL. The App Router links that CSS
+		// too, but source maps and CSS errors then name a hash instead of the file.
+		create_tsrx_react_turbopack_rule(has_app_dir() ? options : { ...options, cssDataUrl: true }),
 		create_tsrx_react_turbopack_css_rule(options),
 	];
 	if (!existing_rule) return rules;
@@ -178,10 +208,11 @@ function merge_tsrx_rule(existing_rule, options) {
  * config object.
  *
  * The helper installs loader-backed `*.tsrx` rules that compile TSRX to TSX,
- * route component-local `<style>` blocks through a sibling virtual CSS import,
- * give `'use client'` modules a client boundary module Next can reference,
- * and then hand the TSX output back to Turbopack so Next's React pipeline can
- * finish the JSX transform.
+ * route component-local `<style>` blocks through a sibling virtual CSS import
+ * (a `data:` URL import in a project without an `app` folder), give
+ * `'use client'` modules a client boundary module Next can reference, and then
+ * hand the TSX output back to Turbopack so Next's React pipeline can finish the
+ * JSX transform.
  *
  * @param {NextTurbopackConfig} [next_config]
  * @param {TsrxReactTurbopackOptions} [options]

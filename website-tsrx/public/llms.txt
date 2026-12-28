@@ -472,7 +472,9 @@ React pipeline can handle the final JSX transform. When a component contains a
 local `<style>` block, the loader injects a sibling `?tsrx-css&lang.css`
 import, and the second Turbopack rule re-runs the compiler to extract the
 scoped CSS and hands it back to Turbopack as a `*.css` module, so Next links
-the stylesheet into App Router pages.
+the stylesheet into the page. In a project without an `app` folder, the loader
+imports the CSS as a `data:` URL instead, because Next rejects the sibling
+import there.
 
 ```ts
 // next.config.ts

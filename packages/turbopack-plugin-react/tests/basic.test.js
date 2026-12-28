@@ -1,6 +1,9 @@
 /** @import { RuntimeImportMode } from '@tsrx/react' */
 
-import { describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
 import tsrx_react_turbopack_client_boundary_loader from '../src/client-boundary-loader.js';
 import tsrx_react_turbopack_css_loader from '../src/css-loader.js';
 import tsrx_react_turbopack_loader from '../src/loader.js';
@@ -13,7 +16,7 @@ import {
 
 /**
  * @param {string} resourcePath
- * @param {{ runtimeImports?: RuntimeImportMode }} [options]
+ * @param {{ runtimeImports?: RuntimeImportMode, cssDataUrl?: boolean }} [options]
  * @returns {{ context: object, promise: Promise<{ err: unknown, output: string | null, map: unknown }> }}
  */
 function create_loader_context(resourcePath, options = {}) {
@@ -38,6 +41,28 @@ function create_loader_context(resourcePath, options = {}) {
 		},
 	};
 	return { context, promise };
+}
+
+/**
+ * Calls the config helper from a folder with the given files. A name that ends
+ * with `/` is a folder.
+ *
+ * @param {string[]} files
+ * @param {Parameters<typeof tsrxReactTurbopack>} args
+ */
+function configure_project(files, ...args) {
+	const root = mkdtempSync(path.join(os.tmpdir(), 'tsrx-turbopack-'));
+	const cwd = vi.spyOn(process, 'cwd').mockReturnValue(root);
+	try {
+		for (const file of files) {
+			if (file.endsWith('/')) mkdirSync(path.join(root, file), { recursive: true });
+			else writeFileSync(path.join(root, file), '');
+		}
+		return tsrxReactTurbopack(...args);
+	} finally {
+		cwd.mockRestore();
+		rmSync(root, { recursive: true, force: true });
+	}
 }
 
 describe('@tsrx/turbopack-plugin-react loader', () => {
@@ -206,6 +231,37 @@ describe('@tsrx/turbopack-plugin-react loader', () => {
 		expect(output.indexOf("'use client';")).toBeLessThan(
 			output.indexOf('import "./App.tsrx?tsrx-css&lang.css";'),
 		);
+	});
+
+	it('imports the css as a data URL after the module imports when cssDataUrl is set', async () => {
+		const source = `'use client';
+			import { theme } from './theme.tsrx';
+
+			export function App() @{
+				<>
+				<div class="card">{'Hello world'}</div>
+
+				<style apply={theme}>
+					.card::after {
+						content: 'é "日本"';
+					}
+				</style>
+				</>
+			}`;
+		const js = create_loader_context('/virtual/App.tsrx', { cssDataUrl: true });
+		const css = create_loader_context('/virtual/App.tsrx');
+
+		tsrx_react_turbopack_loader.call(js.context, source);
+		tsrx_react_turbopack_css_loader.call(css.context, source);
+
+		const { err, output } = await js.promise;
+
+		expect(err).toBeNull();
+		expect(output.startsWith("'use client';")).toBe(true);
+		expect(output).not.toContain('?tsrx-css');
+		const [, data] = output.match(/\nimport "data:text\/css;base64,([^"]+)";\n$/);
+		expect(Buffer.from(data, 'base64').toString()).toBe((await css.promise).output);
+		expect(output.indexOf('./theme.tsrx')).toBeLessThan(output.indexOf('data:text/css'));
 	});
 
 	it('forwards direct runtime imports to the compiler', async () => {
@@ -472,11 +528,29 @@ describe('@tsrx/turbopack-plugin-react config helper', () => {
 	});
 
 	it('passes runtime import options to both loaders', () => {
-		const config = tsrxReactTurbopack({}, { runtimeImports: 'direct' });
+		const config = configure_project(['next.config.mjs', 'app/'], {}, { runtimeImports: 'direct' });
 		const rules = config.turbopack.rules['*.tsrx'];
 
-		expect(rules[1].loaders[0].options).toEqual({ runtimeImports: 'direct' });
-		expect(rules[2].loaders[0].options).toEqual({ runtimeImports: 'direct' });
+		// Next rejects options that JSON does not preserve, such as `platform: undefined`.
+		expect(rules[1].loaders[0].options).toStrictEqual({ runtimeImports: 'direct' });
+		expect(rules[2].loaders[0].options).toStrictEqual({ runtimeImports: 'direct' });
+	});
+
+	// Next rejects global CSS outside `pages/_app` when there is no `app` folder.
+	it('imports css as data URLs only in projects without an app folder', () => {
+		/** @param {string[]} files */
+		const get_loader = (files) => configure_project(files).turbopack.rules['*.tsrx'][1].loaders[0];
+		const [sibling_loader] = create_tsrx_react_turbopack_rule().loaders;
+
+		expect(get_loader(['next.config.mjs', 'pages/']).options).toStrictEqual({ cssDataUrl: true });
+		expect(get_loader(['next.config.ts', 'src/pages/']).options).toStrictEqual({
+			cssDataUrl: true,
+		});
+		expect(get_loader(['next.config.mjs', 'app/'])).toBe(sibling_loader);
+		expect(get_loader(['next.config.ts', 'src/app/'])).toBe(sibling_loader);
+		expect(get_loader(['next.config.js', 'pages/', 'app/'])).toBe(sibling_loader);
+		// `next build ./web` in a folder where `app` is something else.
+		expect(get_loader(['app/', 'web/']).options).toStrictEqual({ cssDataUrl: true });
 	});
 
 	it('prepends the tsrx rule when a user already configured one', () => {
