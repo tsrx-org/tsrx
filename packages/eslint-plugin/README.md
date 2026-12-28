@@ -90,7 +90,9 @@ after `tsrx.configs.react`.
 - `tsrx/no-return-in-component` is a deprecated no-op retained for compatibility.
 - `tsrx/no-unused-vars` is ESLint's `no-unused-vars`, except that its suggestion
   for an unused `@for` index removes the whole `; index i` clause. The core rule's
-  suggestion deletes only the name and leaves `index )`, which doesn't parse.
+  suggestion deletes only the name and leaves `index )`, which doesn't parse. For
+  an unused parameter of a `component`, it removes the whole parameter, and
+  `ignoreRestSiblings` allows one beside a `...rest`, as it does in a function.
 - `tsrx/no-await-in-loop` is ESLint's `no-await-in-loop`, and also reports an
   `await` in a `@for` key, which runs once per item, as the body does.
 - `tsrx/no-unreachable` is ESLint's `no-unreachable`, with the arms of a `@switch`

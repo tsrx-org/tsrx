@@ -17,6 +17,8 @@ const ruleTester = new RuleTester({
 
 ruleTester.run('require-statement-container-body', rule, {
 	valid: [
+		`component Title(text: string) @{ <h2>{text}</h2> }`,
+		`component Title(text: string) renders Heading { return <Heading>{text}</Heading>; }`,
 		{
 			code: `
 				export function UserBadge({ user }: UserBadgeProps): JSX.Element @{
@@ -115,6 +117,20 @@ ruleTester.run('require-statement-container-body', rule, {
 		},
 	],
 	invalid: [
+		{
+			// A component always has an output, with or without a `renders` clause.
+			code: `
+				component Title(text: string) {
+					<h2>{text}</h2>
+				}
+			`,
+			output: `
+				component Title(text: string) @{
+					<h2>{text}</h2>
+				}
+			`,
+			errors: [{ messageId: 'requireStatementContainerBody' }],
+		},
 		{
 			code: `
 				export function UserBadge({ user }: UserBadgeProps): JSX.Element {

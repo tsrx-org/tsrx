@@ -3,6 +3,7 @@ import type { AST, Linter } from 'eslint';
 import {
 	analyzeTsrx as analyze_tsrx,
 	DIAGNOSTIC_CODES,
+	lowerComponents as lower_components,
 	parseModule as parse_module,
 	TS_ERRORS,
 } from '@tsrx/core';
@@ -38,6 +39,9 @@ const visitorKeys: Record<string, string[]> = {
 	JSXSwitchCase: ['test', 'consequent'],
 	JSXTryExpression: ['block', 'pending', 'handler', 'finalizer'],
 	JSXCodeBlock: ['body', 'render'],
+	// Not its `name`, the prop's: scope analysis would define it as a variable, and
+	// in `title: string` it is the same word as `local`, which rules would see twice.
+	ComponentParameter: ['local'],
 	StyleSheet: [],
 	ForOfStatement: ['left', 'right', 'body'],
 	// eslint-scope's default keys leave out `pending`, so without this, scope
@@ -267,6 +271,27 @@ function mirror_tag_expression(node: any): any {
 }
 
 /**
+ * Turns a `component` into the function it compiles to, so that ESLint's code
+ * path and scope analysis and the rules for functions read it: a
+ * `FunctionDeclaration` with `component: true`, and its `renders` clause as the
+ * return type. The parameters keep their own nodes. As the object pattern they
+ * compile to, they would crash the rules that look for its braces. As the
+ * variables in them, they would lose their types to the fix of
+ * `@typescript-eslint/no-inferrable-types`, and an unused one before a used one
+ * wouldn't be reported.
+ */
+function component_to_function(node: any): void {
+	const { rendersType } = node;
+	delete node.rendersType;
+	node.type = 'FunctionDeclaration';
+	node.component = true;
+	if (rendersType) {
+		const { start, end } = rendersType;
+		node.returnType = { type: 'TSTypeAnnotation', typeAnnotation: rendersType, start, end };
+	}
+}
+
+/**
  * Keep this hook for small ESLint-only AST normalizations. Returns the `JSXText`
  * nodes, which each get a token of their own.
  */
@@ -284,6 +309,8 @@ function normalize_tsrx_ast_for_eslint(ast: any, code: string): Span[] {
 		if (node.type === 'JSXStyleElement' && node.metadata?.styleApplies) {
 			delete node.metadata.styleApplies;
 		}
+
+		if (node.type === 'ComponentDeclaration') component_to_function(node);
 
 		// ESLint's code path analysis handles every `SwitchCase` as a case of a
 		// `switch` statement and throws on one inside `@switch`. `@case` bodies
@@ -686,6 +713,15 @@ const JUMP_TARGET_CODES = new Set([
 	TS_ERRORS.CONTINUE_LABEL_NOT_LOOP.code,
 ]);
 
+/** The mistakes in a `component` declaration or a `renders` type. */
+const COMPONENT_CODES = new Set<string>([
+	DIAGNOSTIC_CODES.COMPONENT_DECLARATION,
+	DIAGNOSTIC_CODES.COMPONENT_PARAMETER,
+	DIAGNOSTIC_CODES.RENDERS_TYPE,
+	DIAGNOSTIC_CODES.COMPONENT_NESTED,
+	DIAGNOSTIC_CODES.COMPONENT_THIS,
+]);
+
 /**
  * The collected errors ESLint reports as a parse error: broken markup, a
  * directive's clause that no directive takes (TSRX1012), which the parser
@@ -702,6 +738,7 @@ function is_fatal_parser_diagnostic(error: any): boolean {
 		// A `break` or `continue` with no target, which the parser used to throw,
 		// as espree does.
 		JUMP_TARGET_CODES.has(error?.code) ||
+		COMPONENT_CODES.has(error?.code) ||
 		error?.code === TS_ERRORS.JSX_NAME_UNICODE_ESCAPE.code ||
 		error?.code === TS_ERRORS.IDENTIFIER_EXPECTED.code ||
 		error?.code === TS_ERRORS.TOKEN_EXPECTED.code ||
@@ -772,7 +809,10 @@ export function parseForESLint(code: string, options?: Linter.ParserOptions): Pa
 		const lexer_tokens = ast.tsrx_tokens;
 		delete ast.tsrx_tokens;
 		delete ast.tsrx_keyword_tokens;
-		analyze_tsrx(ast, options?.filePath || 'ESLintParser.tsrx', {
+		const filename = options?.filePath || 'ESLintParser.tsrx';
+		// The analysis takes components as functions. Lowering them checks their rules
+		// and leaves `ast` as it is written.
+		analyze_tsrx(lower_components(ast, filename, { errors, comments }), filename, {
 			collect: true,
 			errors,
 			comments,

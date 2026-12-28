@@ -78,7 +78,8 @@ const rule: Rule.RuleModule = {
 	},
 	create(context) {
 		function check_function(node: AST.Node) {
-			if (!(node as AnyNode).returnType) {
+			// The ESLint parser marks a `component`, which always has an output.
+			if (!(node as AnyNode).returnType && !(node as AnyNode).component) {
 				return;
 			}
 

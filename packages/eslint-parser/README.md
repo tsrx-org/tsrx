@@ -81,9 +81,25 @@ keeps `isDynamic: true`. The expression container moves to `tagExpression`, wher
 rules still lint the code and scope analysis reads it, so `no-unused-vars` and
 `no-undef` see the variables it uses.
 
+### Component Declarations
+
+Rules read a `component` as the function it compiles to: a `FunctionDeclaration`
+with `component: true`, and its `renders` clause as the `returnType`. So the rules
+for functions cover it, such as `no-unreachable`, `no-shadow` and
+`react-hooks/rules-of-hooks`. Its `params` are one `ComponentParameter` for each
+prop, with the prop's name in `name` and the variable or pattern in `local`, and a
+`RestElement` for the others. They aren't the object pattern that the function
+takes, because the source has no braces where rules such as `object-curly-spacing`
+look for them.
+
+The errors for component declarations and `renders` types (`TSRX4004` to
+`TSRX4006`, `TSRX4008` and `TSRX4009`), such as a name in lowercase or `this`, are
+parse errors. Some other errors that a build reports, such as two parameters for
+one variable, are not, in a component as in a function.
+
 ### Rule Fixes TSRX Can't Take
 
-Some `eslint-plugin-react` fixes write JSX that TSRX reads differently than TSX
+Some `eslint-plugin-react` fixes write code that TSRX reads differently than TSX
 does. The parser can't prevent them:
 
 - `react/jsx-curly-brace-presence` unwraps a string child into text. TSRX text can
@@ -97,6 +113,11 @@ does. The parser can't prevent them:
   neither TSRX nor TypeScript reads as a closing tag. With
   `afterOpening: 'always'` it writes `< br />`, which TSRX reads as text inside an
   element. Keep both options at `'never'`, their default.
+- `react/function-component-definition` with `namedComponents` set to
+  `'arrow-function'` or `'function-expression'` rewrites a `component` whose body
+  is `{ … }` as one, with the component's parameters. Keep it at its default,
+  `'function-declaration'`. `func-style` with `'expression'` reports a `component`
+  too, but has no fix.
 
 ## Supported Syntax
 
@@ -105,6 +126,7 @@ The parser supports TSRX syntax including:
 - Native TSRX elements and fragments as JavaScript expressions
 - JSX statement containers with `@{ ... }` for setup plus one rendered output
 - Template directives like `@if`, `@for`, `@switch`, and `@try`
+- `component` declarations and `renders` types
 - Function components that return TSRX, TSX, or standard JavaScript values
 - All standard JavaScript/TypeScript syntax
 
@@ -144,7 +166,10 @@ on ESLint 10, whose `js.configs.recommended` turns on `no-useless-assignment`,
 
 - `no-unused-vars` reports an unused `@for` index, but its "Remove unused
   variable" suggestion deletes only the name, and `index )` doesn't parse.
-  `tsrx/no-unused-vars` removes the whole `; index i` clause.
+  `tsrx/no-unused-vars` removes the whole `; index i` clause. For a parameter of a
+  `component`, the core suggestion can leave `'aria-label' as ` or `= 'm'`, and
+  `ignoreRestSiblings` has no effect. The TSRX rule removes the whole parameter
+  and follows the option.
 - `no-await-in-loop` doesn't report an `await` in a `@for` key, though the key
   runs once per item. `tsrx/no-await-in-loop` does: use it for `.tsrx` files if
   you turn on `no-await-in-loop`.
@@ -201,6 +226,12 @@ No TSRX rule covers these:
   the `@catch`. Hono's DOM compiler rejects one that awaits, and Solid and Vue
   reject both.
 
+- `max-params` counts each prop of a `component`, since each is a parameter.
+- `indent` doesn't check the lines that a `component`'s parameters start on,
+  except for `...rest`. It skips nodes it doesn't know.
+- `@typescript-eslint/explicit-function-return-type` and
+  `@typescript-eslint/explicit-module-boundary-types` report a `component` without
+  a `renders` clause, which has no other return type to write.
 - `curly` with `multi` or `multi-or-nest` removes the braces from an `@if`,
   `@else`, `@else if` or `@for` body that holds a single statement, such as
   `@if (n) { throw error; }`. TSRX needs them, so `--fix` leaves a file that

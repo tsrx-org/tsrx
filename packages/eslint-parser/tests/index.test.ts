@@ -1098,4 +1098,205 @@ export function Icon({ icons }) @{
 	<{ as } class="box">{'hi'}</{ as }>
 }`);
 	});
+
+	it('gives ESLint a component as a function, at the places in the source', () => {
+		const code = `export default component Field<T extends Item>(
+	label: string,
+	hint?: string,
+	size: 'm' | 'l' = 'm',
+	'aria-label' as ariaLabel?: string,
+	range as { min, max }: Range,
+	...rest: InputProps
+) renders? (Header | ui.Banner) {
+	return <input title={label} {...rest} />;
+}`;
+		const { ast, visitorKeys } = parseForESLint(code, { filePath: 'App.tsrx' });
+		const text = (node: any) => code.slice(...(node.range as [number, number]));
+		const component = (ast as any).body[0].declaration;
+		expect(component).toMatchObject({
+			type: 'FunctionDeclaration',
+			component: true,
+			id: { name: 'Field' },
+			returnType: { typeAnnotation: { type: 'TSTypeOperator', operator: 'renders?' } },
+			body: { type: 'BlockStatement' },
+		});
+		expect(text(component)).toBe(code.slice('export default '.length));
+		expect(text(component.returnType)).toBe('renders? (Header | ui.Banner)');
+
+		expect(component.params.map((param: any) => [param.type, text(param)])).toEqual([
+			['ComponentParameter', 'label: string'],
+			['ComponentParameter', 'hint?: string'],
+			['ComponentParameter', "size: 'm' | 'l' = 'm'"],
+			['ComponentParameter', "'aria-label' as ariaLabel?: string"],
+			['ComponentParameter', 'range as { min, max }: Range'],
+			['RestElement', '...rest: InputProps'],
+		]);
+
+		// ESLint visits each word once, inside its parent.
+		const names: string[] = [];
+		const visit = (node: any, parent: any) => {
+			if (typeof node?.type !== 'string') return;
+			expect(node.range[0]).toBeGreaterThanOrEqual(parent.range[0]);
+			expect(node.range[1]).toBeLessThanOrEqual(parent.range[1]);
+			const [before] = code.slice(0, node.range[0]).split('\n').slice(-1);
+			expect(node.loc.start).toMatchObject({
+				line: code.slice(0, node.range[0]).split('\n').length,
+				column: before.length,
+			});
+			if (node.type === 'Identifier') names.push(node.name);
+			for (const key of visitorKeys![node.type] ?? Object.keys(node)) {
+				for (const child of [node[key]].flat()) visit(child, node);
+			}
+		};
+		visit(component, component);
+		expect(names.join(' ')).toBe(
+			'Field T Item label hint size ariaLabel min min max max Range rest InputProps ' +
+				'Header ui Banner label rest',
+		);
+	});
+
+	it('resolves the names of a component as those of a function', () => {
+		const code = `import { Header, Unused, SIZE } from './header';
+component Local(title: string) @{ <h2>{title}</h2> }
+component Dead() @{ <i /> }
+export component Field<T extends Node>(
+	label: string,
+	hint?: string,
+	size: number = SIZE,
+	'aria-label' as ariaLabel?: string,
+	range as { min, max }: Range,
+	children: T,
+	...rest: InputProps
+) renders T {
+	const list = [1].map((label) => label + min);
+	return <Header {label} aria-label={ariaLabel} {...rest}><Local title={list} />{children}</Header>;
+}`;
+		expect(
+			lint(code, {
+				languageOptions: { parser, parserOptions: { ecmaFeatures: { jsx: true } } },
+				rules: {
+					'no-undef': 'error',
+					'no-unused-vars': 'error',
+					'no-shadow': 'error',
+					'no-redeclare': 'error',
+				},
+			}),
+		).toEqual([
+			"1: no-unused-vars: 'Unused' is defined but never used.",
+			"3: no-unused-vars: 'Dead' is defined but never used.",
+			// Unlike a function's own parameters, whatever follows them.
+			"6: no-unused-vars: 'hint' is defined but never used.",
+			"7: no-unused-vars: 'size' is assigned a value but never used.",
+			"9: no-unused-vars: 'max' is defined but never used.",
+			"13: no-shadow: 'label' is already declared in the upper scope on line 5 column 2.",
+		]);
+		// As for a function, rules report a name declared twice.
+		const twice = `export component A(a: string, a: string) @{ <b title={missing}>{a}</b> }`;
+		expect(lint(twice, { rules: { 'no-redeclare': 'error', 'no-undef': 'error' } })).toEqual([
+			"1: no-redeclare: 'a' is already defined.",
+			"1: no-undef: 'missing' is not defined.",
+		]);
+	});
+
+	it('gives a component the code path of a function', () => {
+		const code = `export component A(a: string, b: string = 'b', c: string) {
+	if (a) return null;
+	return <b title={b}>{c}</b>;
+	c();
+}
+export const after = 1;`;
+		expect(
+			lint(code, {
+				rules: {
+					'no-unreachable': 'error',
+					'consistent-return': 'error',
+					'default-param-last': 'error',
+				},
+			}),
+		).toEqual(['4: no-unreachable: Unreachable code.']);
+	});
+
+	it('lets rules fix the parameters of a component without breaking it', () => {
+		// As an object pattern, the parameters crashed rules that look for its braces,
+		// and others took the parentheses for them.
+		const code = `export component Header(title: string) renders Title @{
+	<Title {title} />
+}
+export component Field(
+	'aria-label' as label: string,
+	hint: string
+) @{
+	<b title={label}>{hint}</b>
+}`;
+		const { output, messages } = new Linter().verifyAndFix(
+			code,
+			{
+				files: ['**/*.tsrx'],
+				languageOptions: { parser },
+				rules: {
+					indent: ['error', 'tab', { ignoredNodes: ['JSXAttribute[shorthand=true]'] }],
+					'object-curly-newline': 'error',
+					'object-curly-spacing': ['error', 'always'],
+					'no-extra-parens': 'error',
+					'function-paren-newline': 'error',
+					'comma-dangle': ['error', 'always-multiline'],
+				},
+			},
+			'App.tsrx',
+		);
+		expect(messages).toEqual([]);
+		expect(output).toBe(code.replace('hint: string\n', 'hint: string,\n'));
+	});
+
+	it('adds no comma after the rest parameter of a component', () => {
+		const code = `export component Link(
+	href: string,
+	...rest: LinkProps
+) @{
+	<a {href} {...rest} />
+}`;
+		for (const option of ['always', 'always-multiline']) {
+			expect(lint(code, { rules: { 'comma-dangle': ['error', option] } }), option).toEqual([]);
+		}
+	});
+
+	it.each([
+		['component header() @{ <b /> }', 11, "A component's name starts with a capital letter"],
+		["component A(a: string, 'a' as b: string) @{ <b /> }", 24, "already has a prop named 'a'"],
+		['component A(a) @{ <b /> }', 13, 'A component parameter needs a type.'],
+		['component A({ a }: Props) @{ <b /> }', 13, 'Each parameter of a component is one prop.'],
+		['component A(class: string) @{ <b /> }', 13, "'class' can't be a variable's name."],
+		['component A(...[a]: string[]) @{ <b /> }', 16, "The other props aren't a list."],
+		["component A(a: string) { a = 'b'; return a; }", 26, "'a' is a prop"],
+		['async component A() @{ <b /> }', 1, "'async' can't be used on a component."],
+		['component A(): Node @{ <b /> }', 14, 'A component has no return type.'],
+		["component A() renders 'b' @{ <b /> }", 23, "'renders' takes a component's name"],
+		['component A() renders B | C @{ <b /> }', 25, "A union after 'renders' needs parentheses"],
+		[
+			'function a(): renders B { return <B />; }',
+			15,
+			'Only a component can declare what it renders.',
+		],
+		['component A() { component B() @{ <b /> } return <B />; }', 27, "'B' is declared in another"],
+		['component A() @{ <b>{this.a}</b> }', 22, "A component has no 'this'."],
+	])('reports a mistake in a component as a parse error: %s', (code, column, message) => {
+		expect(
+			new Linter().verify(
+				`\n${code}`,
+				{ files: ['**/*.tsrx'], languageOptions: { parser } },
+				'App.tsrx',
+			),
+		).toEqual([
+			expect.objectContaining({
+				fatal: true,
+				line: 2,
+				column,
+				message: expect.stringContaining(message),
+			}),
+		]);
+	});
+
+	it('reads renders types outside a component', () => {
+		expect(lint('export type Slot = renders? (Header | Banner);')).toEqual([]);
+	});
 });
