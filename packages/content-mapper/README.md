@@ -213,18 +213,74 @@ Under `--declaration`, native TypeScript emits `Component.d.tsrx.ts` (plus `.map
 next to `main.d.ts` and keeps `./Component.tsrx` in import specifiers. `<script>`
 bodies add no declaration files.
 
-- A project that references a `.tsrx` library through `references` (`tsc --build`)
-  must declare the content mapper as well, so that TypeScript knows `.tsrx` inputs
-  and redirects `lib/Component.tsrx` to `lib/dist/Component.d.tsrx.ts`. Without
-  it, the `./Component.tsrx` specifier inside the library's `index.d.ts` fails to
-  resolve and, under `skipLibCheck`, the export silently becomes `any`.
+- Before TypeScript 7.1.2, a project that references a `.tsrx` library through
+  `references` (`tsc --build`) must declare the content mapper as well, so that
+  TypeScript knows `.tsrx` inputs and redirects `lib/Component.tsrx` to
+  `lib/dist/Component.d.tsrx.ts`. Without it, the `./Component.tsrx` specifier
+  inside the library's `index.d.ts` fails to resolve and, under `skipLibCheck`,
+  the export silently becomes `any`.
 - A project that consumes published declarations without the mapper needs
   `allowArbitraryExtensions: true`, which makes TypeScript resolve
   `./Component.tsrx` to `Component.d.tsrx.ts`. Emitted declarations are plain
   TypeScript and re-check with TypeScript 5 or 7 this way.
-- microsoft/TypeScript#64120 (`outputExtension`) will let a build that compiles
-  `.tsrx` to `.js` emit `Component.d.ts` instead; do not design around the current
-  naming.
+- A build that compiles `Component.tsrx` to `Component.js` can have
+  `Component.d.ts` instead, as described below.
+
+#### Declarations for compiled JavaScript
+
+Set `outputExtensions` on the mapper entry and `rewriteRelativeImportExtensions`
+in `compilerOptions`. Put both in a tsconfig that only emits declarations:
+
+```jsonc
+// tsconfig.build.json
+{
+  "extends": "./tsconfig.json",
+  // Replaces the inherited entry, so repeat its "options" if it has any.
+  "contentMappers": [
+    {
+      "package": "@tsrx/content-mapper",
+      "extensions": [".tsrx"],
+      "outputExtensions": { ".tsrx": ".js" },
+    },
+  ],
+  "compilerOptions": {
+    "rewriteRelativeImportExtensions": true,
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "outDir": "dist",
+  },
+}
+```
+
+```sh
+tsc --runExternalCode -p tsconfig.build.json
+```
+
+TypeScript emits `Component.d.ts`, and writes `./Component.js` where the source
+imports `./Component.tsrx`. A consumer of these declarations needs neither the
+mapper nor `allowArbitraryExtensions` (TypeScript 5.9, 6 and 7), and declaration
+maps still point at `Component.tsrx`.
+
+- This needs TypeScript `7.1.0-dev.20261014.1` or newer (`7.1.0-beta`, `7.1.1-rc`
+  and `7.1.2` have it; microsoft/TypeScript#64581). An older build ignores
+  `outputExtensions` without an error.
+- `outputExtensions` without `rewriteRelativeImportExtensions` is an error
+  (TS18120).
+- TypeScript writes no JavaScript for `.tsrx` files. Your build has to write
+  `Component.js` next to `Component.d.ts`.
+- Import `.tsrx` files by relative path. Through a `paths` alias the import
+  reports TS2877.
+- `Component.tsrx` next to `Component.ts` reports TS5056, because both would emit
+  `Component.d.ts`.
+- `tsrx-tsc` on TypeScript 5.9 or 6 reports TS2876 on relative `.tsrx` imports
+  under `rewriteRelativeImportExtensions`, so leave it out of a tsconfig that
+  those versions check.
+- Do not set `outputExtensions` in a project that another lists in `references`.
+  TypeScript resolves the `./Component.js` of its declarations from the source
+  folder, where there is only `Component.tsrx`, so the export becomes `any` under
+  `skipLibCheck` (TS2307 without it), with or without the mapper in the
+  referencing project. Reading the built declarations without `references` works.
 
 ### Editors
 

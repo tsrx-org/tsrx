@@ -3,8 +3,13 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MAPPER_CODES } from '@tsrx/core/diagnostics';
 import {
+	compare_typescript_versions,
+	MINIMUM_NATIVE_TYPESCRIPT_VERSION,
+} from '@tsrx/typescript-plugin/src/typescript-version.js';
+import {
 	consumer_fixture_files,
 	create_native_workspace,
+	native_tsc_path,
 	parse_tsc_output,
 	run_native_tsc,
 } from './fixture-utils.js';
@@ -55,6 +60,40 @@ const emit_options = {
 	outDir: 'dist',
 };
 
+/**
+ * Whether the native build under test reads `outputExtensions` on a content mapper
+ * entry (microsoft/TypeScript#64581). Older builds, which `TSRX_NATIVE_TSC` can
+ * point the suite at, ignore it.
+ */
+function supports_output_extensions() {
+	const manifest = path.join(path.dirname(path.dirname(native_tsc_path())), 'package.json');
+	const version = fs.existsSync(manifest)
+		? JSON.parse(fs.readFileSync(manifest, 'utf8')).version
+		: MINIMUM_NATIVE_TYPESCRIPT_VERSION;
+	return compare_typescript_versions(version, '7.1.0-dev.20261014.1') >= 0;
+}
+
+/**
+ * Check a project that has no content mapper, on classic TypeScript 5 and on
+ * native TypeScript 7.
+ * @param {string} dir
+ */
+function check_without_mapper(dir) {
+	const args = ['-p', 'tsconfig.json', '--pretty', 'false'];
+	const classic = spawnSync(process.execPath, [classic_tsc, ...args], {
+		cwd: dir,
+		encoding: 'utf8',
+	});
+	return [
+		{
+			label: 'classic TypeScript 5',
+			status: classic.status,
+			output: classic.stdout + classic.stderr,
+		},
+		{ label: 'native TypeScript 7 without the mapper', ...run_native_tsc(dir, args) },
+	];
+}
+
 describe('native tsc declaration emit', () => {
 	it('emits Component.d.tsrx.ts declarations with maps; <script> bodies add no declaration files', () => {
 		const dir = workspace(with_native_options(passing_consumer_files(), emit_options));
@@ -88,7 +127,7 @@ describe('native tsc declaration emit', () => {
 		expect(panel).not.toContain('analyticsEnabled');
 
 		const button = fs.readFileSync(path.join(dir, 'dist', 'Button.d.tsrx.ts'), 'utf8');
-		// Specifiers keep pointing at the .tsrx module (TS#64120 tracks `outputExtension`).
+		// Without `outputExtensions`, specifiers keep pointing at the .tsrx module.
 		expect(button).toContain("from './Panel.tsrx'");
 
 		const map = JSON.parse(fs.readFileSync(path.join(dir, 'dist', 'Panel.d.tsrx.ts.map'), 'utf8'));
@@ -151,34 +190,90 @@ export const bad = Panel({ title: 'x', count: 'one' });
 export const badList = List<number>({ items: ['a'], render: (n) => String(n) });
 `,
 		);
-		for (const [label, run] of /** @type {const} */ ([
-			[
-				'classic TypeScript 5',
-				() =>
-					spawnSync(process.execPath, [classic_tsc, '-p', 'tsconfig.json', '--pretty', 'false'], {
-						cwd: consumer,
-						encoding: 'utf8',
-					}),
-			],
-			[
-				'native TypeScript 7 without the mapper',
-				() => run_native_tsc(consumer, ['-p', 'tsconfig.json', '--pretty', 'false']),
-			],
-		])) {
-			const result = run();
-			const output =
-				typeof result.output === 'string'
-					? result.output
-					: String(result.stdout) + String(result.stderr);
-			expect(label).toBeTruthy();
+		for (const { label, output, status } of check_without_mapper(consumer)) {
 			const diagnostics = parse_tsc_output(output);
-			expect(diagnostics.map((d) => [d.file, d.line, d.code])).toEqual([
+			expect(
+				diagnostics.map((d) => [d.file, d.line, d.code]),
+				label,
+			).toEqual([
 				['use.ts', 5, 'TS2322'],
 				['use.ts', 6, 'TS2322'],
 			]);
-			expect(result.status).toBe(2);
+			expect(status, label).toBe(2);
 		}
 	});
+
+	it.skipIf(!supports_output_extensions())(
+		'emits `Component.d.ts` under `outputExtensions`, which a consumer reads without the mapper or `allowArbitraryExtensions`',
+		() => {
+			const files = with_native_options(passing_consumer_files(), {
+				...emit_options,
+				rewriteRelativeImportExtensions: true,
+			});
+			const config = JSON.parse(files['tsconfig.native.json']);
+			config.contentMappers[0].outputExtensions = { '.tsrx': '.js' };
+			files['tsconfig.native.json'] = JSON.stringify(config, null, '\t');
+			files['main.ts'] += "export { default as Panel } from './Panel.tsrx';\n";
+			const dir = workspace(files);
+			const build = run_native_tsc(dir, ['-p', 'tsconfig.native.json', '--pretty', 'false']);
+			expect(build.output).toBe('');
+			expect(build.status).toBe(0);
+			expect(fs.readdirSync(path.join(dir, 'dist')).sort()).toEqual([
+				'Button.d.ts',
+				'Button.d.ts.map',
+				'Panel.d.ts',
+				'Panel.d.ts.map',
+				'main.d.ts',
+				'main.d.ts.map',
+			]);
+			const main = fs.readFileSync(path.join(dir, 'dist', 'main.d.ts'), 'utf8');
+			expect(main).toContain("from './Panel.js'");
+			const map = JSON.parse(fs.readFileSync(path.join(dir, 'dist', 'Panel.d.ts.map'), 'utf8'));
+			expect(map.sources).toEqual(['../Panel.tsrx']);
+
+			const consumer = path.join(dir, 'consumer');
+			fs.mkdirSync(consumer);
+			fs.writeFileSync(
+				path.join(consumer, 'tsconfig.json'),
+				JSON.stringify({
+					compilerOptions: {
+						module: 'ESNext',
+						moduleResolution: 'Bundler',
+						jsx: 'react-jsx',
+						jsxImportSource: 'react',
+						strict: true,
+						skipLibCheck: true,
+						noEmit: true,
+						types: [],
+					},
+					include: ['use.ts'],
+				}),
+			);
+			// Under `skipLibCheck` a specifier that does not resolve turns into `any`,
+			// so each wrong prop must be reported. `label` is typed through the `./Panel.js`
+			// import of Button.d.ts.
+			fs.writeFileSync(
+				path.join(consumer, 'use.ts'),
+				`import { Panel } from '../dist/main.js';
+import Button from '../dist/Button.js';
+export const ok = Panel({ title: 'x', count: 1 });
+export const bad = Panel({ title: 'x', count: 'one' });
+export const badButton = Button({ label: 1 });
+`,
+			);
+			for (const { label, output, status } of check_without_mapper(consumer)) {
+				const diagnostics = parse_tsc_output(output);
+				expect(
+					diagnostics.map((d) => [d.file, d.line, d.code]),
+					label,
+				).toEqual([
+					['use.ts', 4, 'TS2322'],
+					['use.ts', 5, 'TS2322'],
+				]);
+				expect(status, label).toBe(2);
+			}
+		},
+	);
 
 	it('checks modules with platform flags and keeps the editor-only platform globals out of declarations', () => {
 		const source =
@@ -328,9 +423,10 @@ describe('native tsc --build with project references', () => {
 			...lib_sources,
 			// A project that references a .tsrx library declares the mapper too:
 			// that is what lets TypeScript treat `lib/Button.tsrx` as a known
-			// input and redirect it to `lib/dist/Button.d.tsrx.ts`. Without it the
-			// `./Button.tsrx` specifier in the library's index.d.ts fails to
-			// resolve and, under skipLibCheck, the export silently becomes `any`.
+			// input and redirect it to `lib/dist/Button.d.tsrx.ts`. Before TypeScript
+			// 7.1.2, without it the `./Button.tsrx` specifier in the library's
+			// index.d.ts fails to resolve and, under skipLibCheck, the export silently
+			// becomes `any`.
 			'app/tsconfig.json': JSON.stringify({
 				tsrx: { compiler: '@tsrx/react' },
 				contentMappers: [{ package: '@tsrx/content-mapper', extensions: ['.tsrx'] }],
