@@ -29,7 +29,8 @@ A project without an `app` (or `src/app`) folder can only import global CSS from
 `pages/_app`, but Next exempts `data:` URLs, so there the CSS is imported as a
 `data:` URL. Source maps and CSS errors then show a name such as `data:5c868d`
 instead of the component's file. The helper looks for the folder when Next starts:
-if you remove it, restart `next dev`.
+if you remove it, restart `next dev`. It looks where Next is run, so for a project
+inside another Next project, run Next in the inner project's own folder.
 
 A module that starts with `'use client'` is imported through a small module that
 keeps the directive and re-exports the compiled component, so Next can create the
