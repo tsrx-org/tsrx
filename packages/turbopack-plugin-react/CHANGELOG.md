@@ -1,5 +1,20 @@
 # @tsrx/turbopack-plugin-react
 
+## 0.2.27
+
+### Patch Changes
+
+- [#1688](https://github.com/tsrx-org/tsrx/pull/1688)
+  [`de3da57`](https://github.com/tsrx-org/tsrx/commit/de3da57ba59a5eccd9380e4c71c314904e1e4763)
+  Thanks [@jonkwheeler](https://github.com/jonkwheeler)! - Build `.tsrx`
+  components with a `<style>` block in Next.js projects that only use the Pages
+  Router. `next build` and `next dev` failed with "Global CSS cannot be imported
+  from files other than your Custom <App>". In a project without an `app` folder,
+  the plugin now imports the CSS as a `data:` URL, which Next accepts.
+
+  Also fix `runtimeImports: 'direct'` without a platform. Next stopped with "does
+  not have serializable options".
+
 ## 0.2.26
 
 ### Patch Changes

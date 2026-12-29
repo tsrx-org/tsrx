@@ -1,5 +1,9 @@
 # @tsrx/prettier-plugin
 
+## 0.7.34
+
+No changes in this release.
+
 ## 0.7.33
 
 ### Patch Changes
