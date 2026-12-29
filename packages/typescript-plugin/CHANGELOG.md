@@ -1,5 +1,12 @@
 # @tsrx/typescript-plugin
 
+## 0.7.34
+
+### Patch Changes
+
+- Updated dependencies []:
+  - @tsrx/content-mapper@0.1.11
+
 ## 0.7.33
 
 ### Patch Changes
