@@ -11,8 +11,19 @@ const list = (head: string) => `export function List({ items }) @{
 	</ul>
 }`;
 
+const field = (params: string) =>
+	`export component Field(${params}) @{ <b {...rest}>{label}{max}</b> }`;
+
 ruleTester.run('no-unused-vars', rule, {
 	valid: [
+		{
+			code: field('label: string, max: number, variant: string, ...rest: Props'),
+			options: [{ ignoreRestSiblings: true }],
+		},
+		{
+			code: field('variant: string, ...{ label, max, ...rest }: Props'),
+			options: [{ ignoreRestSiblings: true }],
+		},
 		list('const item of items; index i; key i'),
 		`export function List({ items }) @{
 	<ul>
@@ -55,6 +66,56 @@ ruleTester.run('no-unused-vars', rule, {
 					suggestions: [{ messageId: 'removeVar', output: list('const item of items') }],
 				},
 			],
+		},
+		// A `component` parameter goes whole, with a comma.
+		...[
+			["hint: string = 'x', label: string", ' label: string'],
+			["label: string, 'data-hint' as hint: string", 'label: string'],
+			['label: string, hint: string, max: number', 'label: string, max: number'],
+			["label: string, hint: string = 'x', max: number", 'label: string, max: number'],
+			['label: string, ...hint: Props', 'label: string'],
+			["'data-hint' as hint: string,", ''],
+			["'data-hint' as hint: string", ''],
+			// Inside a pattern, the core rule's suggestion holds.
+			['range as { hint, max }: Range', 'range as {  max }: Range'],
+		].map(([params, output]) => ({
+			code: field(params),
+			errors: [
+				{
+					messageId: 'unusedVar',
+					suggestions: [{ messageId: 'removeVar', output: field(output) }],
+				},
+			],
+		})),
+		// `ignoreRestSiblings` covers the props beside a rest, not one with a default,
+		// as in a function.
+		{
+			code: field("label: string, hint: string = 'x', ...rest: Props"),
+			options: [{ ignoreRestSiblings: true }],
+			errors: [
+				{
+					messageId: 'unusedVar',
+					suggestions: [{ messageId: 'removeVar', output: field('label: string, ...rest: Props') }],
+				},
+			],
+		},
+		// `...{ label, max }` names two more props, so nothing takes the rest.
+		...['...{ label, max }: Props', '...{}: Props'].map((others) => ({
+			code: field(`hint: string, ${others}`),
+			options: [{ ignoreRestSiblings: true }],
+			errors: [
+				{
+					messageId: 'unusedVar',
+					suggestions: [{ messageId: 'removeVar', output: field(` ${others}`) }],
+				},
+			],
+		})),
+		{
+			code: field('_label: string, ...rest: Props').replace('{label}', '{_label}'),
+			options: [
+				{ ignoreRestSiblings: true, argsIgnorePattern: '^_', reportUsedIgnorePattern: true },
+			],
+			errors: [{ messageId: 'usedIgnoredVar' }],
 		},
 		// Every other variable gets the core rule's report and suggestion.
 		{
