@@ -23,8 +23,21 @@ The helper installs Turbopack rules that compile `.tsrx` modules with
 the JSX transform. Sibling-scoped `<style>` blocks (each styles its siblings and
 everything below them) are emitted through a sibling `?tsrx-css&lang.css` import
 and handed back to Turbopack as a `*.css` module, so Next links the stylesheet
-into App Router pages. In the Pages Router, Next rejects this import with "Global
-CSS cannot be imported from files other than your Custom <App>".
+into the page.
+
+A project without an `app` (or `src/app`) folder can only import global CSS from
+`pages/_app`, but Next exempts `data:` URLs, so there the CSS is imported as a
+`data:` URL. Source maps and CSS errors then show a name such as `data:5c868d`
+instead of the component's file. The helper looks for the folder when Next starts:
+if you remove it, restart `next dev`.
+
+Run Next in the project's own folder: the helper looks in the folder where Next is
+started. With `next dev ./web`, a project with an `app` folder gets `data:` URLs
+too, and a project without one still fails if the outer folder is a Next project
+with an `app` folder.
+
+Before Next 16.3, a CSS edit reloads the whole page if its CSS is a `data:` URL
+and it uses `next/dynamic`.
 
 A module that starts with `'use client'` is imported through a small module that
 keeps the directive and re-exports the compiled component, so Next can create the
