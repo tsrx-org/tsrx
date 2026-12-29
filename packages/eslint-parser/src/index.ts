@@ -39,8 +39,6 @@ const visitorKeys: Record<string, string[]> = {
 	JSXSwitchCase: ['test', 'consequent'],
 	JSXTryExpression: ['block', 'pending', 'handler', 'finalizer'],
 	JSXCodeBlock: ['body', 'render'],
-	// Not its `name`, the prop's: scope analysis would define it as a variable, and
-	// in `title: string` it is the same word as `local`, which rules would see twice.
 	ComponentParameter: ['local'],
 	StyleSheet: [],
 	ForOfStatement: ['left', 'right', 'body'],
@@ -278,10 +276,14 @@ function mirror_tag_expression(node: any): any {
  * compile to, they would crash the rules that look for its braces. As the
  * variables in them, they would lose their types to the fix of
  * `@typescript-eslint/no-inferrable-types`, and an unused one before a used one
- * wouldn't be reported.
+ * wouldn't be reported. Their `name` becomes a string, as in an `Identifier`: some
+ * rules, such as `jsdoc/require-param`, read it from any parameter that has one.
  */
 function component_to_function(node: any): void {
 	const { rendersType } = node;
+	for (const param of node.params) {
+		if (param.type === 'ComponentParameter') param.name = param.name.name ?? param.name.value;
+	}
 	delete node.rendersType;
 	node.type = 'FunctionDeclaration';
 	node.component = true;

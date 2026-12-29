@@ -1131,6 +1131,15 @@ export function Icon({ icons }) @{
 			['ComponentParameter', 'range as { min, max }: Range'],
 			['RestElement', '...rest: InputProps'],
 		]);
+		// Strings, since rules such as `jsdoc/require-param` read `name` as in an `Identifier`.
+		expect(component.params.map((param: any) => param.name)).toEqual([
+			'label',
+			'hint',
+			'size',
+			'aria-label',
+			'range',
+			undefined,
+		]);
 
 		// ESLint visits each word once, inside its parent.
 		const names: string[] = [];

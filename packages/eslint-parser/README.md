@@ -87,10 +87,10 @@ Rules read a `component` as the function it compiles to: a `FunctionDeclaration`
 with `component: true`, and its `renders` clause as the `returnType`. So the rules
 for functions cover it, such as `no-unreachable`, `no-shadow` and
 `react-hooks/rules-of-hooks`. Its `params` are one `ComponentParameter` for each
-prop, with the prop's name in `name` and the variable or pattern in `local`, and a
-`RestElement` for the others. They aren't the object pattern that the function
-takes, because the source has no braces where rules such as `object-curly-spacing`
-look for them.
+prop, with the prop's name as a string in `name` and the variable or pattern in
+`local`, and a `RestElement` for the others. They aren't the object pattern that
+the function takes, because the source has no braces where rules such as
+`object-curly-spacing` look for them.
 
 The errors for component declarations and `renders` types (`TSRX4004` to
 `TSRX4006`, `TSRX4008` and `TSRX4009`), such as a name in lowercase or `this`, are
@@ -99,8 +99,8 @@ one variable, are not, in a component as in a function.
 
 ### Rule Fixes TSRX Can't Take
 
-Some `eslint-plugin-react` fixes write code that TSRX reads differently than TSX
-does. The parser can't prevent them:
+Some fixes, most of them from `eslint-plugin-react`, write code that TSRX reads
+differently than TSX does. The parser can't prevent them:
 
 - `react/jsx-curly-brace-presence` unwraps a string child into text. TSRX text can
   start a directive (`@if (`, `@for (`, `@switch (`) or a `//` comment, so
@@ -118,6 +118,8 @@ does. The parser can't prevent them:
   is `{ … }` as one, with the component's parameters. Keep it at its default,
   `'function-declaration'`. `func-style` with `'expression'` reports a `component`
   too, but has no fix.
+- `prefer-arrow-functions/prefer-arrow-functions` rewrites a `component` in the
+  same way, with either body. Turn it off for files that declare one.
 
 ## Supported Syntax
 
