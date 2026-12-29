@@ -267,6 +267,9 @@ maps still point at `Component.tsrx`.
   `outputExtensions` without an error.
 - `outputExtensions` without `rewriteRelativeImportExtensions` is an error
   (TS18120).
+- If the sources are in a folder of their own, such as `src`, add
+  `"include": ["src"]` and, in `compilerOptions`, `"rootDir": "src"`. Without
+  `rootDir`, TypeScript 7 reports TS5011.
 - TypeScript writes no JavaScript for `.tsrx` files. Your build has to write
   `Component.js` next to `Component.d.ts`.
 - Import `.tsrx` files by relative path. Through a `paths` alias the import
