@@ -117,8 +117,8 @@ supported TypeScript. `--runExternalCode` lets TypeScript start the mapper, and
 with it the TSRX compiler, from the workspace; `tsrx-tsc` passes the flag because
 running the command is already the decision to execute the project's TSRX
 compiler, which the classic path does in-process. The remaining TypeScript 7 gaps
-(`--watch`, composite `--build` projects with `<script>` bodies, declaration file
-names) apply on that path; see the
+(`--watch`, composite `--build` projects with `<script>` bodies, default
+declaration file names) apply on that path; see the
 [content mapper README](https://github.com/tsrx-org/tsrx/tree/main/packages/content-mapper).
 
 On TypeScript 5.9 and 6, `tsrx-tsc` prints the TSRX compiler's own errors and
