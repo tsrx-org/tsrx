@@ -113,6 +113,15 @@ ruleTester.run('control-flow-jsx', rule, {
 	invalid: [
 		{
 			code: `
+				component App(items: string[]) @{
+					@for (const item of items) {
+					}
+				}
+			`,
+			errors: [{ messageId: 'requireJsxInLoop' }],
+		},
+		{
+			code: `
 				const App = () => @{
 					const items = ['Item 1', 'Item 2'];
 					@for (const item of items) {
