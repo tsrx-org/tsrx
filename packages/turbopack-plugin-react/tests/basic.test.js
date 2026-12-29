@@ -549,6 +549,10 @@ describe('@tsrx/turbopack-plugin-react config helper', () => {
 		expect(get_loader(['next.config.mjs', 'app/'])).toBe(sibling_loader);
 		expect(get_loader(['next.config.ts', 'src/app/'])).toBe(sibling_loader);
 		expect(get_loader(['next.config.js', 'pages/', 'app/'])).toBe(sibling_loader);
+		// Next compares the name with its case, also on a disk that ignores it.
+		expect(get_loader(['next.config.mjs', 'pages/', 'App/']).options).toStrictEqual({
+			cssDataUrl: true,
+		});
 		// `next build ./web` in a folder where `app` is something else.
 		expect(get_loader(['app/', 'web/']).options).toStrictEqual({ cssDataUrl: true });
 	});

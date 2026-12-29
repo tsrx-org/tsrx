@@ -159,8 +159,12 @@ function with_loader_options(loader, options) {
 function has_app_dir() {
 	const root = process.cwd();
 	return (
-		['app', 'src/app'].some((dir) => existsSync(path.join(root, dir))) &&
-		readdirSync(root).some((name) => name.startsWith('next.config.'))
+		// On a disk that ignores case, `src/App` exists as `src/app` too.
+		['.', 'src'].some(
+			(dir) =>
+				existsSync(path.join(root, dir, 'app')) &&
+				readdirSync(path.join(root, dir)).includes('app'),
+		) && readdirSync(root).some((name) => name.startsWith('next.config.'))
 	);
 }
 
